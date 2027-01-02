@@ -48,7 +48,7 @@
  * `malformedLedgerLines`); the next append terminates a torn tail first so it never glues onto it.
  */
 import { existsSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { parseArgs } from 'node:util'
 import { bootIdentity, ownerAlive, type OwnerAlive, sameOwner } from './boot-safe-lock.mts'
 import { withFileLockSync } from './file-lock.mts'
@@ -237,11 +237,16 @@ function readQueue(file: string): QueueDoc {
   return { entries: data.entries, holds: holds as OperatorHold[] }
 }
 
-function waitsFor(q: QueueDoc, e: Record<string, unknown>, branch: string): WaitsFor {
+function waitsFor(
+  q: QueueDoc,
+  e: Record<string, unknown>,
+  branch: string,
+  queueDir: string,
+): WaitsFor {
   if (activeHold(q as HoldView, branch) !== null) return 'operator_hold'
   const recheck = recheckPendingFact(e)
   if (recheck !== null && ownerAlive(recheck.pid, recheck.owner)) return 'own_check'
-  if (gatesAlone(e)) return 'own_turn'
+  if (gatesAlone({ ...e, branch, sha: String(e.sha) }, queueDir)) return 'own_turn'
   return entryPriority(e) === 'low' ? 'higher_priority' : 'train'
 }
 
@@ -261,7 +266,12 @@ function liveTickets(file: string, q: QueueDoc): LiveTicket[] {
       throw new Error(
         `merge-train queue ${file}: queued ticket ${e.branch} without a parseable enqueue time`,
       )
-    live.push({ ...ticket, state: 'queued', waitsFor: waitsFor(q, e, e.branch), sinceMs })
+    live.push({
+      ...ticket,
+      state: 'queued',
+      waitsFor: waitsFor(q, e, e.branch, dirname(file)),
+      sinceMs,
+    })
   }
   return live
 }

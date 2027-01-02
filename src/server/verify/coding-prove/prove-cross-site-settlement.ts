@@ -512,7 +512,10 @@ function settleCswshRound(
     },
     exchangeIds: judged.readbackExchangeIds,
     socketHandles: [socketHandle],
-    websocketEndpoint: { socketHandle, origin: judged.targetOrigin, path, wsUrl: judged.wsUrl },
+    websocketEndpoint: {
+      ...{ socketHandle, origin: judged.targetOrigin, wsUrl: judged.wsUrl },
+      path: new URL(judged.wsUrl).pathname,
+    },
   })
 }
 
@@ -605,8 +608,7 @@ function settleSsoRound(
     count(`rejected.${judgement.reasonCode}`)
     const code = machineCode('custody_oracle_rejected', judgement.reasonCode)
     const rejection = rejectedSettlement(path, code, `${judgement.reason}${unreadNote}`, stage)
-    const { navigatedTarget } = settled
-    return navigatedTarget === null ? rejection : { ...rejection, navigatedTarget }
+    return 'navigatedTarget' in settled.deciding ? { ...rejection, ...settled.deciding } : rejection
   }
   // The kernel names the confirmed class (each a registered taxonomy / CVSS class); an unnamed one never borrows 3A's.
   const vulnClass = judgement.vulnClass
@@ -629,7 +631,7 @@ function settleSsoRound(
       vulnClass,
       reason: judgement.reason,
     },
-    ...(settled.navigatedTarget === null ? {} : { navigatedTarget: settled.navigatedTarget }),
+    ...settled.deciding,
     exchangeIds: settled.exchangeIds,
   })
 }
@@ -672,6 +674,9 @@ function settleClickjackingRound(
     const code = machineCode('custody_oracle_rejected', judged.reasonCode)
     return rejectedSettlement(path, code, judged.reason, stage)
   }
+  // The kernel confirms only over the sealed framed document, so its request is always there.
+  if (judged.framedRequest === null)
+    throw new TypeError('browser_clickjacking: confirmed without a framed document')
   count('confirmed')
   return confirmedSettlement(judged.witness, path, judged.reasonCode, {
     oracle: stage,
@@ -684,6 +689,7 @@ function settleClickjackingRound(
       actionSite: judged.actionSite,
       reason: judged.reason,
     },
+    framedDocument: navigatedTargetOf(record.victim, judged.framedRequest),
     exchangeIds: entry.readbackExchangeIds,
   })
 }

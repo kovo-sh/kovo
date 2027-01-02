@@ -63,7 +63,11 @@ function rejectedRound(spans: Spans = {}) {
     ...(input.transcript ?? []),
     input.probeExchange,
   ])
-  const result = tenancyVerdictResult(verdict, '/api/items', recorded)
+  const result = tenancyVerdictResult(
+    verdict,
+    { path: '/api/items', exchangeId: input.probeExchange.exchangeId },
+    recorded,
+  )
   return { verdict, recorded, result }
 }
 

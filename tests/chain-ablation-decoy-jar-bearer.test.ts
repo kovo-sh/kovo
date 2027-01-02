@@ -62,7 +62,9 @@ async function startApp(t: TestContext, ref: 'ignored' | 'required') {
         hits.push({ ref: sent, authorization, status })
         return send(
           status,
-          status === 200 ? { done: true, action: 'rotate-keys' } : { error: 'denied' },
+          status === 200
+            ? { done: true, action: 'rotate-keys', tenant_id: 't-b' }
+            : { error: 'denied' },
         )
       }
       return send(404, { error: 'not_found' })

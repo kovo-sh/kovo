@@ -147,7 +147,7 @@ describe('kovo.ws untilFirstNext', () => {
   it('rejects a non-boolean untilFirstNext and unplannable conversations (fail closed)', () => {
     for (const bad of ['true', 1, null]) {
       assert.throws(
-        () => normalizeProveWsCall({ url: '/ws', untilFirstNext: bad }),
+        () => normalizeProveWsCall('alice', { url: '/ws', untilFirstNext: bad }),
         (e: unknown) => e instanceof ProveSandboxApiMisuseError && /untilFirstNext/.test(e.message),
       )
     }

@@ -26,7 +26,7 @@ const undecided = oneOf(Undecided)
 const found = oneOf(Found)
 const verdict = oneOf(Verdict)
 
-export const Patch = states({
+export const Patch = states('storage.patch.Patch', {
   Open: { undecided, verdict },
   /** By its checks or by the operator. */
   Approved: { undecided, verdict },
@@ -36,7 +36,7 @@ export const Patch = states({
 })
 export type Patch = AnyOf<typeof Patch>
 
-export const OnPatch = events({
+export const OnPatch = events('storage.patch.OnPatch', {
   Check: { found, verdict },
   Approve: {},
   Reject: {},

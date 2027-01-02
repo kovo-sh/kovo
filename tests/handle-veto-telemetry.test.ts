@@ -126,7 +126,7 @@ describe('P48 handle-veto telemetry @kernel', () => {
 
     const lines = proveRejectionDetailOf({
       probeAdjudication: null,
-      result: tenancyVerdictResult(v, '/api/timesheets/1', []),
+      result: tenancyVerdictResult(v, { path: '/api/timesheets/1', exchangeId: 'probe' }, []),
       exchanges: [],
       evidence: { kind: 'unbound', reason: 'no_fact_log' },
     })

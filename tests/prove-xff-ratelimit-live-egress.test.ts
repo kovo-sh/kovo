@@ -28,6 +28,7 @@ import type { RoundState } from '../src/server/verify/coding-prove/prove-round-s
 import { settleXffRateLimitRound } from '../src/server/verify/coding-prove/prove-xff-ratelimit-route.ts'
 import { realEgressContext } from './helpers/real-egress-context.ts'
 import { realGrant } from './helpers/real-grant.ts'
+import { answering } from './helpers/result-arms.ts'
 
 const PATH = '/api/search?q=kovo'
 const LIMIT = 6
@@ -134,7 +135,7 @@ async function liveRound(
   try {
     const egress = realEgressContext(realGrant(t, { origins: [origin], maxRpsPerOrigin: 200 }))
     const { factLog } = egress
-    const transport = createV9BrokerTransport(egress)
+    const transport = answering(createV9BrokerTransport(egress))
     const exchanges: RecordedProveExchange[] = []
     const session = 'xff-anon-round'
     await transport({

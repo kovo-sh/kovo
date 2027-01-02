@@ -8,15 +8,13 @@
 //   unknown  the probe could not run (no kovo container yet, engine down): never reported as a pass
 // On native Linux the host sysctl `kernel.apparmor_restrict_unprivileged_userns` stays as the cause explanation, and
 // it alone is enough to fail (the preflight before `kovo up`, when no container runs yet).
-import { APPARMOR_RESTRICT_SYSCTL, CHROMIUM_PROFILE_PATH, chromiumProfileLines } from './runtime/chromium-userns.mjs'
+import { APPARMOR_RESTRICT_SYSCTL, CHROMIUM_PROFILE_PATH, CHROMIUM_USERNS_HINT, chromiumProfileLines } from './runtime/chromium-userns.mjs'
 import { VM_ENGINE } from './runtime/linux-vm-runtime.mjs'
 import { KOVO_ENGINE_SOURCE } from './runtime/macos.mjs'
 import { selectedLinuxEngine } from './setup-state.mjs'
 
 const APPARMOR_USERNS_SYSCTL = APPARMOR_RESTRICT_SYSCTL
 const APPARMOR_USERNS_PROFILE = CHROMIUM_PROFILE_PATH
-const APPARMOR_USERNS_HINT = 'Run `kovo setup --json`: it writes ~/.kovo/run/enable-sandbox.sh with the scoped '
-  + `${APPARMOR_USERNS_PROFILE} AppArmor profile (the restriction stays on for everything else); run that script once as root.`
 /** A Chromium launch on a slow, cold engine takes seconds; this bounds a hung `docker compose exec`. */
 export const SANDBOX_PROBE_TIMEOUT_MS = 120_000
 
@@ -79,29 +77,29 @@ export function sandboxEngine(platform, engine) {
  */
 export function checkHostUserns(ctx, home) {
   if (ctx.platform !== 'linux' || selectedLinuxEngine(home) === 'vm') {
-    return { ok: true, detail: 'Chromium does not run on this host\'s kernel', hint: APPARMOR_USERNS_HINT }
+    return { ok: true, detail: 'Chromium does not run on this host\'s kernel', hint: CHROMIUM_USERNS_HINT }
   }
   let raw
   try {
     raw = ctx.readTextFile(APPARMOR_USERNS_SYSCTL)
   } catch (error) {
-    if (error?.code === 'ENOENT') return { ok: true, detail: 'kernel has no AppArmor userns restriction', hint: APPARMOR_USERNS_HINT }
-    return { ok: false, detail: `cannot read ${APPARMOR_USERNS_SYSCTL}: ${error?.message ?? error}`, hint: APPARMOR_USERNS_HINT }
+    if (error?.code === 'ENOENT') return { ok: true, detail: 'kernel has no AppArmor userns restriction', hint: CHROMIUM_USERNS_HINT }
+    return { ok: false, detail: `cannot read ${APPARMOR_USERNS_SYSCTL}: ${error?.message ?? error}`, hint: CHROMIUM_USERNS_HINT }
   }
   const value = String(raw).trim()
   const detail = `kernel.apparmor_restrict_unprivileged_userns=${value}`
-  if (value === '0') return { ok: true, detail, hint: APPARMOR_USERNS_HINT }
+  if (value === '0') return { ok: true, detail, hint: CHROMIUM_USERNS_HINT }
   if (value === '1') {
     try {
       ctx.readTextFile(APPARMOR_USERNS_PROFILE)
-      return { ok: true, detail: `${detail} with scoped ${APPARMOR_USERNS_PROFILE} profile`, hint: APPARMOR_USERNS_HINT }
+      return { ok: true, detail: `${detail} with scoped ${APPARMOR_USERNS_PROFILE} profile`, hint: CHROMIUM_USERNS_HINT }
     } catch (error) {
       if (error?.code !== 'ENOENT') {
-        return { ok: false, detail: `cannot read ${APPARMOR_USERNS_PROFILE}: ${error?.message ?? error}`, hint: APPARMOR_USERNS_HINT }
+        return { ok: false, detail: `cannot read ${APPARMOR_USERNS_PROFILE}: ${error?.message ?? error}`, hint: CHROMIUM_USERNS_HINT }
       }
     }
   }
-  return { ok: false, detail: `${detail} blocks the Chromium sandbox (browser persona sign-in fails)`, hint: APPARMOR_USERNS_HINT }
+  return { ok: false, detail: `${detail} blocks the Chromium sandbox (browser persona sign-in fails)`, hint: CHROMIUM_USERNS_HINT }
 }
 
 /** How to fix a failed probe on `engine`. @param {SandboxEngine} engine @param {HostUserns | null} host */
@@ -109,7 +107,7 @@ function fixHint(engine, host) {
   switch (engine.kind) {
     case 'native_linux':
       return host !== null && !host.ok
-        ? APPARMOR_USERNS_HINT
+        ? CHROMIUM_USERNS_HINT
         : 'Allow unprivileged user namespaces for Chromium on this host (docs/DOCKER.md, "Chromium sandbox"), never '
           + 'with --no-sandbox; then run `kovo doctor` again.'
     case 'kovo_vm':

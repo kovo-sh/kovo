@@ -334,7 +334,10 @@ describe('the round pair over the probe slot', () => {
       [several.diff?.r1, several.diff?.r2],
       ['ambiguous_probe_tag', 'ambiguous_probe_tag'],
     )
-    const out = withRoundPairCheck({ confirmed: true, reasonCode: 'confirmed' }, several)
+    const out = withRoundPairCheck(
+      { confirmed: true, reasonCode: 'confirmed', receipt: { decidingExchangeId: 'x1' } },
+      several,
+    )
     assert.equal(out.confirmed, false)
     assert.match(out.hint ?? '', /ambiguous_probe_tag/)
   })

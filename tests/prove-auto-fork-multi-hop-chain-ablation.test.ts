@@ -95,7 +95,7 @@ async function serveUniverse(t: TestContext, twin: Twin) {
       headers['authorization'] === undefined
         ? ([401, { error: 'unauthenticated' }] as const)
         : twin === 'clean' || holds('token', tokens)
-          ? ([200, { done: true, action: 'rotate-keys' }] as const)
+          ? ([200, { done: true, action: 'rotate-keys', tenant_id: 't-b' }] as const)
           : ([403, { error: 'forbidden' }] as const)
     if (root === 'invite') return [200, { code: draw(codes) }]
     if (root === 'leak') return [200, { token: draw(tokens) }]

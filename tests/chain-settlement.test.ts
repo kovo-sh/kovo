@@ -55,7 +55,7 @@ const REJECTED: RoundExecutionResult = Object.freeze({
 const CONFIRMED: RoundExecutionResult = Object.freeze({
   confirmed: true,
   reasonCode: 'kernel_confirmed',
-  receipt: Object.freeze({ exchangeIds: ['single-hop:x1'] }),
+  receipt: Object.freeze({ decidingExchangeId: 'single-hop:x1', exchangeIds: ['single-hop:x1'] }),
 })
 
 const ORACLE = 'bfla'
@@ -96,7 +96,9 @@ function harness(
     } else if (url.pathname === '/act') {
       const token = url.searchParams.get('token')
       const ok = act === 'served' || (token !== null && issued.includes(token))
-      ;[status, body] = ok ? [200, '{"done":true}'] : [403, '{"error":"forbidden"}']
+      ;[status, body] = ok
+        ? [200, '{"done":true,"tenant_id":"t-b"}']
+        : [403, '{"error":"forbidden"}']
     }
     const exchangeId = `chain-settlement:x${++seq}`
     const method = (req.method ?? 'GET').toUpperCase()

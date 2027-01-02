@@ -90,11 +90,13 @@ import {
   peerRowOf,
 } from './prove-db-bracket-peer.ts'
 import { httpCanaryPlaneSettles, isReplayCreditable } from './prove-db-peer-deferral.ts'
+import { openWholeScope, settleWholeScope } from './prove-db-whole-scope.ts'
 import { resolveTargetBinding } from './prove-db-target-binding.ts'
 import { bracketDbRowReadPreWindow } from './prove-db-read-bracket.ts'
 import type { HopDial } from './prove-fork-universe.ts'
 import { credentialFingerprintOf, personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
 import { roundHostOrder } from './prove-host-order.ts'
+import { type KnownMemberRefusal, knownMemberRefusal } from './prove-known-member.ts'
 import type { HopPlantProvenance } from './prove-quiet-window.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
@@ -429,6 +431,7 @@ export async function bracketDbRowPreWindow(
     state.dbRowSnapshots.snapshots.splice(0)
     state.dbRowSnapshots.peerReplay = null
     state.dbRowSnapshots.mutationWitness = null
+    state.dbRowSnapshots.wholeScope = { kind: 'unproven' }
   }
   core.onCounter?.('coding_prove.db_row_bracket.opened')
   if (opener === 'unclaimed_write') core.onCounter?.('coding_prove.db_row_bracket.opened.unclaimed')
@@ -494,7 +497,8 @@ export async function bracketDbRowPreWindow(
   if (peerArm !== null) state.dbRowSnapshots.peerReplay = { arm: peerArm, dispatch }
   const controlArms = peerArm === null ? [arm] : [arm, peerArm]
   await runArmSandwich(state, { intent, arms: controlArms, onCounter }, dispatch)
-  await captureRoundDbSnapshot(core, state, 's1PreProbe', signal)
+  const s1 = await captureRoundDbSnapshot(core, state, 's1PreProbe', signal)
+  if (s1?.capture.kind === 'complete') await openWholeScope(core, state, signal)
   return 'opened_on_hop'
 }
 
@@ -561,6 +565,7 @@ export type DbRowDiffUnarmedReason =
   | 'db_bracket_owner_unresolved'
   | 'db_bracket_actor_identity_unresolved'
   | 'db_bracket_outsider_control_missing'
+  | KnownMemberRefusal
   | `tenancy_${TenancyCustodyMiss}`
   | Extract<AutoReplayDbDiffWindowAdmission, { readonly kind: 'refused' }>['reason']
   | Extract<SealedRoundLedger, { readonly kind: 'unarmed' }>['reason']
@@ -631,11 +636,10 @@ export async function armDbRowDiffRequest(
   await captureRoundDbSnapshot(core, state, 's2PostProbe', signal)
   const controls = exchangesBetween(state, s0.endOrder, s1.startOrder)
   const landed = controls.some(e => !isReplaySafeReadMethod(e.method) && !isWireRefusedWrite(e))
-  sealRoundMutationWitness(
-    core,
-    state,
-    { exchangeId: probe.exchangeId, controlWrites: landed ? 'may_have_landed' : 'all_refused' },
-    () => originQuiesceOf(core, state, scope.cursor),
+  const controlWrites = landed ? 'may_have_landed' : 'all_refused'
+  await settleWholeScope(core, state, controlWrites, signal)
+  sealRoundMutationWitness(core, state, { exchangeId: probe.exchangeId, controlWrites }, () =>
+    originQuiesceOf(core, state, scope.cursor),
   )
   // CE-7: an autonomous replay never seals a row disappearance (a background job may have deleted it in the window).
   const window = checkAutoReplayDbDiffWindow({
@@ -656,6 +660,8 @@ export async function armDbRowDiffRequest(
   if (ownerPersona === undefined) return { kind: 'unarmed', reason: 'db_bracket_owner_unresolved' }
   const tenancy = derivePersonaTenancy(core.personaMap, probe.actorPersona, ownerPersona.id)
   if (!tenancy.ok) return { kind: 'unarmed', reason: `tenancy_${tenancy.reason}` }
+  const member = knownMemberRefusal(core, probe.actorPersona, ownerPersona.id)
+  if (member !== null) return { kind: 'unarmed', reason: member }
   const first = opened.find(x => x.phase === 's0PreControl')
   // CE-2 / CE-8: an actor the live plane cannot pin to one identity row may be linked to the row unseen.
   if (first === undefined || actorUnresolved(first.plane, probe.actorPersona))

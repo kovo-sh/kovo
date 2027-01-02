@@ -35,6 +35,7 @@ import {
   type DeadWitnessFinding,
 } from '../lib/dead-witness-field-check.mts'
 import type {
+  FileScan,
   FixtureFiles,
   RepoInvariant,
   RepoInvariantContext,
@@ -224,14 +225,19 @@ function deadWitnessViolations(
   return out
 }
 
+const memberFindings: FileScan<DeadWitnessFinding[]> = (rel, text, sourceFile) =>
+  text.includes('?')
+    ? [
+        ...optionalControls(rel, sourceFile()),
+        ...(isKernelSource(rel) ? bareBrandedIds(rel, sourceFile()) : []),
+      ]
+    : []
+
 function check(ctx: RepoInvariantContext): string[] {
   const server = serverSources(ctx)
   const findings = deadWitnessFindings(ctx, server)
-  for (const rel of server) {
-    if (!ctx.read(rel).includes('?')) continue
-    findings.push(...optionalControls(rel, ctx.sourceFile(rel)))
-    if (isKernelSource(rel)) findings.push(...bareBrandedIds(rel, ctx.sourceFile(rel)))
-  }
+  for (const rel of server)
+    findings.push(...ctx.scan(import.meta.url, 'members', rel, memberFindings))
   return deadWitnessViolations(findings, rel => ctx.exists(rel))
 }
 

@@ -1,17 +1,17 @@
 // @closed-union
 /**
  * Which persona an isolated login signs in, and the typed answer of the mint. A persona with no login to replay is
- * `unisolatable`, so the shared session stays authoritative: a static credential, or an `imported` session (its login
- * re-reads the ONE session the operator pasted). A store or config fault is a `fault`: the requested isolated session
- * has no credential, and the shared one is never sent in its place.
+ * `unisolatable`, so the shared session stays authoritative: a static credential, or the ONE session the operator gave,
+ * pasted (`imported`) or captured in the browser (its login opens that same session again). A store or config fault is a
+ * `fault`: the requested isolated session has no credential, and the shared one is never sent in its place.
  */
 import { canonicalPersonaLoginAdapter, type LabGateway } from '../../../domain.ts'
 import type { IsolatedPersonaSession } from '../../broker-session-isolation.ts'
 import type { BoundaryStore } from '../../core/ports/boundary-storage.ts'
-import { resolveRunPersonas } from '../custody/vault.ts'
+import { isBrowserSessionConfig, resolveRunPersonas } from '../custody/vault.ts'
 
-/** Why a persona has no login to replay. */
-export type UnisolatableReason = 'static_credential' | 'imported_session'
+/** Why a persona has no login to replay. A `*_session` is the only one the persona has: ending it ends the shared one. */
+export type UnisolatableReason = 'static_credential' | 'imported_session' | 'captured_session'
 
 export type IsolatedMintResult =
   | { readonly kind: 'minted'; readonly session: IsolatedPersonaSession }
@@ -87,6 +87,8 @@ export function resolveIsolatedLogin(
         ...{ kind: 'fault', why: 'login_config_missing' },
         detail: `login persona "${handle}" has no stored credential or login config`,
       }
+    if (isBrowserSessionConfig(persona.loginConfig))
+      return { kind: 'unisolatable', why: 'captured_session' }
     return {
       kind: 'login',
       target: { storage, projectId, personaId: persona.id },

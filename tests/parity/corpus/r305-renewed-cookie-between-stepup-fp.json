@@ -1553,6 +1553,47 @@
                 }
               }
             }
+          },
+          {
+            "exchangeId": "anon_control",
+            "seq": 7,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": null,
+            "tenant": null,
+            "role": null,
+            "status": 401,
+            "requestHeaders": {},
+            "requestBody": "{\"query\":\"query Team { team(id: \\\"7\\\") { _id updatedAt members { _id __typename pay: salary ratio } } }\"}",
+            "requestJson": {
+              "query": "query Team { team(id: \"7\") { _id updatedAt members { _id __typename pay: salary ratio } } }"
+            },
+            "responseBody": "{\"errors\":[{\"message\":\"Sign in first\",\"extensions\":{\"code\":\"UNAUTHENTICATED\"}}]}",
+            "responseJson": {
+              "errors": [
+                {
+                  "message": "Sign in first",
+                  "extensions": {
+                    "code": "UNAUTHENTICATED"
+                  }
+                }
+              ]
+            },
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "unbound"
+                }
+              }
+            }
           }
         ],
         "mintedCanaries": [

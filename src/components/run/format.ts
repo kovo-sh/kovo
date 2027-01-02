@@ -1,4 +1,5 @@
 // Formatting helpers shared by every run view. Pure functions, no React.
+import { workerSubjectOf } from '../../shared/worker-subject.ts'
 import { EVENT_KIND_LABELS } from './event-kind-labels.ts'
 
 export const host = (origin: string | null | undefined) =>
@@ -299,7 +300,7 @@ const ROUND0_STEP_DEFS: readonly { id: Round0StageKey; label: string; shortLabel
  * planner creates without a plan step. Typed fields only — worker titles are display prose.
  */
 export function isRound0ThreatModelWorker(a: { phase: string; stepId?: string | null }): boolean {
-  return a.phase === 'threat_model' && !a.stepId
+  return a.phase === 'threat_model' && workerSubjectOf({ phase: a.phase, stepId: a.stepId ?? null }).kind === 'none'
 }
 
 function asNonNegInt(v: unknown): number {

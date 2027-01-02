@@ -249,6 +249,7 @@ export interface CanaryWatchedSecretEcho {
 
 /** Lab peer attribution: bound into the relayed callback stream by the egress sink, or attested by the DNS sinkhole. */
 export interface LabEgressPeerAttribution {
+  /** The id the peer's lab was booted under (`LabRunId`); a scan that adopted the lab has another (`labRunIdOfScan`). */
   runId: string
   containerId: string
   connId: string
@@ -256,7 +257,8 @@ export interface LabEgressPeerAttribution {
 
 /**
  * Verdict on the host-HMAC'd egress preamble header. `missing`: no preamble (any non-lab-egress callback);
- * `forged`: present but malformed / MAC-invalid / duplicated; `foreign_run`: valid MAC naming another run's peer.
+ * `forged`: present but malformed / MAC-invalid / duplicated; `foreign_run`: valid MAC naming a peer of a lab that does
+ * not back the token's run.
  */
 export type CanaryPeerAttestation =
   | ({ kind: 'attested' } & LabEgressPeerAttribution)

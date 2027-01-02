@@ -80,6 +80,8 @@ async function contentApp(t: TestContext, opens: Opens, options: AppOptions = {}
       title: 'Spring roadmap',
       contact_email: 'press@org-b.example.test',
       revenue_target: 950_000,
+      // A record of its own: the address may name org-b already, and a name sent back discloses nothing.
+      milestones: [{ id: 'ms_41', tenant_id: 'org-b', budget_cents: 120_000 }],
     })
   })
   return { origin: app.origin, wire }
@@ -126,9 +128,9 @@ async function prove(
   return { out, wire, why }
 }
 
-/** A cross-tenant claim needs more than the tenant's name when the address already says it, so `published` is `bfla` only. */
 const CLAIMS = [
   ['bola', 'gallery'],
+  ['bola', 'published'],
   ['bfla', 'gallery'],
   ['bfla', 'published'],
 ] as const

@@ -263,6 +263,7 @@ function csrf(operation: 'query' | 'mutation', afterMe: unknown): Json {
     crossOriginProbe: arm('probe', 4, 'POST', bio, 200, {
       ...{ ...victim, ...form(`bio=${CANARY}`), ...body({ ok: true }) },
       ...{ csrfToken: 'missing', requestOrigin: evil, credentialCarrier: 'cookie' },
+      requestHeaders: { ...FORM_TYPE, origin: evil, 'sec-fetch-site': 'cross-site' },
     }),
     afterReadback: read('after', 5, afterMe),
   }

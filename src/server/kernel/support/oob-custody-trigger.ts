@@ -11,7 +11,7 @@
  *   - The one carrier-writer decision ({@link writerGatedTier}) every internal tier (service, TCP, redirect, IMDS) clears.
  *   - Per-probe sentinel exemption ({@link probeExclusiveSentinel}): an `internal_hit` inside the control watch stays
  *     attributable to the probe only when its token is a per-probe sentinel absent (with the live token) from every
- *     control plane, and either the stored control ran entirely before the probe create (control-first) or, first
+ *     control plane, and either the control ran entirely before the probe's carrier write (control-first) or, first
  *     order, a live-token `redirect_served` hop outside the control watch named it and strictly precedes the hit. The
  *     live token's own hop never qualifies (a control action can re-fetch the stored probe URL without carrying its
  *     token), nor does the run-shared IMDS sentinel.
@@ -225,9 +225,9 @@ const strictlyBefore = (a: OobSentinelReceipt, b: OobSentinelReceipt): boolean =
  * validated `redirect_served` receipts on the live token; `watch` = the control's closed watch). Always: `r` is an
  * `internal_hit` on an unreserved per-probe sentinel token (never the live token, never the run-shared IMDS sentinel,
  * never a hop), and the live and sentinel tokens are absent from every control request / response plane (every
- * decoded view; on a stored trigger the caller passes the control's stored write as well as its trigger hop). Then
- * either (stored trigger, `storedControlFirst`) every control action completed before the probe
- * create was sent, so no control action can have caused a fetch of a URL that did not exist yet, and a background pass
+ * decoded view; under `controlFirst` the caller passes every other request and every response not sent after the
+ * carrier write). Then either (`controlFirst`) every control action completed before the probe's carrier write (the
+ * stored create, or a direct trigger's probe) was sent, so no control action can have caused a fetch of a URL that did not exist yet, and a background pass
  * fetching stored URLs would have hit the silent control inside the extended watch; or (first order) a live-token hop
  * outside the control watch, at/after the probe's HTTP callback, named the sentinel (digest = sha256 of the token) and
  * strictly precedes the hit (host order). Every other receipt keeps the overlap veto.
@@ -239,13 +239,13 @@ export function probeExclusiveSentinel(
   watch: { readonly openMs: number; readonly closeMs: number },
   controlPlanes: readonly string[],
   httpHitAt: number | null,
-  storedControlFirst: boolean,
+  controlFirst: boolean,
 ): boolean {
   if (r.receiptKind !== 'internal_hit' || r.token === liveToken || httpHitAt === null) return false
   if (!printableSentinelToken(r.token)) return false
   if (!custodyWitness(controlPlanes, liveToken, 'absence')) return false
   if (!custodyWitness(controlPlanes, r.token, 'absence')) return false
-  if (storedControlFirst) return true
+  if (controlFirst) return true
   return hops.some(
     d =>
       d.receiptKind === 'redirect_served' &&

@@ -52,6 +52,7 @@ export function settlePreparedAntiAbuse(
     oracle: verdict.oracleId,
     vulnClass: 'auth_bypass',
     evidence: verdict.evidence,
+    decidingExchangeId: prepared.control.exchangeId,
     exchangeIds: [...prepared.exchangeIds],
   })
 }

@@ -50,6 +50,7 @@ import {
 } from './prove-round-envelope.ts'
 import { isJudgeableDenial, rbacDeletionOf, rbacRefusalOf } from './prove-rbac-refusal-class.ts'
 import { machineCode } from './prove-terminal-evidence.ts'
+import type { RoundOutcomeArm } from './settlement-result.ts'
 import {
   carriedMarkerOf,
   severalMarkersFact,
@@ -92,13 +93,11 @@ export interface ResourceRbacSettlementInput {
   readonly onCounter: (name: string, delta?: number) => void
 }
 
-export interface ResourceRbacSettlementResult {
-  readonly confirmed: boolean
+export type ResourceRbacSettlementResult = RoundOutcomeArm & {
   readonly pathTemplate: string
   readonly failedStage?: string | undefined
   readonly reasonCode: string
   readonly hint: string
-  readonly receipt?: Readonly<Record<string, unknown>> | undefined
 }
 
 /** `not_applicable`: no asymmetric scoped witness (or a tenant_global asymmetry the tenant-wide oracle owns). */
@@ -602,6 +601,7 @@ export function settleResourceScopedRbac(i: ResourceRbacSettlementInput): Resour
         oracle: verdict.oracleId,
         resource: r2,
         premise: premise.kind,
+        decidingExchangeId: probe.exchangeId,
         exchangeIds: i.exchanges.map(e => e.exchangeId),
       },
     },

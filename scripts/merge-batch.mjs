@@ -61,7 +61,7 @@ import { createRunState, short } from './lib/merge-batch-run-state.mts'
 import { createPreflight } from './lib/merge-batch-preflight.mts'
 import { createRedWaiver } from './lib/merge-batch-red-waiver.mts'
 import { resolveKovoStatePath, resolveMergeTrainQueueDir } from './lib/kovo-state-dir.mts'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { loadPoolConfig, probePool, runRemoteJob } from './pool-scheduler.mjs'
 import { createPoolBusy } from './lib/merge-train-pool-busy.mts'
@@ -69,6 +69,7 @@ import { verifyPremergeReview } from './lib/merge-train-git-facts.mts'
 import { claimableTickets, criticalClaimable, dequeueReadyBatch, fitsNextBatch } from './lib/merge-train-queue.mjs'
 import { queuePath, readQueue, withQueue } from './lib/merge-train-queue-store.mts'
 import { applyBatchResults, markFailed, markLanded, releaseClaims } from './lib/merge-train-settlement.mts'
+import { noteGateVerdict } from './lib/branch-failure-record.mts'
 import { rebaseConflictSiblings } from './lib/merge-train-sibling-rebase.mts'
 import { runSpeculativeBatches, speculatePollMsFromEnv } from './lib/merge-train-speculative.mts'
 import { memberSelector } from './lib/merge-train-speculative-member-union.mts'
@@ -171,7 +172,8 @@ export function consumeMergeHookEnv(push, env = process.env) {
  *   rerunOnBase({ repo, baseSha, files }) => Promise<{ ok, failedCases, error }> (ONE base re-run of failing tests; 3x:
  *     >=2/3 red -> MAIN_RED lock, 1/3 FLAKY (same cases) -> ledger, one re-gate lands on a pass; default: a
  *     pool node via runRemoteJob, local worktree fallback — lib/merge-batch-remote-rerun.mts)
- *   landingChecks(req, settled) => LandingCheckResult (the lanes of one tip without the container suites of `settled`)
+ *   landingChecks(req, settled, heard) => LandingCheckResult (the lanes of one tip without the container suites of `settled`;
+ *     `heard` gets the record of each suite that ended while the others run)
  *   runSuiteOnBase({ repo, sha, suite }, stop) => BaseAnswer (default: a child on two pool workers; lib/merge-batch-known-red-container.mts)
  *   rerunChecksAtCommits({ repo, baseSha, commits, phases }) (static attribution; default: one pool placement)
  *   flakyDispatch: Partial<FlakyDispatchDeps> (fix-worker spawn for the first FLAKY row per test; lib/flaky-test-dispatch.mts)
@@ -358,6 +360,9 @@ async function main(argv) {
   if (o.help) { process.stdout.write(USAGE); return 0 }
   const s = await runMergeBatch(o)
   process.stdout.write(o.json ? `${JSON.stringify(s)}\n` : formatTable(s))
+  // Run by itself (fast lane, docs lane, red lanes, a dispatcher, by hand) no queue consumer settles these verdicts.
+  const queueFile = o.trainQueueFile || o.admissionQueueFile
+  for (const r of s.results) noteGateVerdict(queueFile ? dirname(queueFile) : o.stateDir || resolveMergeTrainQueueDir(), r)
   return s.results.every((r) => ['MERGED', 'WOULD_MERGE', 'NOOP'].includes(r.status)) ? 0 : 1
 }
 

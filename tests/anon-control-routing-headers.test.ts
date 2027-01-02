@@ -27,6 +27,7 @@ import {
 import { createV9BrokerTransport } from '../src/server/engine/live-egress.ts'
 import { AUTH_OR_BYPASS_HEADER_RE } from '../src/server/proof-kernel/reflection.ts'
 import { watchedRun } from './helpers/watched-run.ts'
+import { answering } from './helpers/result-arms.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -160,7 +161,11 @@ describe('loopback: persona probe fact feeds the anonymous control', () => {
     })
     const persona = run.personas.get('principal_a')
     assert.ok(persona)
-    return { persona, factLog: egress.factLog, transport: createV9BrokerTransport(egress) }
+    return {
+      persona,
+      factLog: egress.factLog,
+      transport: answering(createV9BrokerTransport(egress)),
+    }
   }
 
   it('records the routing header without credentials and replays it on the anon control', async t => {

@@ -475,6 +475,7 @@ export const settle: ProjectorSettle<EgressEvidence> = ({ core, state, input, pr
     )
   return confirmedSettlement(verdict, path, 'confirmed', {
     ...{ oracle: STAGE, mode: verdict.kind, ...provenSecretOf(verdict) },
+    decidingExchangeId: verdict.probeExchangeId,
     exchangeIds: [...round.cited, verdict.controlExchangeId, verdict.probeExchangeId],
   })
 }

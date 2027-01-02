@@ -5,7 +5,8 @@
  * shard) has a turn. A turn counts from the moment its work is ready; `taken` stops it, and work that comes back unproven
  * is `ready` again. When it has counted MAC_WAIT_MS, the check asks for a Linux worker (`wanted`), and once a worker is
  * there it takes the work (`linux` aborts). Until then the machines keep being asked. When no machine can take the work
- * soon (`overdue`: offline, or refused for a reason that does not pass), nothing is waited for.
+ * soon (`overdue`: offline, refused for a reason that does not pass, or older checks wait for every one), nothing is
+ * waited for: the worker is asked for at once, and the machines keep being asked until it comes.
  */
 import { setTimeout as delay } from 'node:timers/promises'
 import { BATCH_POLL_MS } from './gate-batch-dispatch.mts'

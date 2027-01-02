@@ -8,7 +8,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { PROOF_ROUND_IO } from '../src/server/verify/coding-prove/prove-explore.ts'
 import { roundBrowserCustody } from '../src/server/verify/coding-prove/prove-browser-exec-settlement.ts'
-import { openPageDialOf } from '../src/server/verify/coding-prove/prove-fork-universe.ts'
+import { scriptPageDialOf } from '../src/server/verify/coding-prove/prove-fork-universe.ts'
 import type { NonceRecipient } from '../src/server/verify/coding-prove/prove-handle-subst.ts'
 import { buildProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import {
@@ -90,7 +90,7 @@ const planes: readonly (readonly [string, (r: Round) => string])[] = [
 describe('the new password of a configured persona never leaves for the live target', () => {
   it('a page kept live by a second approved origin takes it on no plane', async () => {
     const r = armedRound([ORIGIN, PARTNER])
-    assert.equal((await openPageDialOf(r.core, r.state)).kind, 'canonical')
+    assert.equal((await scriptPageDialOf(r.core, r.state)).kind, 'canonical')
     for (const [plane, release] of planes)
       assert.throws(() => release(r), /fork_unavailable/, plane)
     assert.equal(r.custody.resolveText('plain text', CROSS_SITE), 'plain text')
@@ -104,7 +104,7 @@ describe('the new password of a configured persona never leaves for the live tar
 
   it('a page on the round’s fork takes it on every plane', async () => {
     const r = armedRound()
-    assert.equal((await openPageDialOf(r.core, r.state)).kind, 'fork')
+    assert.equal((await scriptPageDialOf(r.core, r.state)).kind, 'fork')
     for (const [plane, release] of planes) {
       const sent = release(r)
       assert.ok(!sent.includes(r.handle), plane)
@@ -114,7 +114,7 @@ describe('the new password of a configured persona never leaves for the live tar
 
   it('a kovo.ws frame is refused before a live socket opens, and rides a fork’s', async () => {
     const live = armedRound([ORIGIN, PARTNER])
-    await openPageDialOf(live.core, live.state)
+    await scriptPageDialOf(live.core, live.state)
     await assert.rejects(live.ws(ORIGIN, live.handle), /fork_unavailable/)
     assert.deepEqual(live.dialed, [])
 

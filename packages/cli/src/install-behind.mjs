@@ -63,6 +63,12 @@ export function updateCommand(ctx, newer = 'unknown') {
 }
 
 /**
+ * The npm tag that gets a newer Kovo. `latest` is older than a prerelease until its release is out: `next` is the newest prerelease.
+ * @param {'unknown' | 'release'} [newer] as for {@link updateCommand}
+ */
+export const npmChannel = (newer = 'unknown') => (newer === 'unknown' && CLI_VERSION.includes('-') ? 'next' : 'latest')
+
+/**
  * {@link updateCommand}, with how this Kovo was installed.
  * @param {InstallCtx} ctx @param {'unknown' | 'release'} [newer] @returns {UpdateWay}
  */
@@ -71,9 +77,8 @@ export function updateWay(ctx, newer = 'unknown') {
   const what = pinnedTo(source)
   if (what !== null) return { kind: 'pinned', what }
   if (source.kind === 'installed') return { kind: 'installer', command: reinstallCommand(ctx, source.ref) }
-  // `latest` is older than a prerelease until its release is out: `next` is the newest prerelease.
-  const stay = newer === 'unknown' && CLI_VERSION.includes('-')
-  const channel = stay ? 'next' : 'latest'
+  const channel = npmChannel(newer)
+  const stay = channel === 'next'
   // The installer, or `npx @kovo-sh/cli setup`, puts a release in ~/.kovo/cli. npm would leave that CLI as it is, and it moves
   // the server back.
   const dir = ctx.installDir ?? INSTALL_DIR

@@ -17,6 +17,7 @@ import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 
 type Reply = readonly [status: number, body: unknown]
 type App = (method: string, url: URL, target: string) => Reply
+const SIGN_IN: Reply = [401, { error: 'sign in' }]
 
 /** One ordinary proof script against `app` on 127.0.0.1: what the host concluded and every target the app received. */
 async function prove(t: TestContext, app: App, oracle: string, script: string) {
@@ -26,7 +27,11 @@ async function prove(t: TestContext, app: App, oracle: string, script: string) {
     req.on('end', () => {
       const target = req.url ?? '/'
       targets.push(target)
-      const [status, body] = app(req.method ?? 'GET', new URL(target, 'http://x'), target)
+      const url = new URL(target, 'http://x')
+      // Only the page that hands out the handle is public: every other one asks for an account.
+      const isPublic = url.pathname === '/api/start' || url.pathname.endsWith('/preview')
+      const isOpen = isPublic || req.headers.authorization !== undefined
+      const [status, body] = isOpen ? app(req.method ?? 'GET', url, target) : SIGN_IN
       res.writeHead(status, { 'content-type': 'application/json' })
       res.end(JSON.stringify(body))
     })
@@ -95,7 +100,13 @@ await kovo.user('ann').fetch('/api/tenants/${segment}/invoices?tenant=org-a&toke
 })
 
 describe('A1 a handle echoed from an undecodable path segment (@kernel)', () => {
-  const settings = { id: 'prj_5521', name: 'Roadmap', ownerEmail: 'owner@x.example' }
+  /** Another tenant's record: a chain that opens nobody else's data is no finding, whoever issued the handle. */
+  const settings = {
+    id: 'prj_5521',
+    tenant_id: 'org-b',
+    name: 'Roadmap',
+    ownerEmail: 'owner@x.example',
+  }
   /** `issues`: the server makes a fresh handle; otherwise it repeats the one in the request path. */
   const app = (issues: boolean): App => {
     let handle = ''

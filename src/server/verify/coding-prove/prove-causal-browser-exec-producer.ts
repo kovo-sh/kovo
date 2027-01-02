@@ -54,6 +54,7 @@ import type {
   RoundState,
 } from './prove-round-state.ts'
 import { confirmedSettlement, machineCode } from './prove-terminal-evidence.ts'
+import type { ConfirmedRoundReceipt } from './settlement-result.ts'
 
 /** The browser-execution classes the causal `browser_exec` family settles. */
 export type BrowserExecVulnClass = 'xss_stored' | 'xss_reflected' | 'xss_dom'
@@ -358,7 +359,7 @@ export type SealedBrowserExecRound =
       readonly kind: 'armed'
       readonly request: BrowserExecCausalRequest
       readonly path: string | undefined
-      readonly receipt: Readonly<Record<string, unknown>>
+      readonly receipt: ConfirmedRoundReceipt
       /** Raw host facts for a kernel reason (`null`: none). */
       readonly reasonFacts: (reason: string) => string | null
       /** What is wrong with the clean twin: it fired ({@link cleanTwinFiredGapOf}), or shows another route than the probe. */
@@ -426,7 +427,7 @@ export function settleSealedBrowserExec(
 function relayBrowserExecCausal(
   r: CausalProofFacadeResult,
   pathTemplate: string | undefined,
-  receipt: Readonly<Record<string, unknown>>,
+  receipt: ConfirmedRoundReceipt,
   reasonFacts: (reason: string) => string | null,
 ): RoundExecutionResult {
   if (r.ok) {

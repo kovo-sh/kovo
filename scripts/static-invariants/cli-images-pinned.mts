@@ -10,6 +10,7 @@
  */
 import ts from 'typescript-v6'
 import type { RepoInvariant, RepoInvariantContext } from '../check-repo-invariants.mts'
+import { referencedNames } from '../lib/static-check-file-cache.mts'
 import { unwrapExpression } from '../lib/ts-unwrap-expression.mts'
 
 const ROOTS = ['packages/cli/src', 'packages/cli/assets']
@@ -77,6 +78,8 @@ function commandImage(words: readonly Word[]): number {
 }
 
 type Report = (line: number, ref: string) => void
+/** An image named in a file, by line. */
+type ImageRef = readonly [line: number, ref: string]
 
 function checkText(text: string, firstLine: number, report: Report): void {
   text.split('\n').forEach((line, i) => {
@@ -91,10 +94,13 @@ function checkText(text: string, firstLine: number, report: Report): void {
   })
 }
 
-/** The exported string constants of the CLI, by name: a template in another file may use one. */
-function exportedStrings(sources: readonly ts.SourceFile[]): Map<string, ts.Expression> {
-  const out = new Map<string, ts.Expression>()
-  for (const st of sources.flatMap(sf => [...sf.statements])) {
+/** An exported string constant: its name, its text and where the literal stands in its own file. */
+type ExportedString = readonly [name: string, text: string, pos: number, end: number]
+
+/** The exported string constants of one CLI file: a template in another file may use one. */
+function exportedStrings(sf: ts.SourceFile): ExportedString[] {
+  const out: ExportedString[] = []
+  for (const st of sf.statements) {
     if (
       !ts.isVariableStatement(st) ||
       !st.modifiers?.some(m => m.kind === ts.SyntaxKind.ExportKeyword)
@@ -102,10 +108,16 @@ function exportedStrings(sources: readonly ts.SourceFile[]): Map<string, ts.Expr
       continue
     for (const d of st.declarationList.declarations)
       if (ts.isIdentifier(d.name) && d.initializer && ts.isStringLiteralLike(d.initializer))
-        out.set(d.name.text, d.initializer)
+        out.push([d.name.text, d.initializer.text, d.initializer.pos, d.initializer.end])
   }
   return out
 }
+
+/** The literal of an exported string, as the scan of another file reads it: its text at its place. */
+const literalOf = ([name, text, pos, end]: ExportedString): [string, ts.Expression] => [
+  name,
+  ts.setTextRange(ts.factory.createStringLiteral(text), { pos, end }),
+]
 
 function checkSource(
   sf: ts.SourceFile,
@@ -182,7 +194,17 @@ const isReference = (node: ts.Expression): boolean =>
 function check(ctx: RepoInvariantContext): readonly string[] {
   const out = new Set<string>()
   const files = ROOTS.flatMap(root => (ctx.exists(root) ? ctx.files(root) : []))
-  const shared = exportedStrings(files.filter(f => SOURCE.test(f)).map(f => ctx.sourceFile(f)))
+  const shared = new Map(
+    files
+      .filter(f => SOURCE.test(f))
+      .flatMap(f =>
+        ctx.scan(import.meta.url, 'exported-strings', f, (_rel, _text, sf) =>
+          exportedStrings(sf()),
+        ),
+      )
+      .map(s => [s[0], s]),
+  )
+  const sharedNames = new Set(shared.keys())
   for (const file of files) {
     const report: Report = (line, ref) => {
       if (!isPinned(ref))
@@ -190,8 +212,21 @@ function check(ctx: RepoInvariantContext): readonly string[] {
           `${file}:${line}: the image ${ref} has no digest; name it as <image>:<tag>@sha256:<digest>`,
         )
     }
-    if (SOURCE.test(file)) checkSource(ctx.sourceFile(file), shared, report)
-    else if (/\.ya?ml$/.test(file))
+    if (SOURCE.test(file)) {
+      // The strings of other files that this one can name are part of the scan's id.
+      const used = referencedNames(ctx.read(file), sharedNames).map(name => shared.get(name)!)
+      const refs = ctx.scan(
+        import.meta.url,
+        `images:${JSON.stringify(used)}`,
+        file,
+        (_rel, _text, sf) => {
+          const found: ImageRef[] = []
+          checkSource(sf(), new Map(used.map(literalOf)), (line, ref) => found.push([line, ref]))
+          return found
+        },
+      )
+      for (const [line, ref] of refs) report(line, ref)
+    } else if (/\.ya?ml$/.test(file))
       ctx
         .read(file)
         .split('\n')

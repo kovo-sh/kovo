@@ -292,6 +292,7 @@ async function settleReadSpec(
       oracle: 'tenancy_canary',
       mode: 'read',
       causalFamily: verdict.family,
+      decidingExchangeId: arms.probe.exchangeId,
       exchangeIds: citedArmsOf(request),
     })
   })

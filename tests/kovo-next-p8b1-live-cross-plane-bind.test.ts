@@ -142,7 +142,10 @@ function harness(opts: HarnessOptions) {
       const token = url.searchParams.get('token')
       const ok = opts.act === 'served' || (token !== null && issued.includes(token))
       if (!authed) [status, body] = [401, '{"error":"unauthenticated"}']
-      else [status, body] = ok ? [200, '{"done":true}'] : [403, '{"error":"forbidden"}']
+      else
+        [status, body] = ok
+          ? [200, '{"done":true,"tenant_id":"t-b"}']
+          : [403, '{"error":"forbidden"}']
     }
     const exchangeId = `p8b1:x${++seq}`
     const method = (req.method ?? 'GET').toUpperCase()

@@ -12,7 +12,6 @@
  *    bounce); a `spawns` tag on a test that no longer spawns fails (drop it); new debt (spawning or > 1.5 CPU-s without
  *    the tag) fails. A paid-down `slow` tag is left to the next roster edit (timings refreshes are noisy).
  */
-import { posix } from 'node:path'
 import ts from 'typescript-v6'
 import type {
   FixtureFiles,
@@ -80,15 +79,10 @@ interface ClosureMemo {
 /**
  * Pure tooling: the test value-imports `scripts/**` itself and its value-import closure never reaches `src/**` /
  * `worker/**`. A direct `scripts/` import spells `scripts/` in its specifier (tsconfig declares no path alias), so a
- * test whose text or scanned specifiers never do is skipped unparsed.
+ * test whose text never does is skipped unparsed.
  */
 function isPureTooling(ctx: RepoInvariantContext, test: string, memo: ClosureMemo): boolean {
-  const text = ctx.read(test)
-  if (!text.includes('scripts/')) return false
-  // Scanner pre-pass (no AST): a test importing nothing under `scripts/` is never parsed.
-  const dir = posix.dirname(test)
-  const specifiers = ts.preProcessFile(text, true, true).importedFiles
-  if (!specifiers.some(s => posix.join(dir, s.fileName).startsWith('scripts/'))) return false
+  if (!ctx.read(test).includes('scripts/')) return false
   if (!valueTargets(ctx, test).some(t => t.startsWith('scripts/'))) return false
   const seen = new Set([test])
   const queue = [test]

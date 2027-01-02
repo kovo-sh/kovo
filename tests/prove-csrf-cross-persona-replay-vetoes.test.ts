@@ -89,7 +89,10 @@ const script = (replay: string, peer: 'peer' | 'bearer' = 'peer'): string => `
   const kept = { locale: 'locale-fr-52', _csrf: '${VICTIM.token}' }
   await kovo.control(() => victim.fetch(url, write(sent)))
   await kovo.control('unauthControl', () => kovo.users.anon.fetch(url, write({ name: 'anon-name-1', ...kept })))
-  const headers = { origin: 'https://fixture-e.invalid', 'content-type': 'text/plain' }
+  const headers = {
+    origin: 'https://fixture-e.invalid', 'sec-fetch-site': 'cross-site', 'sec-fetch-mode': 'navigate',
+    'content-type': 'text/plain',
+  }
   await kovo.probe(
     () => victim.fetch(url, { method: 'POST', headers, body: JSON.stringify({ name: c, ...kept }), csrf: 'omit' }),
     { observe: () => victim.fetch(url) },

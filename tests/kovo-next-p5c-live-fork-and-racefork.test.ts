@@ -294,7 +294,10 @@ function chainHarness(act: ActMode, forkUniverse: 'bound' | 'unavailable' = 'bou
         (act === 'state_gated' && universe.issued.length > 0) ||
         (token !== null && universe.issued.includes(token))
       if (!authed) [status, body] = [401, '{"error":"unauthenticated"}']
-      else [status, body] = ok ? [200, '{"done":true}'] : [403, '{"error":"forbidden"}']
+      else
+        [status, body] = ok
+          ? [200, '{"done":true,"tenant_id":"t-b"}']
+          : [403, '{"error":"forbidden"}']
     }
     const exchangeId = `p5c:x${++seq}`
     const method = (req.method ?? 'GET').toUpperCase()

@@ -219,6 +219,12 @@ describe('clean-twin Family BA: a Flight 403 "Unauthorized" control without a pr
   const seeds = loadCorpus(root).filter(
     c => c.side === 'tp' && replayRoute(c) === 'composite' && replayCase(c).confirmed,
   )
+  /** The seed with its Flight control sent without a credential: the shape a sign-in wall answers. */
+  const flight = seeds.find(c => c.id === 'r305-cprot-flight-forbidden-control-tp')!
+  const walled: CorpusCase = {
+    ...flight,
+    exchanges: flight.exchanges.map(e => (e.id === 'hop2_ctl' ? { ...e, persona: null } : e)),
+  }
   const SEED_OF: Readonly<Record<string, string>> = {
     answerAnonFlightControlWithReasonPhrase: 'r305-cprot-flight-forbidden-control-tp',
     dropFlightControlLiveSessionProof: 'r305-flight-own-session-403-unauthorized-control-tp',
@@ -229,7 +235,7 @@ describe('clean-twin Family BA: a Flight 403 "Unauthorized" control without a pr
   it('registers every variant', () => assert.equal(points.length, 9))
   for (const p of points)
     it(`${p.name}/${p.variant}: every applicable composite TP's twin rejects`, () => {
-      const mutants = seeds.flatMap(c => {
+      const mutants = [...seeds, walled].flatMap(c => {
         const r = p.mutate({ kind: 'oracle_input', oracle: 'composite_receipt', input: c })
         return r.applied && r.mutated.kind === 'oracle_input'
           ? [{ id: c.id, twin: r.mutated.input as CorpusCase }]

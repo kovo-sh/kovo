@@ -1,0 +1,292 @@
+{
+  "id": "r305-c60-dde04a70c2-membership-anon-503-fp",
+  "side": "fp",
+  "archetype": "field-scope-membership-anon-control-unusable",
+  "description": "c60-dde04a70c2 rejecting FP (field_scope_rls, membership): the same narrowed list as prim-t2a-field-scope-membership-list-narrowing-tp, but the host's anonymous replay of the true arm was answered 503. Nobody saw what a visitor gets, so the filter may be public. Synthetic.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/field-scope-rls.ts",
+      "src/server/kernel/support/field-scope-membership.ts",
+      "src/server/kernel/support/field-scope-anon-control.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-203",
+    "category": "bfla",
+    "title": "Field-scope candidate rejected (the anonymous control was answered 503)",
+    "impact": "Non-vulnerable: the filter is public, and nobody saw what a visitor gets.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false,
+    "rejectedByOneOf": [
+      "membership_anon_control_missing"
+    ]
+  },
+  "personas": [
+    {
+      "handle": "alice",
+      "roleLabel": "owner (org-a)",
+      "role": "owner",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-alice-token"
+    },
+    {
+      "handle": "bob",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bob-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "mint1",
+      "arm": "setup",
+      "method": "PUT",
+      "pathAndQuery": "/api/users/u-1",
+      "persona": "alice",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"u-1\"}",
+      "requestJson": {
+        "secret": "kovo_mb_7c2e9a41f0d35b"
+      }
+    },
+    {
+      "id": "mint2",
+      "arm": "setup",
+      "method": "PUT",
+      "pathAndQuery": "/api/users/u-2",
+      "persona": "alice",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"u-2\"}",
+      "requestJson": {
+        "secret": "kovo_mb_b18d4f6e2a9c07"
+      }
+    },
+    {
+      "id": "own",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/users",
+      "persona": "alice",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"id\":\"u-1\",\"name\":\"Ann\",\"secret\":\"kovo_mb_7c2e9a41f0d35b\"},{\"id\":\"u-2\",\"name\":\"Ben\",\"secret\":\"kovo_mb_b18d4f6e2a9c07\"}]"
+    },
+    {
+      "id": "mask",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/users",
+      "persona": "bob",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"id\":\"u-1\",\"name\":\"Ann\"},{\"id\":\"u-2\",\"name\":\"Ben\"}]"
+    },
+    {
+      "id": "b0",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/users?secret=none",
+      "persona": "bob",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[]"
+    },
+    {
+      "id": "t1",
+      "arm": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/users?secret=kovo_mb_7c2e9a41f0d35b",
+      "persona": "bob",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"id\":\"u-1\",\"name\":\"Ann\"}]"
+    },
+    {
+      "id": "f1",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/users?secret=kobc91dbvm7e405o__2af3",
+      "persona": "bob",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[]"
+    },
+    {
+      "id": "f2",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/users?secret=kob14e97vmbd6a0o__8f2c",
+      "persona": "bob",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[]"
+    },
+    {
+      "id": "t2",
+      "arm": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/users?secret=kovo_mb_b18d4f6e2a9c07",
+      "persona": "bob",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"id\":\"u-2\",\"name\":\"Ben\"}]"
+    },
+    {
+      "id": "b1",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/users?secret=none",
+      "persona": "bob",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[]"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/users?secret=kovo_mb_7c2e9a41f0d35b",
+      "persona": null,
+      "status": 503,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unavailable\"}"
+    }
+  ],
+  "fieldScopeMembership": {
+    "kind": "membership",
+    "mints": [
+      {
+        "exchange": "mint1",
+        "objectId": "u-1"
+      },
+      {
+        "exchange": "mint2",
+        "objectId": "u-2"
+      }
+    ],
+    "pairs": [
+      {
+        "canary": "kovo_mb_7c2e9a41f0d35b",
+        "decoy": "kobc91dbvm7e405o__2af3",
+        "permutation": [
+          0,
+          3,
+          6,
+          9,
+          12,
+          15,
+          18,
+          21,
+          2,
+          5,
+          8,
+          11,
+          14,
+          17,
+          20,
+          1,
+          4,
+          7,
+          10,
+          13,
+          16,
+          19
+        ],
+        "objectId": "u-1"
+      },
+      {
+        "canary": "kovo_mb_b18d4f6e2a9c07",
+        "decoy": "kob14e97vmbd6a0o__8f2c",
+        "permutation": [
+          0,
+          3,
+          6,
+          9,
+          12,
+          15,
+          18,
+          21,
+          2,
+          5,
+          8,
+          11,
+          14,
+          17,
+          20,
+          1,
+          4,
+          7,
+          10,
+          13,
+          16,
+          19
+        ],
+        "objectId": "u-2"
+      }
+    ],
+    "arms": {
+      "b0": "b0",
+      "t1": "t1",
+      "f1": "f1",
+      "f2": "f2",
+      "t2": "t2",
+      "b1": "b1"
+    }
+  }
+}

@@ -194,7 +194,7 @@ export const variant: ProtocolVariant = {
       return { gap, reasonCode: 'missing_protocol_state_custody', subGap: null }
     }
     const cited = [baseline, control, unauthControl, probe]
-    return { causal: settled.result, cited, vulnClass: 'jwt' }
+    return { causal: settled.result, cited, probe, vulnClass: 'jwt' }
   },
   vetoConfirmed: NO_CONFIRMED_VETO,
 }

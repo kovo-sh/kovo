@@ -25,11 +25,11 @@ import { extractRequestAddressSurface } from '../../../kernel/support/object-add
 import type { SealedSighting } from '../prove-auto-infer.ts'
 import {
   around,
-  isAnon,
   isRedirect,
   sameActor,
   sameAddress,
   sameWire,
+  senderOf,
   served,
   sharedSpelling,
 } from './round-hops.ts'
@@ -54,7 +54,8 @@ function plantsOf(
 ) {
   return canaries.flatMap((canary: HostCanary) => {
     const plant = hops.find(h => sends(h, canary))
-    const owned = plant && !isAnon(plant) && !sameActor(plant, probe) && !isRead(plant)
+    const named = plant && senderOf(plant) === 'named'
+    const owned = named && !sameActor(plant, probe) && !isRead(plant)
     return owned && (shownIn === null || shows(shownIn, canary)) ? [{ canary, plant }] : []
   })
 }
@@ -196,7 +197,7 @@ function readEffect(round: AttestedRound, identity: ProberIdentityAttestation): 
   const seen = around(hops, probe, h => sameActor(h, plant) && isRead(h) && shows(h, canary))
   const locator = seen.before ?? seen.after
   const control = ownControlOf(round)
-  const anon = hops.find(h => isAnon(h) && sameWire(h.ex, probe.ex))
+  const anon = hops.find(h => senderOf(h) === 'nobody' && sameWire(h.ex, probe.ex))
   if (!locator || !control || !anon) return none('effect_controls_incomplete')
   const arms = { plant, locator, control }
   const victimMint = { canary, plantedAtRef: plant.at.ref }
@@ -213,7 +214,7 @@ const birthOf = (
   hops.slice(0, hops.indexOf(probe)).find(h => {
     const answer = [h.ex.responseBody, ...Object.values(h.ex.responseHeaders)]
     const named = atoms.every(atom => answer.some(text => carriesToken(text, atom)))
-    return !isAnon(h) && !sameActor(h, probe) && !isRead(h) && named
+    return senderOf(h) === 'named' && !sameActor(h, probe) && !isRead(h) && named
   })
 
 /**
@@ -242,7 +243,7 @@ function readbackArmsOf(round: AttestedRound, plant: SealedSighting) {
       .slice(hops.indexOf(after) + 1)
       .find(
         h =>
-          isAnon(h) &&
+          senderOf(h) === 'nobody' &&
           canary !== written &&
           sameWire({ ...h.ex, requestBody: h.ex.requestBody ?? '' }, copy),
       )
@@ -290,7 +291,7 @@ function writeEffect(round: AttestedRound, identity: ProberIdentityAttestation):
   const names = (h: SealedSighting): boolean => control.atoms.every(v => slotsOf(h).includes(v))
   const seen = around(hops, probe, h => sameActor(h, plant) && isRead(h) && served(h) && names(h))
   const locator = seen.before
-  const anon = hops.find(h => isAnon(h) && sameWire(h.ex, probe.ex))
+  const anon = hops.find(h => senderOf(h) === 'nobody' && sameWire(h.ex, probe.ex))
   if (!locator || !anon) return none('effect_controls_incomplete')
   const mode = isRowGone(bracket) ? 'delete' : 'write'
   return inputOf(
@@ -312,7 +313,7 @@ export function buildAuthzEffectInput(
   round: AttestedRound,
   identity: ProberIdentityAttestation,
 ): Build {
-  if (isAnon(round.probe)) return none('probe_not_served')
+  if (senderOf(round.probe) !== 'named') return none('probe_not_served')
   return round.isRead(round.probe) ? readEffect(round, identity) : writeEffect(round, identity)
 }
 

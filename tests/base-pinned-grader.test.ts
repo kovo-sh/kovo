@@ -133,6 +133,28 @@ test("the base's copy of the subject is never unpacked, only the candidate's is 
   }
 })
 
+test("the candidate's subject is copied without cloning: a clone waits until each fresh file is on disk", t => {
+  const help = spawnSync('cp', ['--help'], { encoding: 'utf8' })
+  if (!`${help.stdout}${help.stderr}`.includes('--reflink'))
+    return t.skip('this cp clones only when told to')
+  const bin = mkdtempSync(join(tmpdir(), 'pinned-grader-cp-'))
+  try {
+    const list = join(bin, 'list')
+    const cp = spawnSync('sh', ['-c', 'command -v cp'], { encoding: 'utf8' }).stdout.trim()
+    writeFileSync(join(bin, 'cp'), `#!/bin/sh\necho "$*" >>'${list}'\nexec '${cp}' "$@"\n`)
+    chmodSync(join(bin, 'cp'), 0o755)
+    const r = run({}, { PATH: `${bin}:${process.env.PATH}` })
+    assert.match(r.stdout, /grader=base subject=bad/)
+    const copies = readFileSync(list, 'utf8')
+      .split('\n')
+      .filter(l => l.startsWith('-R'))
+    assert.equal(copies.length, 1)
+    assert.match(copies[0]!, /^-R --reflink=never -- src /)
+  } finally {
+    rmSync(bin, { recursive: true, force: true })
+  }
+})
+
 test('clean twin: a candidate whose subject is good passes the base grader', () => {
   writeFileSync(join(g.repo, 'src/subject.txt'), 'good\n')
   try {

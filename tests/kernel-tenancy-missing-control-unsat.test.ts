@@ -247,7 +247,7 @@ describe('W0C reject lattice + tactic engine consume the closed arms', () => {
   })
   it('the goal re-witnesses the kernel arms verbatim', () => {
     const u = missingControlUnsat('c', ['anon_replay', 'persistence_readback'], ['p'])
-    const rejected = { confirmed: false, reasonCode: u.code, obligationUnsat: u }
+    const rejected = { confirmed: false as const, reasonCode: u.code, obligationUnsat: u }
     const g = goalStateOf(rejected, plan('tenancy'))
     assert.equal(g.kind, 'open_goals')
     if (g.kind === 'open_goals')

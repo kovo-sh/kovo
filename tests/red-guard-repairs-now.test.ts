@@ -126,7 +126,12 @@ test('the check’s failure of the same suite takes the retry’s answer while n
   assert.deepEqual(await rechecks.guard(suiteFailure), { kind: 'open', why: 'recovered' })
   assert.deepEqual(verdictRows(rig), [], 'the retry of the guard ledgers nothing')
   const failed = { ...suiteFailure, testedMain: rig.baseSha }
-  recordPreEnqueueVerdict(queueDir, { branch: BRANCH, sha, result: failed })
+  recordPreEnqueueVerdict(queueDir, {
+    branch: BRANCH,
+    sha,
+    result: failed,
+    askedAt: new Date().toISOString(),
+  })
   assert.equal((await rechecks.beside(failed)).kind, 'recovered')
   assert.equal(rechecks.now(failed).kind, 'recovered')
   assert.equal(suiteRuns(rig.events()), 1)
