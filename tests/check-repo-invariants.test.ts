@@ -21,6 +21,7 @@ import {
   shardRuleModules,
   type FixtureFiles,
 } from '../scripts/check-repo-invariants.mts'
+import { fileCacheStats } from '../scripts/lib/static-check-file-cache.mts'
 import { scanBrokerBodyReads } from '../scripts/static-invariants/broker-body-truncation-union-guard.mts'
 import {
   rawRedLockDeletes,
@@ -255,6 +256,83 @@ describe('static-invariants negative controls', () => {
       () => invariantOf('broken.mts', mod),
       /must export `invariant: RepoInvariant` with id 'broken'/,
     )
+  })
+})
+
+describe('per-file scans come from the store', () => {
+  const base = { kind: 'files', files: {} } as const
+  const code = /\.[cm]?[jt]s$/
+  let stores = 0
+  const newStore = () => ({ kind: 'on', dir: join(scratch, `store${(stores += 1)}`) }) as const
+
+  for (const id of [
+    'c59-zero-wordlist-firewall',
+    'caught-error-classes',
+    'cli-images-pinned',
+    'closed-union-exhaustiveness',
+    'dead-witness-fields',
+    'fast-tests-product-boundary',
+    'generated-brief-writer',
+    'no-bare-not-found-outcome',
+    'no-bare-pid-liveness',
+    'no-invented-test-script-caps',
+    'no-target-app-brand-tokens',
+    'no-vacuous-clean-twin',
+  ])
+    test(`${id}: an unchanged file is not scanned again, a changed one is, the verdict is the same`, () => {
+      const rule = rules.find(r => r.id === id)!
+      const { clean, violating } = rule.fixtures
+      const root = tree(violating)
+      const store = newStore()
+      const cached = () => {
+        const before = fileCacheStats()
+        const found = rule.check(createRepoContext(root, base, store))
+        const now = fileCacheStats()
+        return { found, hits: now.hits - before.hits, misses: now.misses - before.misses }
+      }
+      const fresh = () => rule.check(createRepoContext(root, base))
+
+      const violations = fresh()
+      assert.ok(violations.length > 0)
+      const first = cached()
+      assert.deepEqual(first.found, violations)
+      assert.ok(first.misses > 0)
+      const second = cached()
+      assert.deepEqual(second.found, violations, 'the second run still reports every violation')
+      assert.equal(second.misses, 0)
+      assert.ok(second.hits > 0)
+
+      const planted = Object.keys(violating).filter(
+        rel => code.test(rel) && violating[rel] !== clean[rel],
+      )
+      assert.ok(planted.length > 0)
+      for (const rel of planted) {
+        writeFileSync(join(root, rel), `// one line down\n${violating[rel]}`)
+        const moved = cached()
+        assert.ok(moved.misses > 0, `${rel} changed`)
+        assert.deepEqual(moved.found, fresh(), rel)
+        writeFileSync(join(root, rel), clean[rel] ?? 'export {}\n')
+        assert.deepEqual(cached().found, fresh(), `${rel} repaired`)
+      }
+    })
+
+  test('an import is resolved against the files of this run, not of the run that stored it', () => {
+    const root = tree({ 'src/a.ts': "import { b } from './b.ts'\nexport const a = b\n" })
+    const store = newStore()
+    const target = () => createRepoContext(root, base, store).imports('src/a.ts')[0]!.resolved
+    assert.equal(target(), null)
+    writeFileSync(join(root, 'src/b.ts'), 'export const b = 1\n')
+    const { misses } = fileCacheStats()
+    assert.equal(target(), 'src/b.ts')
+    assert.equal(fileCacheStats().misses, misses, 'src/a.ts itself is served from the store')
+  })
+
+  test('a fixture tree is scanned without the store', () => {
+    const before = fileCacheStats()
+    createRepoContext(tree({ 'src/a.ts': 'export {}\n' }), base).imports('src/a.ts')
+    const now = fileCacheStats()
+    assert.deepEqual([now.hits, now.misses], [before.hits, before.misses])
+    assert.equal(now.bypassed, before.bypassed + 1)
   })
 })
 
