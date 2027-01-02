@@ -1,7 +1,7 @@
 /**
  * Boundary transport custody, over real loopback wires:
  *   - an ambiguous path (dot segment, encoded separator) reaches a local lab verbatim on a single hop, and is refused
- *     when any reading of it is denylisted, off the lab, or on a hop that follows redirects;
+ *     when any reading of it is screened out, off the lab, or on a hop that follows redirects;
  *   - a secret in an uncompressed binary body is overwritten in place, host canaries kept; an archive stays scrubbed;
  *   - server-side code in an upload is admitted only beside this round's host-minted challenge, on an isolated lab proof hop;
  *   - a refused redirect settles the 3xx the target really sent.
@@ -17,7 +17,10 @@ import { tmpdir } from 'node:os'
 import { join, posix, resolve, sep } from 'node:path'
 import { after, before, describe, test } from 'node:test'
 import { gzipSync } from 'node:zlib'
-import { classifyRequestTarget } from '../src/server/boundary/transport/admitted-request-target.ts'
+import {
+  classifyRequestTarget,
+  targetReadings,
+} from '../src/server/boundary/transport/admitted-request-target.ts'
 import { admitUploadBody } from '../src/server/boundary/transport/admitted-upload-body.ts'
 import {
   RequestBroker,
@@ -171,7 +174,7 @@ describe('ambiguous request targets', () => {
     assert.deepEqual(received, [RAW], 'nothing more was sent')
   })
 
-  test('every reading is held against the operator denylist', async () => {
+  test('every route a server may resolve the path to is among its readings', async () => {
     const spellings = [
       '/public/..%2fadmin/users', // decoded, then dot-resolved
       '/admin/..%2fpublic', // as spelled
@@ -181,19 +184,15 @@ describe('ambiguous request targets', () => {
       '/public/%2e%2e%2f%252e%252e%2fadmin', // decoded twice
     ]
     for (const pathAndQuery of spellings) {
-      const single = { pathAndQuery, followRedirects: false }
-      const denying = (prefix: string) =>
-        new RequestAdmissionEngine({
-          env: { KOVO_ALLOW_LOCAL_LAB: '1' },
-          explicitDenylist: { pathPrefixes: [prefix] },
-        })
-      await assert.rejects(
-        send(single, labGrant(), { admissionEngine: denying('/admin') }),
-        { reasonCode: 'explicit_denylist' },
-        pathAndQuery,
+      const target = classifyRequestTarget(pathAndQuery, new URL(pathAndQuery, origin), true)
+      assert.ok(target, pathAndQuery)
+      const readings = targetReadings(target)
+      assert.ok(
+        readings.some(path => `${path}/`.startsWith('/admin/')),
+        `${pathAndQuery} is read as ${readings.join(' ')}`,
       )
-      const sent = await send(single, labGrant(), { admissionEngine: denying('/billing') })
-      assert.equal(sent.status, 200, `${pathAndQuery} is not on that denylist`)
+      const sent = await send({ pathAndQuery, followRedirects: false })
+      assert.equal(sent.status, 200, `${pathAndQuery} names nothing that is screened out`)
     }
     await assert.rejects(
       send({ pathAndQuery: '/static/..%2f.%2fetc%2f.%2fshadow', followRedirects: false }),

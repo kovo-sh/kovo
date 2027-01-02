@@ -36,9 +36,11 @@ import { redact, type NamedSecret } from '../../redact.ts'
 import { ORACLE_SPEC_REGISTRY } from '../coding-prove/oracle-spec-registry.ts'
 import type { KernelInputSnapshotV1 } from '../replay/kernel-input-snapshot.ts'
 import {
+  renamedRedirectOf,
   reviewerFactsOf,
   reviewerIdentityReadsOf,
   type CaseBody,
+  type CrossSiteRedirectFacts,
   type ShownSlot,
   type MintedReachRefs,
   type PriorAccountAccess,
@@ -56,6 +58,7 @@ import { NO_SIBLING_SPANS } from './sibling-policy-reopen.ts'
 import { redactedBodyOf, redactedUrlOf, requestTargetOf } from './case-redaction.ts'
 import type { CaseObservedDenial, CaseObservedExchange, CaseParty } from './case-denial-lines.ts'
 import { forkLabelsOf, type CaseForkLabel } from './case-fork-label.ts'
+import type { OwnerIdentityRelation } from './actor-identity-reads.ts'
 import type { ActorOwnerRelation } from './actor-standing.ts'
 import type { WritePersistence } from './authority-write-opening.ts'
 import {
@@ -109,11 +112,13 @@ export type CaseIdentityRead = {
   readonly responseContentType: string | null
 } & WithholdsPriorJudgment
 
-/** The same for the other side of the probed record: a persona its ids name, or the counterparty the capsule attests. */
+/** The same for another persona: one the probed record's ids name, its attested counterparty, or else any other account. */
 export type CaseOwnerIdentityRead = CaseIdentityRead & {
   readonly party: CaseParty
-  /** The ids of the probed record that state this persona's id; empty: the capsule's attestation alone names it. */
+  /** The ids of the probed record that state this persona's id. */
   readonly references: readonly OwnerReference[]
+  /** Present only when nothing recorded ties this persona to the probed object. */
+  readonly relationToProbedObject?: 'none_recorded'
 }
 
 /** The attorney's ENTIRE case input: nothing outside these fields can be projected (blindness by construction). */
@@ -154,6 +159,8 @@ export interface DefenseCaseDoc extends OmittedExchangeCatalog {
   readonly gatedCredential: CaseGatedCredential
   /** Present only where the effect under review is a read that a credential issued by the probe opened. */
   readonly mintedReach?: CaseMintedReach
+  /** Present only where the effect under review is the open redirect of a cross-site round. */
+  readonly crossSiteRedirect?: CrossSiteRedirectFacts<CaseReadAnswer>
   /** Route template of the parent collection the host chose not to read as the actor; absent: it skipped none. */
   readonly unfetchedListing?: string
   /** The values the host planted, for the host alone: no reader is shown the list (`span-claim-probe-fit.ts`). */
@@ -403,6 +410,7 @@ interface BlindedSiblings {
   readonly identityReads: readonly ReviewerIdentityRead[]
   readonly ownerIdentity: readonly {
     readonly persona: ReviewerPersona
+    readonly relation: OwnerIdentityRelation
     readonly references: readonly OwnerReference[]
     readonly reads: readonly ReviewerIdentityRead[]
   }[]
@@ -429,8 +437,8 @@ function blindedSiblingsOf(
     preWrite,
     credentialOwners: credentialOwners.map(personaOf),
     identityReads: reviewerIdentityReadsOf(snapshot, identityReads),
-    ownerIdentity: ownerIdentity.map(({ persona, references, reads }) => ({
-      ...{ persona: personaOf(persona), references },
+    ownerIdentity: ownerIdentity.map(({ persona, relation, references, reads }) => ({
+      ...{ persona: personaOf(persona), relation, references },
       reads: reviewerIdentityReadsOf(snapshot, reads),
     })),
   }
@@ -699,7 +707,8 @@ function caseDocOf(
           }),
     }
   }
-  const { storedExecution: ran } = reviewed
+  const { storedExecution: ran, crossSiteRedirect: turned } = reviewed
+  const urlOf = (url: string): string => redactedUrlOf(url, secrets)
   const statedAt = facts.findIndex(f => f.exchangeId === preWrite?.exchangeId)
   const tokensOf = (ids: readonly string[]): readonly string[] => {
     const included = new Set(ids)
@@ -730,8 +739,11 @@ function caseDocOf(
     ),
     actorIdentity: shuffled(identityReads.map(identityReadOf), draw),
     ownerIdentity: shuffled(
-      ownerIdentity.flatMap(({ persona, references, reads }) => {
-        const owner = { party: partyOfPersona(persona), references: referencesOf(references) }
+      ownerIdentity.flatMap(({ persona, relation, references, reads }) => {
+        const owner = {
+          ...{ party: partyOfPersona(persona), references: referencesOf(references) },
+          ...(relation === 'none_recorded' ? { relationToProbedObject: relation } : {}),
+        }
         return reads.map((r): CaseOwnerIdentityRead => ({ ...owner, ...identityReadOf(r) }))
       }),
       draw,
@@ -781,6 +793,7 @@ function caseDocOf(
     mintedCredential: mintedCredentialOf(),
     gatedCredential: gatedCredentialRowOf(reviewed.gatedCredential),
     ...(reached === null ? {} : { mintedReach: mintedReachOf(reached) }),
+    ...(turned === null ? {} : { crossSiteRedirect: renamedRedirectOf(turned, answerOf, urlOf) }),
     ...(reviewed.unfetchedListing === null
       ? {}
       : { unfetchedListing: redact(reviewed.unfetchedListing, secrets) }),

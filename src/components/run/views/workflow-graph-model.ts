@@ -9,7 +9,7 @@ import {
   plural,
 } from '../format.ts'
 import { PHASE_LABEL } from '../meta.ts'
-import { aggStatus } from '../model.ts'
+import { aggStatus, planStepOf } from '../model.ts'
 import type { FindingRow, RunEvent, RunModel } from '../model.ts'
 import { bounds, isLive, WF } from './workflow-layout.ts'
 import type { WfHead, WfLayout, WfNode } from './workflow-layout.ts'
@@ -196,7 +196,7 @@ export function nodeInfo(
   for (const n of L.nodes) {
     if (n.kind === 'worker') {
       const a = n.a!
-      const step = a.stepId ? m.stepById.get(a.stepId) : undefined
+      const step = planStepOf(m, a)
       const round0State = isRound0ThreatModelWorker(a)
         ? deriveRound0PipelineState({ assignment: a, detail: m.detail, events })
         : null

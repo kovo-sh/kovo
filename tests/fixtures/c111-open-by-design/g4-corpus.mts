@@ -455,13 +455,16 @@ export const gitIn = (dir: string, ...args: string[]): void =>
 /** One app stages to one commit sha whatever the clock reads: an acquittal key carries it from one close to the next. */
 const GIT_AT = '2026-01-01T00:00:00Z'
 
+/** A staged repo is scratch: no git command that writes one waits for the disk (`fast-import` flushes its pack). */
+const NO_FLUSH = ['-c', 'core.fsync=none']
+
 /** Commit everything in `dir` and pin that commit as the production intake does. */
 async function commitAndPin(dir: string, scratch: string): Promise<PinnedRepo> {
   // One shell runs all three: each fork of an engine-sized process costs more than the git command itself.
   // `--template=`: no sample hooks, nothing in a staged repo runs or reads them.
   const stage = 'git "$@" init -q --template= && git "$@" add . && git "$@" commit -qm intake'
   const env = { ...process.env, GIT_AUTHOR_DATE: GIT_AT, GIT_COMMITTER_DATE: GIT_AT }
-  const args = ['-C', dir, ...GIT_ID, '-c', 'maintenance.auto=false']
+  const args = ['-C', dir, ...GIT_ID, ...NO_FLUSH, '-c', 'maintenance.auto=false']
   execFileSync('sh', ['-c', stage, 'sh', ...args], { stdio: 'ignore', env })
   const pin = await pinRepoIntake(
     dir,
@@ -497,7 +500,10 @@ export async function stageAppRepos(
   for (const app of apps) cpSync(join(root, 'apps', app), join(dir, app), { recursive: true })
   const all = await commitAndPin(dir, scratch)
   const git = (args: readonly string[], input = ''): string[] =>
-    execFileSync('git', ['--git-dir', all.gitDir, ...args], { input, encoding: 'utf8' })
+    execFileSync('git', ['--git-dir', all.gitDir, ...NO_FLUSH, ...args], {
+      input,
+      encoding: 'utf8',
+    })
       .split('\n')
       .filter(Boolean)
   const trees = new Map(

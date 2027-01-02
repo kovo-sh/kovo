@@ -96,7 +96,7 @@ export function classifyTargetLoadStatus(status: number): TargetLoadStatusClass 
 
 /**
  * Blast radius of one target `429`:
- *   - `self_induced`: our own exclusive proof burst (synchronized batch / race lock holder) provoked it — honor
+ *   - `self_induced`: our own burst (requests one holder of the site sent together) provoked it — honor
  *     `Retry-After` on that route only; never halve the shared origin `adaptiveRps` nor feed the origin breaker.
  *   - `route`: a single route template is throttled — cool down ONLY that route.
  *   - `origin`: the route is unknown, or >= `routeThrottleEscalationTemplates` distinct templates 429'd in the window
@@ -107,7 +107,7 @@ export function classifyTargetLoadStatus(status: number): TargetLoadStatusClass 
 export type ThrottleScope = 'self_induced' | 'route' | 'origin'
 
 export interface ThrottleScopeInput {
-  /** The 429 arrived while this origin's exclusive batch/race lock was held (our own burst). */
+  /** The 429 answers a request of our own burst (`AnsweredDial.ownBurst`). */
   readonly exclusiveHolder: boolean
   /** The response's route template is known (WebSocket upgrades carry none). */
   readonly routeKnown: boolean
@@ -121,7 +121,8 @@ export interface ThrottleScopeInput {
 export function resolveThrottleScope(input: ThrottleScopeInput): ThrottleScope {
   if (input.exclusiveHolder) return 'self_induced'
   if (!input.routeKnown) return 'origin'
-  return input.distinctThrottledTemplates >= TARGET_LOAD_POLICY_DEFAULTS.routeThrottleEscalationTemplates
+  return input.distinctThrottledTemplates >=
+    TARGET_LOAD_POLICY_DEFAULTS.routeThrottleEscalationTemplates
     ? 'origin'
     : 'route'
 }
@@ -174,7 +175,8 @@ export function resolveThrottleCooldownMs(input: {
   /** The tripping response's declared reset in seconds (`parseRateLimitHeaders`), when it sent one. */
   readonly declaredResetSec: number | null
 }): number {
-  if (input.declaredResetSec !== null && input.declaredResetSec > 0) return input.declaredResetSec * 1000
+  if (input.declaredResetSec !== null && input.declaredResetSec > 0)
+    return input.declaredResetSec * 1000
   return Math.max(0, input.backoffMs)
 }
 
@@ -278,16 +280,24 @@ function phase0Lane(value: number | null | undefined, fallback: number, ceiling:
  * `exec-recon-planner.ts` parser): unset, blank, or non-finite keeps the default; any finite value is
  * floored and clamped to `[1, ceiling]` (so `0` / negatives resolve to `1`, not the default).
  */
-function baselineCaptureLane(value: number | null | undefined, fallback: number, ceiling: number): number {
+function baselineCaptureLane(
+  value: number | null | undefined,
+  fallback: number,
+  ceiling: number,
+): number {
   if (typeof value !== 'number') return fallback
   return Math.max(1, Math.min(ceiling, Math.floor(value)))
 }
 
 /** A SET `KOVO_PHASE_B_CONCURRENCY` (even blank / invalid → `null`) blocks the `KOVO_WORKER_CONCURRENCY` fallback. */
 function optionalPhaseBOverride(knobs: TargetLoadOverrides): number | null {
-  const value = knobs.phaseBConcurrency !== undefined ? knobs.phaseBConcurrency : knobs.workerConcurrency
+  const value =
+    knobs.phaseBConcurrency !== undefined ? knobs.phaseBConcurrency : knobs.workerConcurrency
   if (typeof value !== 'number' || value <= 0) return null
-  return Math.max(1, Math.min(TARGET_LOAD_POLICY_HARD_CEILINGS.phaseBConcurrency, Math.floor(value)))
+  return Math.max(
+    1,
+    Math.min(TARGET_LOAD_POLICY_HARD_CEILINGS.phaseBConcurrency, Math.floor(value)),
+  )
 }
 
 /** Resolve the read-only lane-concurrency snapshot for a run. */

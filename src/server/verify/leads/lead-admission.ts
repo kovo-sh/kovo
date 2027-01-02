@@ -15,7 +15,8 @@
  *      a sealed refusal shows that the object whose owner's mint it disclosed is kept back (`objectExposureOf`), it carried
  *      a credential nobody was handed where anonymous was refused the same object (`presentedCredentialCrossingOf`), the kernel refused
  *      an exported file only on what its source must answer, or what the probe presented took over an account or opened
- *      another user's data where a request without it was refused (`AnonCrossingProof`);
+ *      another user's data where a request without it was refused (`AnonCrossingProof`), or its capsule seals the open
+ *      redirect of a cross-site round (`decodeKisCrossSiteRedirect`);
  *   2. no committed Tier 1 finding covers the operation (template-aware either way, opId-aware) for the question its class
  *      settles, or proved the very probe exchange under another oracle of the same contract. A kernel-confirmed capsule is
  *      one round of a proof, not a finding: alone it covers nothing;
@@ -69,6 +70,7 @@ import {
   sealedOracleOf,
   type NonCodecClaim,
 } from '../replay/kis-host-gap-capsule.ts'
+import { decodeKisCrossSiteRedirect } from '../replay/kis-cross-site-redirect-codec.ts'
 import { isActorlessKisFact } from '../replay/kis-capsule-arms.ts'
 import {
   classifyKernelRejectCode,
@@ -300,6 +302,8 @@ interface BoundRowSummary {
   readonly probeIsAnon: boolean
   /** What shows that an anonymous probe crossed a boundary; `null` for a signed-in one too. */
   readonly anonCrossing: AnonCrossingProof | null
+  /** The capsule seals the open redirect of a cross-site round: an anonymous probe redeemed a value the victim was issued. */
+  readonly hasOpenRedirect: boolean
   readonly probeActorPersona: string | null
   /** The exact object the probe reached. */
   readonly target: ExactTarget
@@ -433,10 +437,7 @@ function boundSummaryOf(
     anonDeniedOnSameObject: refusals.length > 0,
     oracle: kisOracleIdentityOf(s),
     bodyless204WriteNoReadback: isBodyless204WriteNoReadback(s, probe),
-    policyPremiseVerified:
-      s.policyPremise !== null &&
-      s.policyPremise !== undefined &&
-      s.policyPremise.hostVerified === true,
+    policyPremiseVerified: s.policyPremise?.hostVerified === true,
     anonymousWriteEffect,
     crossPrincipalStoredExecution: isCrossPrincipalStoredExecution(s),
   }
@@ -446,9 +447,11 @@ function boundSummaryOf(
     anonymousRefusals: refusals,
     secrets,
   })
-  // The probe's own serve is no public one beside its bare request, nor is a new empty record that request was given.
+  // The probe's own serve is no public one beside its bare request or an open redirect, nor is a new empty record that request was given.
   const bareId = bareRefusalIdOf(anonCrossing)
-  const gatedServes = bareId === null ? [] : [probe.exchangeId, bareId]
+  const hasOpenRedirect = decodeKisCrossSiteRedirect(s).kind === 'recorded'
+  const ownServe = bareId !== null || hasOpenRedirect ? [probe.exchangeId] : []
+  const gatedServes = bareId === null ? ownServe : [...ownServe, bareId]
   const code = rowCode(s)
   const latticeCls = classifyKernelRejectCode(code, witness)
   const stageE = stageEReadingOf(s, code)
@@ -476,6 +479,7 @@ function boundSummaryOf(
       : wireReachabilityOf(probe, s),
     probeIsAnon: isAnonymousKisFact(s, probe),
     anonCrossing,
+    hasOpenRedirect,
     probeActorPersona: probe.actorPersona ?? null,
     target,
     witnessArgsKey: restWitnessArgsKeyOf(s, probe),
@@ -492,13 +496,8 @@ function boundSummaryOf(
       const fop = f === probe || sameOp.includes(f) ? op : operationOf(f, s)
       if (fop === null) return []
       const target = exactTargetKey(fop, f.path)
-      return [
-        {
-          target,
-          exchangeId: f.exchangeId,
-          withheld: scopedOut.includes(f.exchangeId) ? withheld : null,
-        },
-      ]
+      const isScopedOut = scopedOut.includes(f.exchangeId)
+      return [{ target, exchangeId: f.exchangeId, withheld: isScopedOut ? withheld : null }]
     }),
     anonScopedOut: [...scopedOut, ...gatedServes],
     // A decoy-gated disclosure lifts the probe's own serve alone: an open door in another capsule still vetoes it.
@@ -737,7 +736,7 @@ function selectFromSummaries(
     const effect = wireRowVetoEffectOf(b)
     if (effect.kind === 'refutes_alone' && !isProved(r, b)) recordVeto(effect.target)
     if (!reachesClaim(b.reached, b.isAccessControl)) drop(r, 'probe_not_live_2xx')
-    else if (b.probeIsAnon && b.isAccessControl && b.anonCrossing === null)
+    else if (b.probeIsAnon && b.isAccessControl && b.anonCrossing === null && !b.hasOpenRedirect)
       drop(r, 'probe_anonymous_on_access_control')
     else if (isHardDropRejectClass(cls)) dropInadmissible(r)
     else if (isProved(r, b)) drop(r, 'operation_already_confirmed')

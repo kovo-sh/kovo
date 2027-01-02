@@ -163,6 +163,7 @@ const turn = (
     agentTurn({
       ...job,
       spend: unlimitedSpend(),
+      secrets: [],
       directory,
       requestId: randomUUID(),
       scenario: 'coordinator',
