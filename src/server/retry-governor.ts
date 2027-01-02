@@ -131,6 +131,19 @@ const readsProbeObject = (read: ImpactStep, probe: ImpactStep): boolean =>
   sameReadTarget(read, probe) &&
   (sameImpactPrincipal(read, probe) || servesRecordNamedByPath(read.json, probe))
 
+/** The nearest reads of the written object on each side of the write at `at` are equal, and the first holds no sent value. */
+function readsShowWriteIgnored(steps: readonly ImpactStep[], at: number): boolean {
+  const probe = steps[at]!
+  const before = steps.slice(0, at).findLast(s => readsProbeObject(s, probe))
+  const after = steps.slice(at + 1).find(s => readsProbeObject(s, probe))
+  return (
+    before !== undefined &&
+    after !== undefined &&
+    baselineLacksWrittenValues(probe, before.json) &&
+    JSON.stringify(before.json) === JSON.stringify(after.json)
+  )
+}
+
 /**
  * Derive host-owned `OracleFailureCode` from structured impact verification steps when
  * `assessImpactEvidence` did not confirm. Fails closed to `'oracle_disagreement'` unless:
@@ -140,9 +153,9 @@ const readsProbeObject = (read: ImpactStep, probe: ImpactStep): boolean =>
  *     emit a positive remediation code.
  *   - Persisted mutation (`mass_assignment`/`business_logic`/`csrf`): no stub/decoy/echoed/
  *     anon-control rejection flag in `evidence`, AND either all probes were strictly denied
- *     alongside a healthy 2xx control OR an acknowledged non-202, non-stub 2xx mutation is
- *     chronologically bracketed by 2xx readbacks of the probe's own target with identical JSON state, and the
- *     baseline readback holds none of the values the mutation sent.
+ *     alongside a healthy 2xx control OR every acknowledged non-202, non-stub 2xx mutation is
+ *     chronologically bracketed by 2xx readbacks of its own target with identical JSON state, and its
+ *     baseline readback holds none of the values it sent.
  */
 export function deriveImpactRemediationCode(
   impactClass: string,
@@ -204,21 +217,14 @@ export function deriveImpactRemediationCode(
       p.status === 408 ||
       isJobStubBody(p.json)
     if (probes.some(isBlockedProbe)) return 'oracle_disagreement'
-    const mutProbeIdx = steps.findIndex(
-      s =>
-        s.arm === 'probe' &&
-        CRUD_MUTATION_METHODS.has(s.method.toUpperCase()) &&
-        isHttp2xx(s.status) &&
-        s.status !== 202 &&
-        !isJobStubBody(s.json),
-    )
-    if (mutProbeIdx < 0) return 'oracle_disagreement'
-    const probe = steps[mutProbeIdx]!
-    const readBefore = steps.slice(0, mutProbeIdx).findLast(s => readsProbeObject(s, probe))
-    const readAfter = steps.slice(mutProbeIdx + 1).find(s => readsProbeObject(s, probe))
-    if (!readBefore || !readAfter) return 'oracle_disagreement'
-    if (!baselineLacksWrittenValues(probe, readBefore.json)) return 'oracle_disagreement'
-    if (JSON.stringify(readBefore.json) === JSON.stringify(readAfter.json)) {
+    const isAcknowledgedWrite = (s: ImpactStep): boolean =>
+      s.arm === 'probe' &&
+      CRUD_MUTATION_METHODS.has(s.method.toUpperCase()) &&
+      isHttp2xx(s.status) &&
+      s.status !== 202 &&
+      !isJobStubBody(s.json)
+    const writes = steps.flatMap((s, i) => (isAcknowledgedWrite(s) ? [i] : []))
+    if (writes.length > 0 && writes.every(i => readsShowWriteIgnored(steps, i))) {
       return 'remediation_mutation_idempotent'
     }
   }

@@ -25,6 +25,7 @@ import {
   noCommitsResult,
   type NoCommitsOutcome,
 } from '../scripts/lib/no-commits-outcome.mts'
+import { unfiledBacklogP0s } from '../scripts/lib/post-merge-review-backlog-p0.mts'
 import { loadPendingSignoffs, pendingSignoffsPath } from '../scripts/pending-signoffs.mts'
 import { compileCacheEnv, runNode } from './helpers/drainer-fixture.ts'
 
@@ -243,8 +244,9 @@ describe('the settler', () => {
     return { events, git, repoDir, settle: () => settle(asked) }
   }
 
-  test('an already-on-main citation from before dispatch closes the row at the cited commit', async t => {
-    const f = fixture(t)
+  /** The worker cites a commit older than its dispatch base, which touches no leased file; the real classifier rules. */
+  const citesOldCommit = async (t: TestContext, row: Partial<BacklogItem>) => {
+    const f = fixture(t, claimed({ priority: 'p0', ...row }))
     const branch = `agents/${ID}`
     const s = settler(f, branch)
     const sha = s.git('rev-parse', 'HEAD')
@@ -267,20 +269,37 @@ describe('the settler', () => {
     })
     assert.equal(outcome.kind, 'empty_unexpected')
     f.stops(outcome, said)
+    const { detail } = noCommitsResult(outcome)
+    const blocks = () => {
+      const { blocking, fixed } = unfiledBacklogP0s(f.backlog, [])
+      assert.deepEqual(fixed, [], 'no release passes on the cited commit')
+      return blocking.map(p => p.reason)
+    }
+    return { f, s, branch, detail, blocks }
+  }
+  const told = { status: 'claim-ended', id: ID, source: 'room-filer', originRooms: [] }
 
+  test('a citation from before dispatch closes the row, and is never recorded as its fix', async t => {
+    const { f, s, detail, blocks } = await citesOldCommit(t, {})
     assert.equal(s.settle(), true)
-    assert.deepEqual([f.row().status, f.row().landedSha], ['done', sha])
+    const { status, landedSha, resolutionNote } = f.row()
+    assert.deepEqual([status, landedSha], ['done', undefined])
+    assert.equal(resolutionNote, `Nothing to change: ${detail} (log: ${f.jobLog})`)
     assert.deepEqual(s.events, [
-      {
-        status: 'claim-ended',
-        id: ID,
-        ending: 'already_on_main',
-        source: 'room-filer',
-        originRooms: [],
-        sha,
-        log: f.jobLog,
-      },
+      { ...told, ending: 'nothing_to_change', reason: detail, log: f.jobLog },
     ])
+    assert.deepEqual(blocks(), ['no_fix_named'])
+  })
+
+  test('a citation from before dispatch never closes a wrong confirmation', async t => {
+    const cited = await citesOldCommit(t, { defect: 'wrong_confirmation' })
+    const { f, s, branch, detail, blocks } = cited
+    assert.equal(s.settle(), false)
+    s.git('branch', '-D', branch) // While it exists, the branch holds the claim and nothing is told.
+    assert.equal(s.settle(), false)
+    assert.deepEqual([f.row().status, f.row().landedSha], ['claimed', undefined])
+    assert.deepEqual(s.events, [{ ...told, ending: 'needs_person', reason: detail, log: f.jobLog }])
+    assert.deepEqual(blocks(), ['unfinished'])
   })
 
   test('a transient exit reopens an empty branch claim and preserves an unpublished commit', t => {

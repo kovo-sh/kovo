@@ -465,13 +465,13 @@ test('the batch pass rate is counted per claimed batch, through the real queue, 
   const f = queueOf(t, [])
   const members = ['a', 'b', 'c', 'd', 'e'].map(b => `agents/${b}`)
   let n = 100
-  /** Enqueue all five branches at new heads, claim them as one batch and settle it; `red` fails its gate. */
-  const batch = (red: string | null) => {
+  /** Enqueue all five branches at new heads, claim them in batches of at most `max` and settle them; `red` fails its gate. */
+  const batch = (red: string | null, max: number) => {
     for (const branch of members)
       q.enqueueBranch({ branch, sha: sha(n++), nonKernel: true }, { file: f.file, env: f.env })
     const claims: QueueClaim[] = []
     while (claims.length < members.length)
-      claims.push(...q.dequeueReadyBatch({ file: f.file, env: f.env, soloSlots: 4 }))
+      claims.push(...q.dequeueReadyBatch({ file: f.file, env: f.env, soloSlots: 4, max }))
     const rows = claims.map(c => ({
       branch: c.branch,
       status: c.branch === red ? 'GATE_FAILED' : 'MERGED',
@@ -482,8 +482,8 @@ test('the batch pass rate is counted per claimed batch, through the real queue, 
   }
   const now = () => Date.now() + 1
   assert.deepEqual(batchPassRate([], now()), { p: null, samples: 0 })
-  assert.deepEqual(batchPassRate(batch(null), now()), { p: 1, samples: 1 })
-  const entries = batch('agents/b')
+  assert.deepEqual(batchPassRate(batch(null, 5), now()), { p: 1, samples: 1 })
+  const entries = batch('agents/b', 4)
   assert.deepEqual(
     batchPassRate(entries, now()),
     { p: 0.5, samples: 2 },

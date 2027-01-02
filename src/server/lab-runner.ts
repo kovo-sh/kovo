@@ -554,6 +554,7 @@ export class LabRunner extends LabRunnerBase {
     const builtImages: string[] = []
     const volumes: string[] = []
     const forgetRun = (): void => forgetLabProvisioning(params.runId)
+    const sweep = (): Promise<void> => this.supervisor.sweepFailedBoot(params.runId)
     // Strict pre-launch validation BEFORE touching Docker or creating any networks/containers!
     resolveLabConfigBootSource(labConfig) // a row with no declared boot source fails closed (never guessed)
     const safeComposeEnv = this.env !== process.env ? this.env : {}
@@ -570,7 +571,7 @@ export class LabRunner extends LabRunnerBase {
       () => closeLabEgress(profile),
       () => this.wireSensors.release(params.runId),
       () => reapLabLaunchContainers(this.supervisor, params.storage, params.runId, reapNames),
-      () => this.supervisor.sweepFailedBoot(params.runId),
+      sweep,
       forgetRun,
     )
     // The implicit single-service stack pre-fills `:8080`; only real configuration counts as explicit.
@@ -584,17 +585,17 @@ export class LabRunner extends LabRunnerBase {
     const runSlug = params.runId.replace(/[^a-z0-9]/gi, '').slice(0, 8).toLowerCase() || 'run'
     const shortRand = createHash('sha256').update(`${params.runId}:${randomUUID()}`).digest('hex').slice(0, 8)
     const networkName = `kovo-lab-${runSlug}-${shortRand}`
-    const staged = stageSanitizedRepo(realpathSync(params.repoDir), LAB_PATHS.repoPrefix)
+    // A scratch folder is named in the run's record before it is made, so a killed start leaves none that recovery cannot find.
+    const claimDir = (kind: 'left_dir' | 'proxy_dir') => (path: string): void => {
+      const artifact = { kind, path, scope: 'base' } as const
+      undo.splice(undo.indexOf(forgetRun), 0, () =>
+        this.supervisor.releaseArtifact(params.runId, artifact, safeRemoveLabTempDir(path).ok ? 'removed' : 'retained'))
+      this.supervisor.claimArtifact(params.runId, artifact)
+    }
+    const staged = stageSanitizedRepo(realpathSync(params.repoDir), LAB_PATHS.repoPrefix, claimDir('left_dir'))
     const sanitizedRepoDir = staged.dir
-    const removeRepo = (): unknown => safeRemoveLabTempDir(sanitizedRepoDir, [LAB_PATHS.repoPrefix])
-    undo.splice(undo.indexOf(forgetRun), 0, removeRepo)
     labRunEvent(params.storage, params.runId, 'lab.sandbox_staged', 'Repo staged on disk-backed CoW scratch', staged.detail)
-    const proxyDir = createLabProxyDir(params.runId, containerUser)
-    undo.splice(undo.indexOf(forgetRun), 0, () => {
-      const { ok } = safeRemoveLabTempDir(proxyDir, [LAB_PATHS.proxyPrefix])
-      this.supervisor.releaseArtifact(params.runId, { kind: 'proxy_dir', path: proxyDir, scope: 'base' }, ok ? 'removed' : 'retained')
-    })
-    this.supervisor.claimArtifact(params.runId, { kind: 'proxy_dir', path: proxyDir, scope: 'base' })
+    const proxyDir = createLabProxyDir(params.runId, claimDir('proxy_dir'), containerUser)
     const proxyContainerName = `kovo-lab-proxy-${shortRand}`
     // Pre-bound forwarder (dials the proxy socket per connection): the primary origin is known before any launch.
     const proxy = await createLoopbackSocketForwarder(join(proxyDir, LAB_PROXY_SOCKET_FILE), signal)
@@ -606,7 +607,7 @@ export class LabRunner extends LabRunnerBase {
     this.s0.forget(params.runId) // another boot is another target, even on a reused port
     // Named ahead: an aborted `network create` may still have created it. No volume or image exists before the network.
     // A cleanup residual (and any carried-forward resources) stays in the write-ahead record; the end of the boot disowns it.
-    undo.splice(undo.indexOf(removeRepo), 0, () =>
+    undo.splice(undo.indexOf(sweep) + 1, 0, () =>
       this.supervisor.cleanupDockerArtifacts({ runId: params.runId, volumes, images: builtImages, networkName }))
     const subnetSlot = await createLabNetworkOnSubnetSlot({
       docker: this.docker, runId: params.runId, networkName, serviceCount: 1 + sidecarServices.length,

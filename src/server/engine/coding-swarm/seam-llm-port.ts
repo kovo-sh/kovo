@@ -192,6 +192,8 @@ export function createSeamLlmPort(llm: V9SeamLlm, counters: SeamLlmCounterSink):
           outputTokens: usage?.actualOutputTokens ?? 0,
           ...(usage?.reasoningTokens ? { reasoningTokens: usage.reasoningTokens } : {}),
           costUsd,
+          ...(usage?.costSource ? { costSource: usage.costSource } : {}),
+          ...(usage?.upstreamProvider ? { upstreamProvider: usage.upstreamProvider } : {}),
         },
         model: llm.model,
       } satisfies SwarmLlmResponse)

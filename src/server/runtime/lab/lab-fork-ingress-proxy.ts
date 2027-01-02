@@ -227,9 +227,11 @@ export class AttachRunIngress {
     const { created } = held.ledger
     const id = randomBytes(6).toString('hex')
     const user = resolveLabContainerUser(this.#env)
-    const proxyDir = createLabProxyDir(runId, user)
-    held.dirs.push(proxyDir)
-    supervisor.claimArtifact(runId, { kind: 'proxy_dir', path: proxyDir, scope: 'fork' })
+    const claimDir = (path: string): void => {
+      held.dirs.push(path)
+      supervisor.claimArtifact(runId, { kind: 'proxy_dir', path, scope: 'fork' })
+    }
+    const proxyDir = createLabProxyDir(runId, claimDir, user)
     const ownerLabels = supervisor.ownerExtraLabels()
     const holderNetwork = `kovo-lab-attachhold-${id}`
     supervisor.claimArtifact(runId, { kind: 'fork_network', name: holderNetwork, scope: 'fork' })

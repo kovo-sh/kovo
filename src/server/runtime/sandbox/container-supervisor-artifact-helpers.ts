@@ -145,6 +145,7 @@ export function stateNames(state: SupervisedTargetState, artifact: RunArtifact):
     case 'image':
       return state.builtImages.includes(artifact.name)
     case 'left_dir':
+      return state.handle.sanitizedRepoDir === artifact.path
     case 'paused_container':
     case 'vm_template':
     case 'vm_clone':

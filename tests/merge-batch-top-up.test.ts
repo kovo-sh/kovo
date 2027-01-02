@@ -104,7 +104,7 @@ async function redHead(t: TestContext, sc: Scenario) {
       file,
       JSON.stringify({
         schema: q.readQueue(join(dir, 'absent.json')).schema,
-        batchSize: SIZE,
+        batchBand: { min: SIZE, max: SIZE },
         entries,
       }),
     )
@@ -242,7 +242,6 @@ test('only tickets the claim would have grouped with the kept members join', asy
       crit: { priority: 'critical', criticalReason: 'main-red' },
       kernel: { nonKernel: false },
       full: { gateLane: 'full' },
-      docker: { needsDocker: true },
       rearmed: {
         requeues: ['e', 'f'].map(prevSha => ({
           cause: { kind: 'repair' },
@@ -253,7 +252,7 @@ test('only tickets the claim would have grouped with the kept members join', asy
       },
       fits: {},
     },
-    headExtra: { gateLane: 'scoped', needsDocker: false },
+    headExtra: { gateLane: 'scoped' },
   })
   assert.deepEqual(r.asks[0], ['fits'], r.text)
 })
@@ -263,22 +262,6 @@ test('a candidate stacked on the red tip is released at once and its tickets joi
   assert.match(r.text, /SPECULATIVE_DISCARD reason=head_gate_red gate=2 .*branches=w1/)
   assert.deepEqual([...r.asks[0]!].sort(), ['w1', 'w2'], r.text)
   assert.deepEqual(r.passes, [['a', 'bad']], 'nothing is left to gate after the head')
-})
-
-test('a red Docker head discards the candidate of the other side once; it gates next, on its own', async t => {
-  const r = await redHead(t, {
-    head: ['a', 'bad'],
-    headExtra: { needsDocker: true },
-    waiting: { w1: { needsDocker: false }, w2: { needsDocker: true }, w3: { needsDocker: false } },
-    stacked: true,
-  })
-  assert.deepEqual(r.text.match(/SPECULATIVE_DISCARD .*/g)?.length, 1, r.text)
-  assert.match(r.text, /SPECULATIVE_DISCARD reason=head_gate_red gate=2 .*branches=w1,w3/)
-  assert.deepEqual(r.asks[0], ['w2'], 'only the Docker side joins the retest')
-  assert.deepEqual(r.passes, [
-    ['a', 'bad'],
-    ['w1', 'w3'],
-  ])
 })
 
 test('waiting tickets join the retest while a fast lane waits; it goes next, before any new batch', async t => {

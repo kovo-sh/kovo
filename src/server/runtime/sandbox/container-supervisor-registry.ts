@@ -449,15 +449,20 @@ export abstract class ContainerSupervisorRegistry {
   /** `writeOwnedRecord` while this process holds the run, else a disowned (pid 0) record `recoverAll()` reclaims. */
   private writeSettledRecord(runId: string, resources: LabRunResources, owned: boolean): void {
     if (owned) return this.writeOwnedRecord(runId, resources)
-    writeLabRunRecord(this.stateDir, {
-      ...resources,
-      version: 1,
-      runId,
-      updatedAt: Date.now(),
-      pid: 0,
-      pidNs: null,
-      pidStartTime: null,
-    })
+    const writer = { pid: this.ownerPid, pidNs: this.ownerPidNs, pidStartTime: this.ownerStartTime }
+    writeLabRunRecord(
+      this.stateDir,
+      {
+        ...resources,
+        version: 1,
+        runId,
+        updatedAt: Date.now(),
+        pid: 0,
+        pidNs: null,
+        pidStartTime: null,
+      },
+      writer,
+    )
   }
 
   recordContainerRow(

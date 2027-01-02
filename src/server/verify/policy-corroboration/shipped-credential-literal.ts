@@ -125,7 +125,7 @@ function shippedLiteralsOf(path: string, text: string): readonly string[] {
 }
 
 /**
- * Why a finding on a probe one value let in does not stand (`null`: it does, or no such value did). A value each deployment
+ * Why a finding on a probe one secret let in does not stand (`null`: it does, or no such value did). A secret each deployment
  * sets is a working guard, so only one the cited production source ships is a defect.
  */
 export function shippedCredentialGapOf(

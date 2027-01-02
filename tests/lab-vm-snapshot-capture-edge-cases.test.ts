@@ -103,7 +103,7 @@ else { process.stderr.write('No such image: ' + images); process.exitCode = 1 }
       DOCKER_HOST: `unix:///run/${engine}.sock`,
     })
     const { images = [...Object.keys(answers), ...Object.keys(answers)], cachedImages = [] } = asked
-    const map = await stageImagesIntoGuest({
+    const { guestImages: map } = await stageImagesIntoGuest({
       ...{
         images,
         cachedImages,
@@ -282,7 +282,7 @@ else { process.stderr.write('No such image: ' + images); process.exitCode = 1 }
       ...['run', '--detach', '--name', app, ...hardened, '--user', '1000:1000', ...mount],
       ...[image, 'sleep', '300'],
     ])
-    const map = await stageImagesIntoGuest({
+    const { guestImages: map } = await stageImagesIntoGuest({
       ...{ images: [], cachedImages: [SQLITE_HELPER_IMAGE], guest: { env }, hostEnv: env },
       ...{ scratchDir: scratch(t, '/var/tmp'), signal: t.signal },
     })
