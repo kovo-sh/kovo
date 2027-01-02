@@ -11,6 +11,10 @@
  *     plus the runner's own (UI tier, kernel/critical tags, learned interference).
  *   - Explicit opt-in isolation: a `// @isolated[: reason]` line in a file's header (first lines) always isolates it,
  *     with the reason surfaced in the census (`header:@isolated`).
+ *   - Folder watching: a test file that fails without the events of `fs.watch` on a folder says so in its header with
+ *     `// @watches-folder: <reason>` (the reason is required). On a machine whose temp folder reports no such events,
+ *     `KOVO_WATCHED_TMPDIR` names one that does, and the file gets its sandbox there (`testSandboxRoot` in
+ *     `scripts/runtime-profile.ts`). The mark changes nothing else: the file runs warm or isolated as without it.
  *   - Env profiles (`warmEnvProfile`): module-scope constant env writes (`process.env.K = 'v'` at column 0) and
  *     scoped `PROFILE_ENV_FLAGS` set/restore writes (`prev = process.env.K; process.env.K = '1'; ... process.env.K =
  *     prev` / `delete process.env.K`) form a file's env profile. The runner presets the profile in the file's env and
@@ -34,13 +38,27 @@ const PROFILE_ENV_FLAGS = Object.freeze({ KOVO_ALLOW_LOCAL_LAB: '1', KOVO_ALLOW_
 
 /** `// @isolated` or `// @isolated: <reason>` (also `/* ... *\/` / JSDoc lines) in a file's header. */
 const ISOLATED_HEADER_RE = /^[ \t]*(?:\/\/+|\/\*+|\*+)[ \t]*@isolated\b[ \t]*:?[ \t]*([^\n]*?)[ \t]*(?:\*\/)?[ \t]*$/m
+/** `// @watches-folder: <reason>`, in the same places. */
+const WATCHES_FOLDER_HEADER_RE = /^[ \t]*(?:\/\/+|\/\*+|\*+)[ \t]*@watches-folder\b[ \t]*:?[ \t]*([^\n]*?)[ \t]*(?:\*\/)?[ \t]*$/m
 /** Only the header counts: the first lines of the file, before test bodies. */
-const ISOLATED_HEADER_SCAN_CHARS = 4096
+const HEADER_SCAN_CHARS = 4096
+
+/** The header mark `re` finds: `{ reason }` (possibly empty) when present, else null. */
+function parseHeaderMark(re, source) {
+  const m = re.exec(String(source ?? '').slice(0, HEADER_SCAN_CHARS))
+  return m ? { reason: (m[1] || '').trim() } : null
+}
 
 /** Explicit `@isolated` header: `{ reason }` (possibly empty) when present, else null. */
 export function parseIsolatedHeader(source) {
-  const m = ISOLATED_HEADER_RE.exec(String(source ?? '').slice(0, ISOLATED_HEADER_SCAN_CHARS))
-  return m ? { reason: (m[1] || '').trim() } : null
+  return parseHeaderMark(ISOLATED_HEADER_RE, source)
+}
+
+/** Explicit `@watches-folder` header of `file`: `{ reason }` when present, else null. A mark without a reason throws. */
+export function parseWatchesFolderHeader(source, file) {
+  const mark = parseHeaderMark(WATCHES_FOLDER_HEADER_RE, source)
+  if (mark?.reason === '') throw new Error(`${file}: @watches-folder needs a reason (\`// @watches-folder: <reason>\`)`)
+  return mark
 }
 
 /** Directory fragments that always run process-isolated (replay sims). */
