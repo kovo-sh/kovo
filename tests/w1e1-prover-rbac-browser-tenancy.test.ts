@@ -91,7 +91,7 @@ describe('1. RBAC: a same-persona control never hides a served probe', () => {
 })
 
 describe('2. kovo-run routes every proof primitive to prove_inline', () => {
-  for (const member of ['probe', 'control', 'crossSite', 'chain'])
+  for (const member of ['probe', 'control', 'crossSite', 'forgeSession'])
     it(`kovo.${member}`, () => {
       assert.equal(classifyUnifiedKovoRun({}, `await kovo.${member}(fn)`), 'prove_inline')
       assert.equal(classifyUnifiedKovoRun({}, `await kovo['${member}'](fn)`), 'prove_inline')
