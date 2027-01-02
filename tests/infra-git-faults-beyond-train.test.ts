@@ -29,6 +29,7 @@ import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
 import { after, test, type TestContext } from 'node:test'
 
+import { readBranchFailures } from '../scripts/lib/branch-failure-record.mts'
 import { p0BranchProgress } from '../scripts/lib/post-merge-p0-stall.mts'
 import { preEnqueueCheckJob } from '../scripts/lib/pre-enqueue-check.mts'
 import {
@@ -341,7 +342,7 @@ function placedCheck(
   assert.equal(remoteCalls.length, 1, said.join('\n'))
   const rows = join(state, 'pre-enqueue-verdicts')
   const ledgered = readdirSync(rows).map(f => readFileSync(join(rows, f), 'utf8'))
-  return { result, fanouts, remote: remoteCalls[0]!, said, ledgered }
+  return { result, fanouts, remote: remoteCalls[0]!, said, ledgered, state }
 }
 
 /** A grader's own exit: its clock's report is on fd 3 (own-clock-run.mts). */
@@ -403,10 +404,12 @@ test('only a check that came to its container suites is ledgered as whole', t =>
   const isWhole = (runTests: '0' | '1') => {
     const env = { KOVO_PRE_ENQUEUE_RUN_TESTS: runTests }
     const remote = () => reply('', 0, `PRE_ENQUEUE_RESULT ${JSON.stringify(pass)}\n`)
-    const { ledgered, said } = placedCheck(t, remote, env)
-    const row = JSON.parse(ledgered[0]!) as { verdict: { kind: string }; isWhole: boolean }
+    const { ledgered, said, state } = placedCheck(t, remote, env)
+    const row = JSON.parse(ledgered[0]!) as Record<'branch' | 'sha', string> & {
+      verdict: { kind: string }
+    }
     assert.equal(row.verdict.kind, 'passed', said.join('\n'))
-    return row.isWhole
+    return readBranchFailures(state, row.branch).wholePassAskedMs.has(row.sha)
   }
   assert.deepEqual([isWhole('1'), isWhole('0')], [true, false])
 })

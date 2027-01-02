@@ -150,9 +150,9 @@ export function mayShareGroup(failures: BranchFailures, sha: string): GroupStand
     : { kind: 'alone', because: 'the branch failed, and this head passed no whole check since' }
 }
 
-// `branch-failure-record.mts <branch> <sha>`: merge-stream.sh's entry for a gate that failed.
+// merge-stream.sh's entry.
 if (import.meta.main) {
-  const [branch = '', sha = ''] = process.argv.slice(2)
-  const status = MERGE_STATUS.GATE_FAILED
+  const [branch, sha, status] = process.argv.slice(2)
+  if (!branch || !sha || !status) throw new Error('usage: <branch> <sha> <status>')
   noteGateVerdict(resolveMergeTrainQueueDir(), { branch, sha, status })
 }

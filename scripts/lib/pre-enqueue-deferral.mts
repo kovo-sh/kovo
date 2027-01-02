@@ -589,9 +589,12 @@ export function preEnqueueStanding(
   sha: string,
 ): PreEnqueueStanding {
   const read = readRow(queueDir, branch, sha)
+  const admitted = (fact: PreEnqueueFact): PreEnqueueStanding => ({
+    ...{ kind: 'admitted', fact: factAfterFailure(queueDir, { branch, sha }, fact) },
+  })
   switch (read.kind) {
     case 'absent':
-      return { kind: 'admitted', fact: factAfterFailure(queueDir, { branch, sha }, { kind: 'unchecked' }) }
+      return admitted({ kind: 'unchecked' })
     case 'torn':
       return { kind: 'admitted', fact: settleUnreadable(queueDir, { branch, sha }, read) }
     case 'read-error':
@@ -608,8 +611,7 @@ export function preEnqueueStanding(
       return assertNever(read)
   }
   const { row } = read
-  if (row.verdict.kind !== 'failed')
-    return { kind: 'admitted', fact: factAfterFailure(queueDir, { branch, sha }, factOf(row.verdict)) }
+  if (row.verdict.kind !== 'failed') return admitted(factOf(row.verdict))
   const main = trainMainAnchor(queueDir)
   const log = row.verdict.log ? ` ${row.verdict.log}` : ''
   const at = `branch=${branch} sha=${sha.slice(0, 12)} reason=${row.verdict.reason} at=${row.at}${log}`
@@ -631,7 +633,7 @@ export function preEnqueueStanding(
   process.stderr.write(
     `merge-train-queue: PRE_ENQUEUE_FAIL_REARMED ${at} failed_main=${anchorText(row.main)} main=${anchorText(main)}\n`,
   )
-  return { kind: 'admitted', fact: factAfterFailure(queueDir, { branch, sha }, { kind: 'unchecked' }) }
+  return admitted({ kind: 'unchecked' })
 }
 
 /**
