@@ -6,7 +6,8 @@
  * - v8 families: `rawInput` role-field bindings (the script's declared `role` tag naming a kernel role
  *   field, bound to the recorded exchange id), the caller's `--mode` when it names a registered `mode_forwarded`
  *   row (the kernel's exact sub-rule value), plus `econCtx` (denied pre-chain controls, terminal hops minus any
- *   `setup` / `cleanup`-declared hop (the pointer carries no arm overrides),
+ *   `setup` / `cleanup`-declared hop (the pointer carries no arm overrides; `economic_conservation` keeps every
+ *   recorded write whatever its tag),
  *   post-chain readbacks, cited ids, configured persona role labels);
  * - single-hop: `armOverrides` (denied controls -> `control`, declared probes -> `probe`) and
  *   `expectControlDenied` when at least one genuine denied control was recorded.
@@ -19,6 +20,7 @@
  * the v8 pre-chain controls. Nothing is ever synthesized, and the kernel re-checks every binding against the fact log.
  */
 
+import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { isHttpDeniedOrNotFound } from '../../kernel/fact-graph/predicates.ts'
 import type { HostFactLog } from '../../host-fact-log.ts'
 import type { BoundKernel } from '../../kernel/index.ts'
@@ -390,10 +392,38 @@ function v8TerminalHopIds(ev: TerminalEvidence): readonly string[] {
   return ev.termHopIds.filter(id => (ev.armOverrides.get(id) ?? 'probe') === 'probe')
 }
 
+const ECONOMIC_CONSERVATION_FAMILY = 'economic_conservation'
+const NO_WRITES: ReadonlySet<string> = new Set()
+
+/**
+ * The writes an `economic_conservation` window must account for (empty for every other family): every round exchange
+ * whose method is not a replay-safe read, whatever its role tag. A tag cannot attest that the baseline readback already
+ * shows a write's effect, so the kernel (`checkConservationWindow`) orders each one against the window itself.
+ */
+function conservationWriteIds(
+  family: string,
+  exchanges: readonly TerminalEvidenceExchange[],
+): ReadonlySet<string> {
+  if (family !== ECONOMIC_CONSERVATION_FAMILY) return NO_WRITES
+  return new Set(exchanges.filter(e => !isReplaySafeReadMethod(e.method)).map(e => e.exchangeId))
+}
+
+/**
+ * `econCtx.termHopExchangeIds` in round order: the v8 terminal hops plus the conservation writes. An auxiliary read
+ * stays out, so it can never be picked as the final readback.
+ */
+function v8TermHopExchangeIds(
+  ev: TerminalEvidence,
+  conservationWrites: ReadonlySet<string>,
+): readonly string[] {
+  const hops = new Set(v8TerminalHopIds(ev))
+  return ev.refs.filter(id => hops.has(id) || conservationWrites.has(id))
+}
+
 /**
  * The round's recorded exchanges (round order) as citation candidates, ranked by custody. `anchor` (never dropped):
- * every role:'control' exchange, every kernel role-field binding and the receipt target (and an
- * exchange with no recorded projection). `tagged`: any other role tag. `same_route`: an untagged exchange on the
+ * every role:'control' exchange, every kernel role-field binding, the receipt target, every conservation write (over the
+ * bound the round fails closed instead of hiding one from the kernel) and an exchange with no recorded projection. `tagged`: any other role tag. `same_route`: an untagged exchange on the
  * target's method + path (a v8 family round, which has no receipt target, ranks every untagged exchange here: each is
  * a terminal-hop candidate). Only untagged exchanges on other routes are `exploration`.
  */
@@ -401,6 +431,7 @@ function receiptCitationCandidates(
   exchanges: readonly TerminalEvidenceExchange[],
   ev: TerminalEvidence,
   target: TerminalEvidenceExchange | null,
+  conservationWrites: ReadonlySet<string>,
 ): readonly { readonly exchangeId: string; readonly rank: ReceiptCitationRank }[] {
   const byId = new Map(exchanges.map(e => [e.exchangeId, e]))
   const roleBound = new Set(Object.values(ev.roleBindings))
@@ -410,6 +441,7 @@ function receiptCitationCandidates(
       e === undefined ||
       e.roleTag === CONTROL_ROLE_TAG ||
       roleBound.has(exchangeId) ||
+      conservationWrites.has(exchangeId) ||
       exchangeId === target?.exchangeId
         ? 'anchor'
         : e.roleTag !== undefined
@@ -485,9 +517,10 @@ export function settleTerminalOracle(
     .find(f => f === input.oracle)
   if (v8Family !== undefined) {
     // A v8 family call binds by kernel role field; its composite hops carry the same bound: the same selector cites.
+    const conservationWrites = conservationWriteIds(v8Family, exchanges)
     const cited = boundTerminalReceiptCitations(
       input.oracle,
-      receiptCitationCandidates(exchanges, ev, null),
+      receiptCitationCandidates(exchanges, ev, null, conservationWrites),
     )
     if (cited.kind === 'over_cap') {
       const code = machineCode('terminal_oracle_rejected', cited.reasonCode)
@@ -517,7 +550,7 @@ export function settleTerminalOracle(
         },
         econCtx: {
           preChainControlExchangeIds: ev.negativeControlIds,
-          termHopExchangeIds: onlyCited(v8TerminalHopIds(ev)),
+          termHopExchangeIds: onlyCited(v8TermHopExchangeIds(ev, conservationWrites)),
           postChainReadbackExchangeIds: onlyCited(ev.readbackIds),
           citedExchangeIds: cited.exchangeIds,
           personaRoleLabels: ev.personaRoleLabels,
@@ -564,7 +597,7 @@ export function settleTerminalOracle(
   const { target } = selection
   const cited = boundTerminalReceiptCitations(
     input.oracle,
-    receiptCitationCandidates(exchanges, ev, target),
+    receiptCitationCandidates(exchanges, ev, target, NO_WRITES),
   )
   if (cited.kind === 'over_cap') {
     const code = machineCode('terminal_oracle_rejected', cited.reasonCode)
