@@ -91,10 +91,13 @@ test('walkClonedRepo reports a schema over the limit as oversized instead of ind
   const warnings: string[] = []
   const walked = walkClonedRepo(root, [], limit, warnings)
 
-  assert.deepEqual(new Map(walked.schemaFiles.map(f => [f.path, f.content])), new Map([
-    ['at-limit.json', atLimit],
-    ['multibyte.json', multibyte],
-  ]))
+  assert.deepEqual(
+    new Map(walked.schemaFiles.map(f => [f.path, f.content])),
+    new Map([
+      ['at-limit.json', atLimit],
+      ['multibyte.json', multibyte],
+    ]),
+  )
   assert.deepEqual(walked.unreadableFiles, [
     { path: 'over.graphql', reason: 'oversized' },
     { path: 'over.json', reason: 'oversized' },
