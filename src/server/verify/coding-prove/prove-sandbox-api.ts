@@ -5,6 +5,8 @@
  * Misuse raises `ProveSandboxApiMisuseError` carrying the exact usage signature so the host classifies it as `sandbox_api_misuse` instead of an opaque `script_error`.
  */
 
+import { type AuthMutation, authMutationSchema } from '../../../replay-spec.ts'
+import { isUnauthenticatedPersonaId } from '../../core/auth/unauthenticated-persona.ts'
 import type { RuntimeCsrfMode } from '../../core/ports/kovo-scan-runtime.ts'
 import { extractNextActionFlightData } from '../../core/http/next-flight.ts'
 import { decodeCsvWireBody } from '../../core/http/csv-wire-codec.ts'
@@ -61,6 +63,8 @@ export interface ProveHttpRequest extends ProveWireBody {
   readonly json?: unknown
   /** `omit`: no host-bound anti-forgery token / same-origin `Origin` (absent = `auto`). */
   readonly csrf?: RuntimeCsrfMode | undefined
+  /** How the broker changes the sending user's own JWT on the wire; absent = it is sent as it is. */
+  readonly authMutation?: AuthMutation | undefined
   /** Return a 429 as-is and never wait out a Retry-After before this request (`prove-rate-limit-probe.ts`). */
   readonly raw429?: boolean | undefined
   /** Host-owned settlement tag of a host arm send (never script-supplied: `kovo.http` takes no `role` option). */
@@ -241,6 +245,7 @@ function normalizeHttpArgs(scriptArgs: unknown[]): NormalizedUserFetchCall {
   const { body, wire } = normalizeBody(raw, headers)
   const method = optionalString(raw, 'method')
   const csrf = csrfOptionOf(raw['csrf'])
+  const authMutation = authMutationOptionOf(persona, raw['authMutation'])
   const raw429 = raw['raw429']
   if (isSet(raw, 'raw429') && typeof raw429 !== 'boolean')
     throw misuse('"raw429" must be a boolean')
@@ -264,9 +269,24 @@ function normalizeHttpArgs(scriptArgs: unknown[]): NormalizedUserFetchCall {
       ...wire,
       ...(raw['json'] !== undefined ? { json: raw['json'] } : {}),
       ...(csrf === 'auto' || csrf === 'omit' ? { csrf } : {}),
+      ...(authMutation !== undefined ? { authMutation } : {}),
       ...(typeof raw429 === 'boolean' ? { raw429 } : {}),
     },
   }
+}
+
+/** The JWT change a script asked for, checked by the broker's own schema (`undefined`: none). */
+function authMutationOptionOf(persona: string, raw: unknown): AuthMutation | undefined {
+  if (raw === undefined || raw === null) return undefined
+  if (isUnauthenticatedPersonaId(persona))
+    throw misuse(
+      '"authMutation" changes the JWT a user is signed in with: send it as that user (owner.fetch), never as anon or a kovo.jar()',
+    )
+  const parsed = authMutationSchema.safeParse(raw)
+  if (parsed.success) return parsed.data
+  const [issue] = parsed.error.issues
+  const at = ['authMutation', ...(issue?.path ?? [])].map(String).join('.')
+  throw misuse(`"${at}" is invalid: ${issue?.message ?? 'unknown shape'}`)
 }
 
 function csrfOptionOf(raw: unknown): RuntimeCsrfMode | CsrfBinding | undefined {

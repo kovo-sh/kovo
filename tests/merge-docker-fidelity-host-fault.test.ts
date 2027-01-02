@@ -7,7 +7,7 @@
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { after, test } from 'node:test'
@@ -28,11 +28,13 @@ function sh(cmd: string, cwd: string): string {
 const repo = join(tmp, 'repo')
 mkdirSync(join(repo, 'worker'), { recursive: true })
 mkdirSync(join(repo, 'tests'))
-writeFileSync(join(repo, 'worker/a.txt'), 'a\n')
+writeFileSync(join(repo, 'worker/Dockerfile'), 'a\n')
+// What goes into the worker image starts the wipe suite as well; here it passes.
+writeFileSync(join(repo, 'tests/attorney-sandbox-wipe-docker.test.ts'), '')
 const g = 'git -c user.email=t@t -c user.name=t -c commit.gpgsign=false'
 sh(`git init -q && ${g} add -A && ${g} commit -qm base`, repo)
 const base = sh('git rev-parse HEAD', repo)
-writeFileSync(join(repo, 'worker/a.txt'), 'b\n')
+writeFileSync(join(repo, 'worker/Dockerfile'), 'b\n')
 writeFileSync(join(repo, 'tests/docker-boundary-fidelity.test.ts'), 'process.exit(1)\n')
 sh(`${g} add -A && ${g} commit -qm tip`, repo)
 const tip = sh('git rev-parse HEAD', repo)
@@ -47,6 +49,12 @@ chmodSync(join(bin, 'docker'), 0o755)
 const pinDir = join(tmp, 'scripts')
 mkdirSync(join(pinDir, 'lib'), { recursive: true })
 writeFileSync(join(pinDir, 'lib/prefer-mise-node.sh'), 'prefer_mise_node() { :; }\n')
+const PICKER = 'lib/docker-suite-pick.mts'
+symlinkSync(join(ROOT, 'scripts', PICKER), join(pinDir, PICKER))
+// The suites can be picked there, but not run: the pin helper is missing.
+const noPinDir = join(tmp, 'no-pin')
+mkdirSync(join(noPinDir, 'lib'), { recursive: true })
+symlinkSync(join(ROOT, 'scripts', PICKER), join(noPinDir, PICKER))
 
 function run(scriptDir: string, b: string): { rc: number; verdict: string; err: string } {
   const script =
@@ -72,9 +80,17 @@ test('failed git diff is infra fault 75 / GATE_UNAVAILABLE, never GATE_FAILED', 
 })
 
 test('missing prefer-mise-node.sh pin helper is infra fault 75 / GATE_UNAVAILABLE', () => {
+  const got = run(noPinDir, base)
+  assert.equal(got.rc, 75, got.err)
+  assert.equal(got.verdict, 'GATE_UNAVAILABLE', got.err)
+  assert.match(got.err, /cannot load \S+prefer-mise-node\.sh/)
+})
+
+test('no answer to which suites run is infra fault 75 / GATE_UNAVAILABLE, never a pass', () => {
   const got = run(join(tmp, 'nowhere'), base)
   assert.equal(got.rc, 75, got.err)
   assert.equal(got.verdict, 'GATE_UNAVAILABLE', got.err)
+  assert.match(got.err, /cannot tell which Docker suites this diff runs/)
 })
 
 test('a real suite failure is still a conclusive 1 / GATE_FAILED', () => {

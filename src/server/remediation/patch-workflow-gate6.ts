@@ -269,14 +269,13 @@ function retestSignal({ lr }: Gate6Trial, other: AbortSignal | undefined): Abort
 
 /** Resolve the safe read-only / idempotent benign baseline caller for this trial (`null` when none exists). */
 function resolveGate6Baseline(trial: Gate6Trial): SynthesizedBaselineCaller | null {
-  const { params, lr } = trial
+  const { lr } = trial
   return patchWorkflowHost().synthesizeGate6BaselineCaller({
-    explicitBaselineCaller: lr.baselineCaller,
-    explicitExpectStatus: lr.baselineExpectStatus,
+    ...(lr.baselineCaller !== undefined ? { explicitBaselineCaller: lr.baselineCaller } : {}),
+    ...(lr.baselineExpectStatus !== undefined
+      ? { explicitExpectStatus: lr.baselineExpectStatus }
+      : {}),
     replaySpec: lr.replaySpec,
-    finding: params.finding,
-    storage: lr.storage,
-    runId: lr.runId,
     grant: lr.grant,
   })
 }
@@ -427,9 +426,9 @@ async function runReplayGate6Trial(
     broker: lr.broker,
     grant: lr.grant,
     signal: retestSignal(trial, params.signal ?? AbortSignal.timeout(60_000)),
-    storage: lr.storage,
+    ...(lr.storage !== undefined ? { storage: lr.storage } : {}),
     runId: lr.runId,
-    assignmentId: lr.assignmentId,
+    ...(lr.assignmentId !== undefined ? { assignmentId: lr.assignmentId } : {}),
     envelopeTrust: gate6Trust,
   })
 

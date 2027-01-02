@@ -40,7 +40,8 @@ interface PendingDeviceFlow {
   createdAtMs: number
   githubBaseUrl: string
   apiBaseUrl: string
-  dataDir?: string
+  /** `null`: the start named none, so the poll has to. */
+  dataDir: string | null
 }
 
 const pendingDeviceFlows = new Map<string, PendingDeviceFlow>()
@@ -157,7 +158,7 @@ export async function startGithubDeviceFlowWith(
     createdAtMs: nowMs,
     githubBaseUrl: githubBase,
     apiBaseUrl: apiBase,
-    dataDir: input.dataDir,
+    dataDir: input.dataDir ?? null,
   })
 
   return {
@@ -349,7 +350,7 @@ export async function pollGithubDeviceFlowWith(
       apiBaseUrl: apiBase,
       githubBaseUrl: githubBase,
       fetchImpl: fetchFn,
-      signal: options.signal,
+      ...(options.signal !== undefined ? { signal: options.signal } : {}),
     })
     repoCount = listed.repos.length
     accountStatus = host.getGithubAuthStatus(effectiveDataDir, undefined, githubBase)

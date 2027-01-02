@@ -13,12 +13,12 @@
  */
 import { execFile, spawn } from 'node:child_process'
 import type { ChildProcess } from 'node:child_process'
-import { readFileSync } from 'node:fs'
 import { constants as osConstants } from 'node:os'
 import { StringDecoder } from 'node:string_decoder'
 import { MAC_PROCS_JS } from './host-counters.mts'
 import {
   CHECKOUT_COMPILE_CACHE_DIR,
+  COMPILE_CACHE_REMOVE_LINE,
   checkoutCompileCacheShellLines,
 } from './node-compile-cache.mts'
 import { GATE_JOB_KINDS } from './pool-headroom-limits.mts'
@@ -454,7 +454,8 @@ export const REMOTE_WORKTREE_CLEANUP_FAILED = 'worktree cleanup failed: '
 
 /**
  * Cleanup-trap fragment (after `rc=$?`): remove $WT through the locked lifecycle; a failed removal is reported, sets
- * KEEP_TMP=1 (pool-scheduler keeps the temp dir for inspection), and turns a green run into `faultExit`.
+ * KEEP_TMP=1 (pool-scheduler keeps the temp dir for inspection), and turns a green run into `faultExit`. The command's
+ * compile cache in memory goes in every case.
  */
 export function remoteWorktreeCleanupLines(faultExit: number): string[] {
   return [
@@ -462,34 +463,20 @@ export function remoteWorktreeCleanupLines(faultExit: number): string[] {
     `    printf '\\n%s%s (staging: %s)\\n' ${shellQuote(REMOTE_WORKTREE_CLEANUP_FAILED)} "$WT" "$REMOTE_TMP" >&2`,
     '    KEEP_TMP=1',
     `    if [ "$rc" -eq 0 ]; then rc=${faultExit}; fi`,
-    '  else wt_reaped=1; fi',
+    '  fi',
+    COMPILE_CACHE_REMOVE_LINE,
   ]
 }
 
 /**
- * What a slot's compile cache may keep between two gates: twice what one checkout fills. Measured 2027-01-01 in 15 slots: up
- * to 26,000 entries of the checkout's own modules, 195 MB and a part block each. The trim takes what was written first (the
- * disks record no reads), which is what the next gate reads, so at 200 MB nearly every gate started cold.
- */
-const GATE_SLOT_CACHE_MB = 400
-
-/**
- * Run in the EXIT trap after disposing of the worktree, with the slot lease still held on fd 9. A slot that keeps its
- * checkout keeps its compile cache, trimmed here once no process is left in the checkout; a disposed slot takes it along.
+ * Run in the EXIT trap after disposing of the worktree, with the slot lease still held on fd 9: remove the compile cache
+ * that earlier gates (or one without `/dev/shm`) left in the slot, and the slot itself when it keeps no checkout.
  */
 export function remoteGateSlotReleaseLines(): string[] {
-  // Read here, not on import: a tool that copies only the imported modules (run-babysitter.mjs alone) has no .sh file.
-  const prune = readFileSync(new URL('./node-compile-cache-prune.sh', import.meta.url), 'utf8')
   return [
     '  if [ -n "$SLOT_DIR" ]; then',
-    `    slot_cache="$SLOT_DIR/${CHECKOUT_COMPILE_CACHE_DIR}"`,
-    '    if [ ! -e "$SLOT_DIR/wt" ] && [ ! -L "$SLOT_DIR/wt" ]; then',
-    '      rm -rf -- "$slot_cache" || true',
-    '      rmdir -- "$SLOT_DIR" 2>/dev/null || true',
-    '    elif [ "$wt_reaped" = 1 ] && [ -d "$slot_cache" ]; then',
-    `      bash -c ${shellQuote(`${prune}kovo_prune_compile_cache "$1" "$2"`)} kovo-cache-trim ` +
-      `"$slot_cache" ${GATE_SLOT_CACHE_MB * 1024} >&2 || echo "node-compile-cache: could not trim $slot_cache" >&2`,
-    '    fi',
+    `    rm -rf -- "$SLOT_DIR/${CHECKOUT_COMPILE_CACHE_DIR}" || true`,
+    '    rmdir -- "$SLOT_DIR" 2>/dev/null || true',
     '  fi',
   ]
 }
@@ -552,7 +539,7 @@ const MEMORY_SCOPE_EXIT_LINES: readonly string[] = [
  * Run `cmd` in $WT as its own session / process group (BH7-08), record the group leader with `cmdPidLine` (the
  * rescue kit's CMD_PID file line) for the SIGTERM rescue, and turn INT / TERM / HUP into a whole-group kill
  * (TERM, 3s, KILL) that exits 128+signal through the EXIT trap. Leaves `cmd_rc` set and `set +e` active.
- * Every remote command gets the compile cache folder of its checkout (see node-compile-cache.mts).
+ * Every remote command gets a compile cache folder of its own (see node-compile-cache.mts).
  * `setsid`, `env` and `systemd-run --scope` each exec the next one, so CMD_PID stays the pid and group of the command.
  */
 export function remoteProcessGroupRunLines(
@@ -565,7 +552,6 @@ export function remoteProcessGroupRunLines(
   const enter = scoped ? `cd "$WT" && set -f && IFS='\n' && exec` : 'cd "$WT" && exec'
   const prefix = scoped ? '$mem_argv ' : ''
   return [
-    ...checkoutCompileCacheShellLines(),
     'CMD_PID=""',
     'on_signal() {',
     '  sig_rc=$1',
@@ -581,6 +567,8 @@ export function remoteProcessGroupRunLines(
     "trap 'on_signal 130' INT",
     "trap 'on_signal 143' TERM",
     "trap 'on_signal 129' HUP",
+    // After the traps: a signal from here on ends in the EXIT trap, which removes the folder.
+    ...checkoutCompileCacheShellLines(),
     'set +e',
     ...(scoped ? MEMORY_SCOPE_LINES : []),
     'if command -v setsid >/dev/null 2>&1; then',

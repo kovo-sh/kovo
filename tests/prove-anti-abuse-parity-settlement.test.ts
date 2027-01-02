@@ -1,13 +1,12 @@
 /**
  * `kovo-run --prove anti_abuse_parity` host settlement (<1s, $0): the registry route dispatches through the real
- * `settleRound` into the untouched kernel `evaluateAntiAbuseParity`, fed only from a real `HostFactLog`
- * (host seq, timing window, wire bodies, bound auth custody). A no-lockout login confirms; its clean twins
- * (429 throttle after a few guesses, a locked account, a counter reset slipped into the window) reject (0 FP).
- * C107 Wave 1: a JSON-body token minted by the control credits liveness only through ONE host-recorded
- * role:'tokenReadback' arm landed after the control; no readback, a straddling one, or two of them never confirm.
- * R3-05: the host brackets that readback through the recording replay port: the negative control (only the token slot
- * swapped for an unissued shape-alike one), then the verbatim liveness replay; only a typed credential denial of the
- * control plus the same principal-naming answer on the liveness replay lets the readback credit.
+ * `settleRound`, fed only from a real `HostFactLog` (host seq, timing window, wire bodies, bound auth custody). No Tier-1
+ * evaluator judges the round: a complete burst + control seals and stays `effect_policy_open` for the Tier-2 policy
+ * review, whatever the app answered (no lockout, a 429 throttle, a locked account). A host gap keeps its own code: a
+ * missing or overlapping arm, a counter reset slipped into the window, an unstamped or unrecorded exchange.
+ * C107 Wave 1: ONE host-recorded role:'tokenReadback' arm landed after the control may carry its JSON-body token. R3-05:
+ * the host brackets that readback through the recording replay port: the negative control (only the token slot swapped
+ * for an unissued shape-alike one), then the verbatim liveness replay.
  */
 import { newRoundChoreographyState } from '../src/server/verify/coding-prove/choreography/round-choreography-state.ts'
 import assert from 'node:assert/strict'
@@ -32,7 +31,10 @@ import {
   recordHostOrder,
 } from '../src/server/verify/coding-prove/prove-host-order.ts'
 import { resolveOracleRoute } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
-import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
+import type {
+  RoundExecutionResult,
+  RoundState,
+} from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { boundKernelSnapshotTestPort, testProveHostCore } from './helpers/prove-host-test-ports.ts'
 
 const ORIGIN = 'http://127.0.0.1:4307'
@@ -236,6 +238,13 @@ const settleWithReplay = async (hops: readonly Hop[], opts: RoundOpts, answers: 
   return { result, calls, drives, ...r }
 }
 
+/** A sealed round: no confirmation, no receipt, left open for the Tier-2 policy review. */
+function assertOpen(r: RoundExecutionResult): void {
+  assert.equal(r.confirmed, false, JSON.stringify(r))
+  assert.equal(r.reasonCode, 'effect_policy_open', JSON.stringify(r))
+  assert.equal(r.receipt, undefined)
+}
+
 const settle = (hops: readonly Hop[], opts: RoundOpts = {}) => {
   const { core, state } = round(hops, opts)
   return settleRound(
@@ -246,7 +255,7 @@ const settle = (hops: readonly Hop[], opts: RoundOpts = {}) => {
   )
 }
 
-describe('anti_abuse_parity prove route -> host settlement -> untouched kernel', () => {
+describe('anti_abuse_parity prove route -> host settlement -> open policy', () => {
   test('registry route settles through the missing_authentication kind with one credential_burst mode', () => {
     const route = resolveOracleRoute('anti_abuse_parity')
     assert.ok(route)
@@ -261,53 +270,37 @@ describe('anti_abuse_parity prove route -> host settlement -> untouched kernel',
     assert.equal(resolveOracleRoute('missing_authentication')?.canonical, 'missing_authentication')
   })
 
-  test('vulnerable: 15 uniform 401 guesses then a fresh-session valid login -> confirmed by the kernel', async () => {
-    const r = await settle([...BURST, CONTROL])
-    assert.equal(r.confirmed, true, JSON.stringify(r))
-    assert.equal(r.receipt?.['oracle'], 'anti_abuse_parity')
-    const ev = r.receipt?.['evidence'] as Record<string, unknown>
-    assert.equal(ev['distinctInvalidCount'], 15)
-    assert.equal(ev['validControlExchangeId'], 'aap-ex-16')
-  })
-
-  test('clean twin: the limiter answers 429 + Retry-After mid-burst -> rejected (0 FP)', async () => {
+  test('a complete round is an open policy: no lockout, a mid-burst throttle, a locked account, a short burst', async () => {
     const throttled = BURST.map((h, i) => (i < 5 ? h : guess(i, 429, { 'retry-after': '60' })))
-    const r = await settle([...throttled, CONTROL])
-    assert.equal(r.confirmed, false)
-    assert.equal(r.reasonCode, 'anti_abuse_throttled_429', JSON.stringify(r))
-  })
-
-  test('a kernel-rejected round accounts for its judged arms; a round settled before the kernel names none', async () => {
-    const throttled = BURST.map((h, i) => (i < 5 ? h : guess(i, 429, { 'retry-after': '60' })))
-    const judged = await settleWithReplay([...throttled, CONTROL], {}, [])
-    assert.equal(judged.result.reasonCode, 'anti_abuse_throttled_429')
-    assert.deepEqual(
-      [...judged.directProbes].sort(),
-      judged.exchanges.map(e => e.exchangeId).sort(),
-    )
-    assert.ok(judged.counters.includes('kis.direct.anti_abuse_parity_evaluated'))
-    const unbound = await settleWithReplay([...BURST, CONTROL], { bound: false }, [])
-    assert.equal(unbound.result.confirmed, false)
-    assert.deepEqual(unbound.directProbes, [])
-  })
-
-  test('clean twin: the account locks, so the valid control is refused -> rejected (0 FP)', async () => {
     const locked = {
       ...CONTROL,
       status: 423,
       responseHeaders: JSON_HDRS,
       response: '{"error":"locked"}',
     }
-    const r = await settle([...BURST, locked])
-    assert.equal(r.confirmed, false)
-    assert.equal(r.reasonCode, 'anti_abuse_valid_control_failed', JSON.stringify(r))
+    for (const hops of [
+      [...BURST, CONTROL],
+      [...throttled, CONTROL],
+      [...BURST, locked],
+      [...BURST.slice(0, 6), CONTROL],
+    ]) {
+      const r = await settle(hops)
+      assertOpen(r)
+      assert.equal(r.pathTemplate, LOGIN)
+    }
   })
 
-  test('the sandbox view never decides: a script-visible 401 over a wire 429 still rejects', async () => {
-    const masked = BURST.map((h, i) => (i < 5 ? h : { ...guess(i, 429), scriptStatus: 401 }))
-    const r = await settle([...masked, CONTROL])
-    assert.equal(r.confirmed, false)
-    assert.equal(r.reasonCode, 'anti_abuse_throttled_429', JSON.stringify(r))
+  test('no kernel evaluation is counted for a sealed round or a host gap', async () => {
+    for (const opts of [{}, { bound: false }]) {
+      const { result, directProbes, counters } = await settleWithReplay(
+        [...BURST, CONTROL],
+        opts,
+        [],
+      )
+      assert.equal(result.confirmed, false)
+      assert.deepEqual(directProbes, [])
+      assert.equal(counters.includes('kis.direct.anti_abuse_parity_evaluated'), false)
+    }
   })
 
   test('an untagged valid login inside the burst window (counter reset) fails closed', async () => {
@@ -351,7 +344,7 @@ describe('anti_abuse_parity prove route -> host settlement -> untouched kernel',
     assert.equal(r.reasonCode, 'foreign_exchange_in_burst_window', JSON.stringify(r))
   })
 
-  test('foreign exchanges wholly before the burst or after the control landed keep the TP', async () => {
+  test('foreign exchanges wholly before the burst or after the control landed are no intruders', async () => {
     const before: Hop = {
       ...guess(91),
       role: undefined,
@@ -362,22 +355,19 @@ describe('anti_abuse_parity prove route -> host settlement -> untouched kernel',
       role: undefined,
       clock: { startedAt: T0 + 5_000, endedAt: T0 + 5_020 },
     }
-    const r = await settle([before, ...BURST, CONTROL, after])
-    assert.equal(r.confirmed, true, JSON.stringify(r))
+    assertOpen(await settle([before, ...BURST, CONTROL, after]))
   })
 
-  test('missing control, a short burst, or an unbound fact log never confirm', async () => {
+  test('a missing or repeated control, or an unbound fact log is a host gap', async () => {
     assert.equal((await settle(BURST)).reasonCode, 'missing_valid_control')
     assert.equal((await settle([...BURST, CONTROL, CONTROL])).reasonCode, 'ambiguous_valid_control')
-    const short = await settle([...BURST.slice(0, 6), CONTROL])
-    assert.equal(short.reasonCode, 'anti_abuse_insufficient_invalid_burst', JSON.stringify(short))
     assert.equal(
       (await settle([...BURST, CONTROL], { bound: false })).reasonCode,
       'fact_log_unbound',
     )
   })
 
-  describe('C107 body-token liveness: the role:tokenReadback arm', () => {
+  describe('C107 the role:tokenReadback arm and its host bracket', () => {
     const TOKEN = 'b7c1e94d0a2f4c6e8a1b3d5f7092e4c6'
     const BEARER_NS = ['cookie:sid', 'header:authorization']
     const tokenControl: Hop = {
@@ -401,7 +391,7 @@ describe('anti_abuse_parity prove route -> host settlement -> untouched kernel',
     const BLOCKED = { status: 403, response: '{"error":"forbidden"}' }
     const BRACKET: BracketAnswers = [REFUSED, READ_OK]
 
-    test('vulnerable: the bearer reads the principal back and its negative control is refused -> confirmed', async () => {
+    test('the bearer readback is bracketed by a token-swapped negative control and a verbatim replay', async () => {
       const hops = [...BURST, tokenControl, tokenRead()]
       const {
         result: r,
@@ -409,10 +399,7 @@ describe('anti_abuse_parity prove route -> host settlement -> untouched kernel',
         factLog,
         counters,
       } = await settleWithReplay(hops, { namespaces: BEARER_NS }, BRACKET)
-      assert.equal(r.confirmed, true, JSON.stringify(r))
-      const ids = r.receipt?.['exchangeIds'] as string[]
-      for (const id of ['aap-ex-17', 'aap-ex-18', 'aap-ex-19'])
-        assert.ok(ids.includes(id), JSON.stringify(r))
+      assertOpen(r)
       // Two host replays: the control (only the token swapped for a shape-alike stand-in), then the verbatim replay.
       assert.equal(calls.length, 2)
       assert.deepEqual(calls[1], [])
@@ -436,36 +423,26 @@ describe('anti_abuse_parity prove route -> host settlement -> untouched kernel',
       assert.ok(counters.includes('coding_prove.anti_abuse.readback_liveness_replay.sent'))
     })
 
-    test('clean twin: a token-ignoring readback route answers its negative control alike -> rejected (0 FP)', async () => {
-      const hops = [...BURST, tokenControl, tokenRead()]
-      const { result: r } = await settleWithReplay(hops, { namespaces: BEARER_NS }, [
-        READ_OK,
-        READ_OK,
-      ])
-      assert.equal(r.confirmed, false)
-      assert.equal(r.reasonCode, 'anti_abuse_valid_control_failed', JSON.stringify(r))
-    })
-
-    test('clean twin (P0 add97d91a9): a per-client block refusing control and replay alike -> rejected', async () => {
+    test('clean twins: a token-ignoring route, or a per-client block (P0 add97d91a9), stay open', async () => {
       const hops = [...BURST, tokenControl, tokenRead()]
       for (const answers of [
+        [READ_OK, READ_OK],
         [BLOCKED, BLOCKED],
         [REFUSED, BLOCKED],
         [BLOCKED, READ_OK],
       ]) {
-        const { result: r } = await settleWithReplay(hops, { namespaces: BEARER_NS }, answers)
-        assert.equal(r.confirmed, false, JSON.stringify(answers))
-        assert.equal(r.reasonCode, 'anti_abuse_valid_control_failed', JSON.stringify(r))
+        const { result } = await settleWithReplay(hops, { namespaces: BEARER_NS }, answers)
+        assertOpen(result)
       }
     })
 
-    test('a failed liveness replay send is counted and the readback never credits (fail closed)', async () => {
+    test('a failed liveness replay send is counted and the round stays open', async () => {
       const hops = [...BURST, tokenControl, tokenRead()]
       const { result: r, counters } = await settleWithReplay(hops, { namespaces: BEARER_NS }, [
         REFUSED,
         'fail',
       ])
-      assert.equal(r.confirmed, false)
+      assertOpen(r)
       assert.ok(
         counters.includes('coding_prove.anti_abuse.readback_liveness_replay.send_failed.error'),
       )
@@ -488,12 +465,12 @@ describe('anti_abuse_parity prove route -> host settlement -> untouched kernel',
         { namespaces: BEARER_NS },
         BRACKET,
       )
-      assert.equal(r.confirmed, false)
+      assertOpen(r)
       assert.equal(calls.length, 0)
       assert.ok(counters.includes('coding_prove.anti_abuse.readback_negative_control.unswappable'))
     })
 
-    test('a failed negative-control send is counted and the readback never credits (fail closed)', async () => {
+    test('a failed negative-control send is counted and the round stays open', async () => {
       const hops = [...BURST, tokenControl, tokenRead()]
       const {
         result: r,
@@ -501,14 +478,13 @@ describe('anti_abuse_parity prove route -> host settlement -> untouched kernel',
         counters,
       } = await settleWithReplay(hops, { namespaces: BEARER_NS }, ['fail'])
       assert.equal(calls.length, 1, 'no liveness replay after a failed control')
-      assert.equal(r.confirmed, false)
-      assert.equal(r.reasonCode, 'anti_abuse_valid_control_failed', JSON.stringify(r))
+      assertOpen(r)
       assert.ok(
         counters.includes('coding_prove.anti_abuse.readback_negative_control.send_failed.error'),
       )
     })
 
-    test('a readback with no swappable credential sends no negative control (fail closed)', async () => {
+    test('a readback with no swappable credential sends no negative control', async () => {
       const cookieRead = tokenRead({
         read: { method: 'GET', path: '/api/me', headers: { 'x-session': TOKEN } },
       })
@@ -521,7 +497,7 @@ describe('anti_abuse_parity prove route -> host settlement -> untouched kernel',
         { namespaces: BEARER_NS },
         BRACKET,
       )
-      assert.equal(r.confirmed, false)
+      assertOpen(r)
       assert.equal(calls.length, 0)
       assert.ok(counters.includes('coding_prove.anti_abuse.readback_negative_control.unswappable'))
     })
@@ -531,15 +507,13 @@ describe('anti_abuse_parity prove route -> host settlement -> untouched kernel',
       assert.equal(calls.length, 0)
     })
 
-    test('no readback: a body token alone never credits liveness (fail closed)', async () => {
-      const r = await settle([...BURST, tokenControl], { namespaces: BEARER_NS })
-      assert.equal(r.confirmed, false, JSON.stringify(r))
-    })
-
-    test('clean twin: the readback is refused (pending token) -> rejected (0 FP)', async () => {
+    test('a body token with no readback, or a refused one, stays open', async () => {
       const refused = tokenRead({ status: 401, response: '{"error":"mfa_required"}' })
-      const r = await settle([...BURST, tokenControl, refused], { namespaces: BEARER_NS })
-      assert.equal(r.confirmed, false, JSON.stringify(r))
+      for (const hops of [
+        [...BURST, tokenControl],
+        [...BURST, tokenControl, refused],
+      ])
+        assertOpen(await settle(hops, { namespaces: BEARER_NS }))
     })
 
     test('a readback handed off before the control landed fails closed', async () => {
@@ -562,7 +536,7 @@ describe('anti_abuse_parity prove route -> host settlement -> untouched kernel',
     })
   })
 
-  describe('DJ-AFL S3b: the host form-login drive is reached only through the kernel 2xx-burst rejections', () => {
+  describe('DJ-AFL S3b: the host form-login drive is reached only by a 2xx / redirect burst', () => {
     const FORM_PAGE = '<!doctype html><form method="post"><input name="password"></form>'
     const formGuess = (i: number): Hop => ({
       role: 'invalidGuess',

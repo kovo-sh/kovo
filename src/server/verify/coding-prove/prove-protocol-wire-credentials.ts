@@ -292,6 +292,7 @@ export const FORGED_ARM_CUSTODY_GAP =
   'refuses a forged arm sent as an authenticated persona, one the broker attached a persona or session-jar ' +
   'credential to (a wire cookie the script did not set, or one named like a cookie an earlier response of the round ' +
   'set), or one whose wire-auth custody the host never recorded; send the forged arms before any other request ' +
-  'that may set a cookie. The probe must not ' +
+  'that may set a cookie. A signed-in user may send the probe only with authMutation, and only when that JWT is the ' +
+  'one credential the user carries. The probe must not ' +
   'present a credential value the target issued earlier in the round in any header, query parameter or body field (an ' +
   'issued key or token is genuine, not forged)'

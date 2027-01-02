@@ -152,7 +152,8 @@ async function harness(
   t.after(() => {
     // Round end: every round's held origin lease goes too (what the prove host's round teardown releases).
     for (const origins of core.roundLeases.values())
-      for (const { settled } of origins.values()) if (settled) held.add(settled)
+      for (const { state } of origins.values())
+        if (state.kind === 'held') held.add(state.leaseToken)
     for (const leaseToken of [...held]) release(leaseToken)
     broker.closeTransport()
     target.server.closeAllConnections()

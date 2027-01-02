@@ -189,7 +189,7 @@ export function projectReportFindingsView(ctx: ReportExportContext) {
   const severityCounts = (['critical', 'high', 'medium', 'low', 'informational'] as const).flatMap(
     severity => {
       const count = projected.counts.byConfirmedSeverity[severity]
-      return count ? [`- **${severity[0].toUpperCase() + severity.slice(1)}** ${count}`] : []
+      return count ? [`- **${severity.charAt(0).toUpperCase() + severity.slice(1)}** ${count}`] : []
     },
   )
   const staticSeverityCounts = (
@@ -197,7 +197,7 @@ export function projectReportFindingsView(ctx: ReportExportContext) {
   ).flatMap(severity => {
     const count = staticVerifiedFindings.filter(item => item.severity === severity).length
     return count
-      ? [`- **${severity[0].toUpperCase() + severity.slice(1)} (static verified)** ${count}`]
+      ? [`- **${severity.charAt(0).toUpperCase() + severity.slice(1)} (static verified)** ${count}`]
       : []
   })
   return {

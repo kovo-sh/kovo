@@ -20,6 +20,7 @@ import {
   barrierQuiescePort,
   proveHostTestPorts,
 } from './helpers/prove-host-test-ports.ts'
+import { valueOf } from './helpers/result-arms.ts'
 
 /** Arms per server group: a group answers only once all of its arms are in flight together. */
 const GROUP_SIZE: Readonly<Record<string, number>> = { mix: 2, same: 2 }
@@ -106,10 +107,10 @@ async function harness(t: TestContext) {
     originQuiesce: {
       kind: 'bound',
       acquire: async (o, signal, hold, caller) => {
-        const token = await inner.acquire(o, signal, hold, caller)
-        held.add(token)
+        const answer = await inner.acquire(o, signal, hold, caller)
+        held.add(valueOf(answer))
         events.push('acquire')
-        return token
+        return answer
       },
       release: (token, end) => {
         held.delete(token)

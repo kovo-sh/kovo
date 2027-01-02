@@ -72,8 +72,7 @@ export async function verifyRoundSessions(core: ProveHostCore, state: RoundState
   switch (port.kind) {
     case 'bound': {
       const { session } = state
-      const leaseOn = (origin: string) =>
-        roundHoldOn(core, session, origin, CANONICAL_DIAL)?.settled ?? null
+      const leaseOn = (origin: string) => heldLeaseOn(core, session, origin)
       const signal = effectiveRoundSignal(state.signal)
       for (const found of await port.verifySessions(session, leaseOn, signal))
         voidSessionGaps(state.exchanges, found, core.onCounter)
@@ -84,6 +83,21 @@ export async function verifyRoundSessions(core: ProveHostCore, state: RoundState
       return
     default:
       return assertNever(port, 'ProveSessionEndingRoundPort')
+  }
+}
+
+/** The lease the check's requests ride. Without a hold (none asked, waiting, refused) they queue at the barrier like any. */
+function heldLeaseOn(core: ProveHostCore, session: string, origin: string): string | null {
+  const state = roundHoldOn(core, session, origin, CANONICAL_DIAL)?.state
+  if (state === undefined) return null
+  switch (state.kind) {
+    case 'held':
+      return state.leaseToken
+    case 'asked':
+    case 'refused':
+      return null
+    default:
+      return assertNever(state, 'RoundHoldState')
   }
 }
 

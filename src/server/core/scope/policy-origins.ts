@@ -21,12 +21,6 @@ export interface ScopePolicy {
   authOrigins?: readonly string[]
   /** CDN/static hosts: passive GET asset hydration only, never probed. */
   assetOrigins?: readonly string[]
-  /**
-   * H-3: Host-confirmed GraphQL endpoints (exact canonical pathnames like `/graphql` or
-   * full `origin + pathname` strings). When supplied (even `[]`), ONLY these endpoints qualify
-   * for the read-only GraphQL exception — path-suffix guessing is disabled.
-   */
-  confirmedGraphqlEndpoints?: readonly string[]
   runId?: string | null
 }
 

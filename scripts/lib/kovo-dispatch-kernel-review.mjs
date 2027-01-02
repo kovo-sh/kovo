@@ -367,8 +367,15 @@ function reviewChain(job, deps) {
     const failure = review()
     if (failure) return fail(failure)
   }
+  // The pass covers exactly the head a reviewer (or the memo) covered: a commit landed since then fails closed.
+  const movedOn = () => {
+    const reviewed = passDeps.reviewedSession?.head ?? memoHead
+    return !reviewed || branchHeadSha(repoRoot, job.branch, spawnSync) !== reviewed
+  }
+  const branchMoved = 'branch moved before train parity completed'
   // Train parity BEFORE KERNEL_REVIEW_PASS (and so before the caller's pre-enqueue-check).
   const gap = trainParityGap(job, kernelFiles, kernel, { say, spawnSync, opts })
+  if (movedOn()) return fail(branchMoved) // also with a gap: it may be the new commit's, not the reviewed head's
   if (gap) {
     const missing = gap.missing.join(',')
     say(`[kovo-dispatch] ${KERNEL_REVIEW_COVERAGE_GAP} job=${job.stream} missing=${missing}`)
@@ -382,10 +389,8 @@ function reviewChain(job, deps) {
         `${KERNEL_REVIEW_COVERAGE_GAP} missing=${still.missing.join(',')} after the follow-up review: ${still.note}`,
       )
   }
-  // The pass covers exactly the head a reviewer (or the memo) covered: a commit landed since then fails closed.
+  if (movedOn()) return fail(branchMoved)
   const reviewed = passDeps.reviewedSession?.head ?? memoHead
-  if (!reviewed || branchHeadSha(repoRoot, job.branch, spawnSync) !== reviewed)
-    return fail('branch moved before train parity completed')
   if (memoHit && !gap) return { ok: true, kernelFiles }
   if (counterexampleRepair) {
     job.kernelReviewCounterexampleRepairHead = from

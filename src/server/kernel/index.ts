@@ -29,7 +29,6 @@ import { assessMissingAuthenticationDifferential as rawAssessMissingAuthenticati
 import { settleQueryDifferentialRound as rawSettleQueryDifferentialRound } from './causal/adapters/observational-quotient-adapter.ts'
 import { settleAuthBypassLedger as rawSettleAuthBypassLedger } from './causal/adapters/auth-bypass-causal-adapter.ts'
 import { settleAlgebraicEvalRound as rawSettleAlgebraicEvalRound } from './causal/adapters/algebraic-eval-adapter.ts'
-import { evaluateAntiAbuseParity as rawEvaluateAntiAbuseParity } from './oracles/anti-abuse-parity.ts'
 import { evaluateAppStatedLimits as rawEvaluateAppStatedLimits } from './oracles/app-stated-limits.ts'
 import { evaluateAuthStateMachineOracle as rawEvaluateAuthStateMachineOracle } from './oracles/auth-state-machine.ts'
 import { evaluateBrowserClickjacking as rawEvaluateBrowserClickjacking } from './oracles/browser-clickjacking.ts'
@@ -195,11 +194,6 @@ export type { CausalProofResult, CausalRejectCode } from './causal/evaluator.ts'
 export type { VisibilityDenial } from './causal/visibility-denial.ts'
 export { visibilityDenialArms } from './causal/visibility-entitlement.ts'
 export type { CrossAccountEnrollmentInput } from './oracles/cross-account-enrollment.ts'
-export type {
-  AntiAbuseExchange,
-  AntiAbuseParityInput,
-  AntiAbuseParityVerdict,
-} from './oracles/anti-abuse-parity.ts'
 
 /**
  * PPIR W0-B1b: a kernel confirmation verdict as it leaves the kernel facade. A rejection stays the plain unbranded
@@ -238,8 +232,6 @@ export const assessEgressExfil = (input: Parameters<typeof rawAssessEgressExfil>
   witnessKernelVerdict(rawAssessEgressExfil(input), 'kernel.assessEgressExfil')
 export const assessSentinelEgress = (input: Parameters<typeof rawAssessSentinelEgress>[0]) =>
   witnessKernelVerdict(rawAssessSentinelEgress(input), 'kernel.assessSentinelEgress')
-export const evaluateAntiAbuseParity = (input: Parameters<typeof rawEvaluateAntiAbuseParity>[0]) =>
-  witnessKernelVerdict(rawEvaluateAntiAbuseParity(input), 'kernel.evaluateAntiAbuseParity')
 export const evaluateAuthStateMachineOracle = (
   input: Parameters<typeof rawEvaluateAuthStateMachineOracle>[0],
 ) =>

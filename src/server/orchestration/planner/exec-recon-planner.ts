@@ -13,6 +13,7 @@ import {
   type PlannerRunState,
 } from './exec-recon-planner-state.ts'
 import { recordSkippedSurfaceMap } from '../../discovery/providers/phase0/surface-map-trace.ts'
+import { hideSecrets } from '../../core/redact/hidden-text.ts'
 import { redact } from '../../redact.ts'
 import {
   claimThreatModelWorker,
@@ -106,9 +107,9 @@ export class ExecReconPlanner {
     if (host.storage.worker(claimed.id).status !== 'running') return
     const latest = host.storage.run(freshRun.id)
     const endpoints = host.storage.listEndpoints(freshRun.id, { limit: 250 }).length
-    host.completeWorker(claimed, latest, latest.phase0CompletedAt
+    host.completeWorker(claimed, latest, hideSecrets(latest.phase0CompletedAt
       ? `Phase-0 surface discovery mapped ${endpoints}${endpoints >= 250 ? '+' : ''} endpoints across ${approvedOrigins.size} approved hosts.`
-      : 'Phase-0 surface discovery did not complete; planning continues from the approved roots.', [], undefined, outcome.secrets)
+      : 'Phase-0 surface discovery did not complete; planning continues from the approved roots.', outcome.secrets), [])
   }
 
   startCoordinator(run: Run, profiles: readonly ResolvedModelProfile[]) {

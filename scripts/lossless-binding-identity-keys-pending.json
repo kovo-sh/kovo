@@ -8,7 +8,6 @@
     "src/server/kernel/oracles/family-1.ts": 1,
     "src/server/kernel/oracles/field-scope-rls.ts": 1,
     "src/server/kernel/receipts/composite-terminal-2.ts": 1,
-    "src/server/kernel/support/anti-abuse-envelope.ts": 1,
     "src/server/kernel/support/hydrate-2.ts": 1,
     "src/server/kernel/support/hydrate-4.ts": 2,
     "src/server/kernel/support/response-skeleton.ts": 1,

@@ -40,7 +40,8 @@ export interface SyncedGithubRepo {
   warnings: string[]
   mountPath?: string
   localPath?: string
-  commitSha?: string
+  /** `null`: the repo has no commit yet. */
+  commitSha: string | null
   topLevelDirs?: string[]
   /** Bounded git history depth retained in the checkout (agents run `git log` / `git diff` directly). */
   gitHistory?: {
@@ -167,11 +168,11 @@ export class RepoDepthLimitExceededError extends Error {
   readonly target: string
   readonly depth: number
   readonly maxDepth: number
-  readonly offendingPath?: string
+  readonly offendingPath: string
 
-  constructor(target: string, depth: number, maxDepth: number, offendingPath?: string) {
+  constructor(target: string, depth: number, maxDepth: number, offendingPath: string) {
     super(
-      `Repository "${target}" exceeded the maximum directory depth (${depth} > ${maxDepth} limit${offendingPath ? ` at "${offendingPath}"` : ''}).`,
+      `Repository "${target}" exceeded the maximum directory depth (${depth} > ${maxDepth} limit at "${offendingPath}").`,
     )
     this.name = 'RepoDepthLimitExceededError'
     this.target = target

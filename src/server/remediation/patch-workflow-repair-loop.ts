@@ -134,9 +134,9 @@ export async function generateAndReviewPatch(
       params.secrets,
     ),
     dynamicRetestVerdict: st.dynamicRetestVerdict,
-    dynamicRetestSummary: st.dynamicRetestSummary
-      ? redact(st.dynamicRetestSummary, params.secrets)
-      : undefined,
+    ...(st.dynamicRetestSummary
+      ? { dynamicRetestSummary: redact(st.dynamicRetestSummary, params.secrets) }
+      : {}),
     createdAt: now,
     updatedAt: Date.now(),
   }

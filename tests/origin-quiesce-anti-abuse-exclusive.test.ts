@@ -74,7 +74,10 @@ function roundOpenCore(barrier: OriginQuiesceBarrier, session = 'round-1') {
     signal: new AbortController().signal,
     caller: { kind: 'run_session' as const },
   }
-  const heldToken = () => core.roundLeases.get(state.session)?.get(ORIGIN)?.settled ?? null
+  const heldToken = () => {
+    const held = core.roundLeases.get(state.session)?.get(ORIGIN)?.state
+    return held?.kind === 'held' ? held.leaseToken : null
+  }
   return { core, state, heldToken }
 }
 
@@ -301,7 +304,7 @@ describe('origin_subspan throttle yield', () => {
     await tick()
     assert.equal(foreign.settled, true)
     assert.equal(foreign.error, undefined)
-    const granted = valueOf(barrier.releaseLease(foreign.value as string))
+    const granted = valueOf(barrier.releaseLease(valueOf(foreign.value!)))
     assert.equal(granted.uncertainEpoch, false)
     assert.equal(valueOf(barrier.releaseLease(elsewhere)).uncertainEpoch, false)
   })

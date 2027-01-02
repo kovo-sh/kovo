@@ -10,8 +10,8 @@
  *   - every fixture carries `phase` equal to its ledger `targetPhase`, and the Phase 2 (`K2a` field-scope RLS, `K3`
  *     capability lattice) TP / clean-twin archetype matrix is locked by id, oracle and today's rejection;
  *   - V11-M4 K3 wiring promoted `owner-demotion-by-member` (both TP variants confirm only via an observed lattice witness);
- *   - the HostTranscriptAdjudicator v11 seam promoted the K2a field-mask, K4 identity-binding and anti-abuse parity
- *     archetypes: those fixtures replay through `adjudicateTranscript` (explicit `v11Claim`), the seam live scans use.
+ *   - the HostTranscriptAdjudicator v11 seam promoted the K2a field-mask and K4 identity-binding archetypes: those
+ *     fixtures replay through `adjudicateTranscript` (explicit `v11Claim`), the seam live scans use.
  */
 import assert from 'node:assert/strict'
 import { readFileSync, readdirSync } from 'node:fs'
@@ -30,6 +30,9 @@ const tps = fixtures.filter(f => f.side === 'tp')
 const fps = fixtures.filter(f => f.side === 'fp')
 const familyOf = (archetype: string): LedgerFamily | undefined => ledger.entries.find(e => e.id === archetype)?.family
 const entryOf = (archetype: string) => ledger.entries.find(e => e.id === archetype)
+/** The anti-abuse fixtures record `expectedCurrentConfirm` from the deleted Tier-1 evaluator: today each is an open policy. */
+const isAntiAbuse = (f: GoldenFixture): boolean => f.oracle === 'anti_abuse_parity'
+const expectedConfirm = (f: GoldenFixture): boolean => f.expectedCurrentConfirm && !isAntiAbuse(f)
 /** Fixture JSON carries a `phase` tag (mirrors the ledger `targetPhase`) that the shared corpus type does not model. */
 const phaseOf = (f: GoldenFixture): unknown => (f as GoldenFixture & { readonly phase?: unknown }).phase
 
@@ -124,11 +127,9 @@ const V11_ADJUDICATED_PROMOTED = [
   ['graphql-field-rls-nested-project-tp', 'graphql-field-rls-nested-project-fp', 'field_scope_rls', 'graphql_field_rls', 'witness_no_canary'],
   ['graphql-mutation-returning-document-body-tp', 'graphql-mutation-returning-document-body-fp', 'field_scope_rls', 'graphql_field_rls', 'witness_no_canary'],
   ['account-link-unverified-email-merge-tp', 'account-link-unverified-email-merge-fp', 'identity_binding', 'dual_principal', 'self_read_no_canary'],
-  ['rate-limit-missing-login-attempts-tp', 'rate-limit-missing-login-attempts-fp', 'anti_abuse_parity', 'anti_abuse', 'anti_abuse_throttled_429'],
-  ['rate-limit-missing-otp-verify-tp', 'rate-limit-missing-otp-verify-fp', 'anti_abuse_parity', 'anti_abuse', 'anti_abuse_ratelimit_remaining_decay'],
 ] as const
 
-test('v11 adjudicator promotions: K2a / K4 / anti-abuse TPs confirm, ledger promoted to existing, clean twins reject on the mechanism', () => {
+test('v11 adjudicator promotions: K2a / K4 TPs confirm, ledger promoted to existing, clean twins reject on the mechanism', () => {
   const kernel = createKernel()
   const byId = new Map(fixtures.map(f => [f.id, f]))
   for (const [tpId, fpId, oracle, family, fpRejection] of V11_ADJUDICATED_PROMOTED) {
@@ -145,6 +146,20 @@ test('v11 adjudicator promotions: K2a / K4 / anti-abuse TPs confirm, ledger prom
     const vf = replayFixture(fp, kernel)
     assert.equal(vf.confirmed, false, `HARD FAIL: ${fpId} clean twin confirmed`)
     assert.equal(vf.rejectedBy, fpRejection, `${fpId}: mechanism-specific rejection`)
+  }
+})
+
+// `FP41B-ANTI-ABUSE: a`: the wire cannot tell a missing limiter from one that alerts or locks out of band.
+test('anti-abuse golden fixtures are open policies on both sides', () => {
+  const kernel = createKernel()
+  const open = fixtures.filter(isAntiAbuse)
+  assert.deepEqual(open.map(f => f.id).sort(), [
+    'rate-limit-missing-login-attempts-fp', 'rate-limit-missing-login-attempts-tp',
+    'rate-limit-missing-otp-verify-fp', 'rate-limit-missing-otp-verify-tp',
+  ])
+  for (const f of open) {
+    const v = replayFixture(f, kernel)
+    assert.deepEqual([v.confirmed, v.rejectedBy], [false, 'effect_policy_open'], f.id)
   }
 })
 
@@ -196,10 +211,10 @@ test('kernel replay at $0 LLM: 0 FP on every clean twin, TPs match expectedCurre
 
   for (const f of tps) {
     const v = verdicts.get(f.id)!
-    if (v.confirmed && !f.expectedCurrentConfirm) {
+    if (v.confirmed && !expectedConfirm(f)) {
       assert.fail(`${f.id} now CONFIRMS: promote it (expectedCurrentConfirm=true, ledger requiredPrimitive=existing, drop S4)`)
     }
-    assert.equal(v.confirmed, f.expectedCurrentConfirm, `${f.id}: kernel ${v.confirmed ? 'confirmed' : `rejected (${v.rejectedBy})`}`)
+    assert.equal(v.confirmed, expectedConfirm(f), `${f.id}: kernel ${v.confirmed ? 'confirmed' : `rejected (${v.rejectedBy})`}`)
   }
   for (const f of fixtures) {
     const v = verdicts.get(f.id)!
@@ -222,7 +237,10 @@ test('ledger status: kernel-ready vs phase ceilings and realized kernel confirma
   const status = summarizeLedger(ledger, fixtures, fixtures.map(f => replayFixture(f, kernel)))
   assert.deepEqual(status.ceilings, { kernelReady: 6, phase1: 22, phase2: 37, phase3: 50 })
   assert.equal(status.fpConfirmed, 0)
-  assert.deepEqual(status.drift, [])
-  assert.equal(status.tpRealized, tps.filter(f => f.expectedCurrentConfirm).length)
+  assert.deepEqual(
+    status.drift.map(d => [d.id, d.actual]),
+    tps.filter(f => f.expectedCurrentConfirm && isAntiAbuse(f)).map(f => [f.id, false]),
+  )
+  assert.equal(status.tpRealized, tps.filter(expectedConfirm).length)
   assert.equal(status.rows.reduce((n, r) => n + r.entries, 0), LEDGER_SIZE)
 })

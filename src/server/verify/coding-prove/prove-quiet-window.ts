@@ -24,10 +24,13 @@
  *   later C59 settlement is fed, and the denial witnesses every RBAC settlement drops), keyed by its C50 anchor. The
  *   epoch ledger itself lives in `prove-origin-state-epoch.ts` (`OriginStateEpochLedger`).
  */
-import type { QuiesceHoldKind } from '../../boundary/transport/origin-quiesce-barrier.ts'
+import {
+  noTurnText,
+  type QuiesceHoldKind,
+} from '../../boundary/transport/origin-quiesce-barrier.ts'
 import { assertNever } from '../../run-status.ts'
 import type { IsolationClaim } from './oracle-spec-row-helpers.ts'
-import type { ProveHostCore } from './prove-host-core.ts'
+import type { ProveHostCore, RoundQuiesceHold } from './prove-host-core.ts'
 import type { ProveCanaryMint } from './support/prove-exchange-custody-leaves.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
 import { isUniversalProveOracle } from './kovo-run-grammar.ts'
@@ -232,8 +235,8 @@ export function quietWindowRefusalOf(
   const outcome = core.roundQuietWindows.get(session)?.outcome
   if (outcome?.kind !== 'refused' || outcome.aborted) return null
   return new ProveHttpTransportError(
-    `exclusive ${core.targetOrigin} quiesce lease refused on the round's first hop there (${outcome.code}); ` +
-      `the round sent nothing to the origin: ${outcome.message}`,
+    `exclusive ${core.targetOrigin} quiesce lease refused on the round's first hop there (${outcome.why.code}); ` +
+      `the round sent nothing to the origin: ${noTurnText(outcome.why)}`,
     QUIET_WINDOW_LEASE_CONTESTED,
   )
 }
@@ -289,8 +292,21 @@ function forkWriteSignInCreditOf(
   if (status === last.status && first.rawResponseBody === last.rawResponseBody)
     return NO_SIGN_IN_CREDIT
   const held = [...(core.roundLeases.get(session)?.values() ?? [])]
-  const forks = held.flatMap(h => (h.forkId !== null && h.settled !== null ? [h.forkId] : []))
-  return { kind: 'before_baseline', session, forks: new Set(forks), reads: { first, last } }
+  const forks = new Set(held.flatMap(h => (h.forkId !== null && isGranted(h) ? [h.forkId] : [])))
+  return { kind: 'before_baseline', session, forks, reads: { first, last } }
+}
+
+/** Only a fork the round holds keeps others out, so a hold it waits for or was refused credits no sign-in there. */
+function isGranted({ state }: RoundQuiesceHold): boolean {
+  switch (state.kind) {
+    case 'held':
+      return true
+    case 'asked':
+    case 'refused':
+      return false
+    default:
+      return assertNever(state, 'RoundHoldState')
+  }
 }
 
 /**

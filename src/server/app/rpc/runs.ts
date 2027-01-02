@@ -124,8 +124,8 @@ function searchRunExchanges(
   const approvedOrigins = new Set(run.candidates.filter(c => run.approved.includes(c.id)).map(c => c.origin))
   return db.searchExchanges(data.runId, data.query, {
     approvedOrigins,
-    origin: data.origin,
-    limit: data.limit,
+    ...(data.origin !== undefined ? { origin: data.origin } : {}),
+    ...(data.limit !== undefined ? { limit: data.limit } : {}),
   })
 }
 
@@ -157,12 +157,22 @@ function runFsScope(db: Store, data: RunFsRequest) {
 
 function listRunFilesRpc({ store }: ActionContext, data: RunFsRequest & { limit?: number }) {
   const { dir, secrets, zdr } = runFsScope(store(), data)
-  return listRunFiles(dir, data.path, { secrets, zdr, offset: data.offset, limit: data.limit })
+  return listRunFiles(dir, data.path, {
+    secrets,
+    zdr,
+    ...(data.offset !== undefined ? { offset: data.offset } : {}),
+    ...(data.limit !== undefined ? { limit: data.limit } : {}),
+  })
 }
 
 function readRunFileSliceRpc({ store }: ActionContext, data: RunFsRequest & { limitBytes?: number }) {
   const { dir, secrets, zdr } = runFsScope(store(), data)
-  return readRunFileSlice(dir, data.path, { secrets, zdr, offset: data.offset, limitBytes: data.limitBytes })
+  return readRunFileSlice(dir, data.path, {
+    secrets,
+    zdr,
+    ...(data.offset !== undefined ? { offset: data.offset } : {}),
+    ...(data.limitBytes !== undefined ? { limitBytes: data.limitBytes } : {}),
+  })
 }
 
 /** Handler table backing the server functions; each entry is `(ctx: ActionContext, data)` (or a subset). */

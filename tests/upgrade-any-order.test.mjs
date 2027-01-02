@@ -37,30 +37,30 @@ import {
 } from './helpers/upgrade-computer.mjs'
 
 /**
- * What is done with 0.0.5, 0.0.6 and 0.0.7, and what has to be true at the end. `step` stands at each point where the clock of Docker's
+ * What is done with 0.0.7, 0.0.8 and 0.0.9, and what has to be true at the end. `step` stands at each point where the clock of Docker's
  * computer can be set, and so does each start of a server, between the look of the command and the change of the database.
  */
 const CLOCK_CASES = {
-  'a failed 0.0.7 after a healthy 0.0.6 finds the copy that it made': async (pc, step) => {
+  'a failed 0.0.9 after a healthy 0.0.8 finds the copy that it made': async (pc, step) => {
     await usedFor(pc, pc.second, step)
     pc.docker.sick = true
     const failed = await pc.third.json()
     step()
     saysWhatIs(pc, failed, N - 1, failed.data.message)
     assert.doesNotMatch(failed.data.message, /worked since/)
-    assert.equal((await followFirst(pc.third, failed)).version, '0.0.6')
-    assert.deepEqual([pc.form(), pc.name()], [N - 1, 'work of 0.0.6'])
+    assert.equal((await followFirst(pc.third, failed)).version, '0.0.8')
+    assert.deepEqual([pc.form(), pc.name()], [N - 1, 'work of 0.0.8'])
   },
-  '--back from a healthy 0.0.7 keeps the work of 0.0.6': async (pc, step) => {
-    // Without the row that tells of it, the copy from before 0.0.6 is still there.
+  '--back from a healthy 0.0.9 keeps the work of 0.0.8': async (pc, step) => {
+    // Without the row that tells of it, the copy from before 0.0.8 is still there.
     await usedFor(pc, pc.second, step, false)
     assert.equal((await pc.third.json()).status, 'ok')
     step()
-    pc.work('work of 0.0.7', true)
+    pc.work('work of 0.0.9', true)
     step()
     const back = await pc.third.json({ back: true, yes: true })
-    assert.match(back.data.message, /KOVO_INSTALL_REF=v0\.0\.6/)
-    assert.deepEqual([pc.form(), pc.name()], [N - 1, 'work of 0.0.6'])
+    assert.match(back.data.message, /KOVO_INSTALL_REF=v0\.0\.8/)
+    assert.deepEqual([pc.form(), pc.name()], [N - 1, 'work of 0.0.8'])
   },
   'a first start that fails has not worked, whatever was done before it, also at a second try':
     async (pc, step) => {
@@ -81,7 +81,7 @@ const CLOCK_CASES = {
     pc.docker.sick = true
     assert.match((await pc.second.json()).data.message, /This version may have worked since/)
     step()
-    pc.work('work of 0.0.6', true)
+    pc.work('work of 0.0.8', true)
     step()
     assert.match((await pc.second.json()).data.message, /This version has worked since/)
   },
@@ -90,7 +90,7 @@ const CLOCK_CASES = {
     step,
   ) => {
     pc.second.writeState(pc.second.home, { server: null })
-    pc.work('work of 0.0.5', true)
+    pc.work('work of 0.0.7', true)
     step()
     pc.docker.lookFails = true
     await pc.second.json({ wait: false })
@@ -98,14 +98,14 @@ const CLOCK_CASES = {
     step()
     const back = await pc.second.json({ back: true, yes: true })
     assert.equal(back.status, 'ok', back.data.message)
-    assert.deepEqual([pc.form(), pc.name()], [N - 2, 'work of 0.0.5'])
+    assert.deepEqual([pc.form(), pc.name()], [N - 2, 'work of 0.0.7'])
   },
 }
 /** An update that works, and work in Kovo after it; `isSeen`: as in `work`. */
 async function usedFor(pc, kovo, step, isSeen = true) {
   assert.equal((await kovo.json()).status, 'ok')
   step()
-  pc.work('work of 0.0.6', isSeen)
+  pc.work('work of 0.0.8', isSeen)
   step()
 }
 
@@ -159,7 +159,7 @@ function damage(file, how) {
 }
 
 /**
- * One computer with Kovo 0.0.5, on which 0.0.6 and then 0.0.7 are started in a drawn order of what can happen, and then any of the three
+ * One computer with Kovo 0.0.7, on which 0.0.8 and then 0.0.9 are started in a drawn order of what can happen, and then any of the three
  * again, up to four times. Between those the user goes back with Kovo, puts a backup of the database back by hand, or a copy gets damaged.
  * `is` is what is true there, whatever Kovo says. After each start that did not work, the user follows the first line that the answer
  * names; then the computer is put back to before that, and goes on.
@@ -178,9 +178,9 @@ async function drawOrder(t, pc, seed, count) {
     t.mock.timers.tick(HOUR + Math.floor(random() * 50 * HOUR))
     jump()
   }
-  const forms = { '0.0.5': N - 5 }
-  forms['0.0.6'] = forms['0.0.5'] + one(0, 1)
-  forms['0.0.7'] = forms['0.0.6'] + one(0, 1)
+  const forms = { '0.0.7': N - 5 }
+  forms['0.0.8'] = forms['0.0.7'] + one(0, 1)
+  forms['0.0.9'] = forms['0.0.8'] + one(0, 1)
   pc.reset(...Object.values(forms))
   const isKnown = one(true, true, true, false)
   const ranAs = pc.second.saved()
@@ -191,21 +191,25 @@ async function drawOrder(t, pc, seed, count) {
   const pinOf = version => ({ kind: 'release', tag: `v${version}` })
   const old = one(
     null,
-    { from: N - 6, byForm: { [N - 6]: pinOf('0.0.4') } },
-    { from: null, byForm: { [N - 6]: pinOf('0.0.4'), [N - 5]: pinOf('0.0.5') }, ranLast: null },
+    { from: N - 6, byForm: { [N - 6]: pinOf('0.0.7-rc.1') } },
+    {
+      from: null,
+      byForm: { [N - 6]: pinOf('0.0.7-rc.1'), [N - 5]: pinOf('0.0.7') },
+      ranLast: null,
+    },
   )
   if (isKnown && old !== null) pc.second.writeState(pc.second.home, { formerServers: old })
-  Object.assign(docker, { ran: 'v0.0.5', on: one(true, false), clock: one(-9, 0, 9) * HOUR })
+  Object.assign(docker, { ran: 'v0.0.7', on: one(true, false), clock: one(-9, 0, 9) * HOUR })
   docker.onCall = () => one(true, false, false) && jump()
-  const kovos = { '0.0.5': pc.first, '0.0.6': pc.second, '0.0.7': pc.third }
+  const kovos = { '0.0.7': pc.first, '0.0.8': pc.second, '0.0.9': pc.third }
   const is = {
     healthy: docker.on,
-    begun: ['0.0.5'],
+    begun: ['0.0.7'],
     /**
      * The starts of a version over another one that nobody took back. `before`: the database right before the last one that could change it;
      * null: not one. `isBlind`: nobody could look then.
      */
-    starts: [{ version: '0.0.5', before: null, isBlind: false }],
+    starts: [{ version: '0.0.7', before: null, isBlind: false }],
     get before() {
       return is.starts.at(-1).before
     },
@@ -217,8 +221,8 @@ async function drawOrder(t, pc, seed, count) {
       return is.wasBlind && is.wasReplaced
     },
     seen: [],
-    served: ['0.0.5'],
-    worked: ['0.0.5'],
+    served: ['0.0.7'],
+    worked: ['0.0.7'],
     backups: [],
     /** At any start: then a server can have no form on record. */
     wasBlind: false,
@@ -322,7 +326,7 @@ async function drawOrder(t, pc, seed, count) {
     holds(/This version may have worked since/g, () => is.served.includes(version))
     for (const [, tag] of message.matchAll(/KOVO_INSTALL_REF=v(\S+)/g))
       assert.ok(
-        is.begun.includes(tag) || (tag === '0.0.4' && is.wasBlind && old !== null),
+        is.begun.includes(tag) || (tag === '0.0.7-rc.1' && is.wasBlind && old !== null),
         `it never ran: ${tag}\n${about(answer)}`,
       )
     if (
@@ -376,7 +380,7 @@ async function drawOrder(t, pc, seed, count) {
         assert.match(answer.data.message, /does not know which version/)
         count.unknown += 1
       }
-      const leadsTo = to ?? (isUnknown ? (isKnown || is.wasReplaced ? theirs() : '0.0.5') : version)
+      const leadsTo = to ?? (isUnknown ? (isKnown || is.wasReplaced ? theirs() : '0.0.7') : version)
       if (to === undefined && !isUnknown) {
         const isItself =
           /This is Kovo \S+, which fits|going on with this version loses nothing: `kovo up/.test(
@@ -427,7 +431,7 @@ async function drawOrder(t, pc, seed, count) {
     if (to !== undefined && !isDoubted)
       assert.ok(pc.opens(to), `${to} does not open it\n${about(question)}`)
     if (/ image ls /.test(first) && !isDoubted)
-      assert.ok(!isKnown && pc.opens('0.0.5'), about(question))
+      assert.ok(!isKnown && pc.opens('0.0.7'), about(question))
     steps.pop()
     count.asked += 1
     docker.on = on
@@ -523,7 +527,7 @@ async function drawOrder(t, pc, seed, count) {
     }
     const fitting = Object.keys(kovos).filter(version => pc.opens(version))
     const version =
-      ['0.0.6', '0.0.7'][round] ??
+      ['0.0.8', '0.0.9'][round] ??
       (fitting.includes(is.advised) && one(true, false) ? is.advised : one(...fitting))
     is.advised = null
     const kovo = kovos[version]

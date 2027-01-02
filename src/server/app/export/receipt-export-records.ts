@@ -24,8 +24,8 @@ export function buildVerifiedReplaySpecExport(
   specRow:
     | {
         spec: unknown
-        proofKind?: string | null
-        proofScriptSha256?: string | null
+        proofKind: string | null
+        proofScriptSha256: string | null
       }
     | undefined,
   receipt: ProofReceipt | null,

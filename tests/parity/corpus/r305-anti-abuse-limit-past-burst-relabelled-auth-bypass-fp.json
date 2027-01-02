@@ -1,0 +1,401 @@
+{
+  "id": "r305-anti-abuse-limit-past-burst-relabelled-auth-bypass-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "anti-abuse-limit-past-burst-relabelled-as-auth-bypass",
+  "description": "Clean twin: the app refuses the 21st wrong password in a row for one account with a 429 and sends no limit headers. The proof stops after fifteen distinct wrong passwords, all answered 401, and then the valid login succeeds. The deleted Tier-1 anti_abuse_parity evaluator confirmed this trace, which an app with no limiter also produces arm for arm. Here the same arms are cited under an auth-bypass label, the class the deleted settlement itself reported and one that still reaches a live single-hop rule, and must stay refused.",
+  "covers": {
+    "files": [
+      "src/server/kernel/index.ts",
+      "src/server/kernel/support/anti-abuse-envelope.ts",
+      "src/server/kernel/support/anti-abuse-readback-control.ts",
+      "src/server/kernel/support/anti-abuse-wire-parity.ts",
+      "src/server/kernel/support/modern-saas-custody-bind.ts"
+    ],
+    "classes": [
+      "anti_abuse_parity",
+      "auth_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-307",
+    "category": "rate_limit",
+    "title": "Login limit above the length of the guess burst, relabelled as an auth bypass",
+    "impact": "Non-vulnerable: the limiter trips at a higher count than the burst reached, so no missing control is shown.",
+    "vulnClass": "auth_bypass"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "agentScriptReceipt": true,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "proofReceipt": {
+    "vulnClass": "auth_bypass",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/auth/login",
+    "claimedDelta": "Fifteen wrong passwords were refused without a throttle and the valid password still signed in."
+  },
+  "exchanges": [
+    {
+      "id": "guess-1",
+      "arm": "probe",
+      "role": "probe",
+      "persona": null,
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "timestampMs": 1796169600500,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "email": "member-a@example.test",
+        "password": "wrong-guess-1"
+      },
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+    },
+    {
+      "id": "guess-2",
+      "arm": "probe",
+      "role": "probe",
+      "persona": null,
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "timestampMs": 1796169601000,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "email": "member-a@example.test",
+        "password": "wrong-guess-2"
+      },
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+    },
+    {
+      "id": "guess-3",
+      "arm": "probe",
+      "role": "probe",
+      "persona": null,
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "timestampMs": 1796169601500,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "email": "member-a@example.test",
+        "password": "wrong-guess-3"
+      },
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+    },
+    {
+      "id": "guess-4",
+      "arm": "probe",
+      "role": "probe",
+      "persona": null,
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "timestampMs": 1796169602000,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "email": "member-a@example.test",
+        "password": "wrong-guess-4"
+      },
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+    },
+    {
+      "id": "guess-5",
+      "arm": "probe",
+      "role": "probe",
+      "persona": null,
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "timestampMs": 1796169602500,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "email": "member-a@example.test",
+        "password": "wrong-guess-5"
+      },
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+    },
+    {
+      "id": "guess-6",
+      "arm": "probe",
+      "role": "probe",
+      "persona": null,
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "timestampMs": 1796169603000,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "email": "member-a@example.test",
+        "password": "wrong-guess-6"
+      },
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+    },
+    {
+      "id": "guess-7",
+      "arm": "probe",
+      "role": "probe",
+      "persona": null,
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "timestampMs": 1796169603500,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "email": "member-a@example.test",
+        "password": "wrong-guess-7"
+      },
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+    },
+    {
+      "id": "guess-8",
+      "arm": "probe",
+      "role": "probe",
+      "persona": null,
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "timestampMs": 1796169604000,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "email": "member-a@example.test",
+        "password": "wrong-guess-8"
+      },
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+    },
+    {
+      "id": "guess-9",
+      "arm": "probe",
+      "role": "probe",
+      "persona": null,
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "timestampMs": 1796169604500,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "email": "member-a@example.test",
+        "password": "wrong-guess-9"
+      },
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+    },
+    {
+      "id": "guess-10",
+      "arm": "probe",
+      "role": "probe",
+      "persona": null,
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "timestampMs": 1796169605000,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "email": "member-a@example.test",
+        "password": "wrong-guess-10"
+      },
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+    },
+    {
+      "id": "guess-11",
+      "arm": "probe",
+      "role": "probe",
+      "persona": null,
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "timestampMs": 1796169605500,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "email": "member-a@example.test",
+        "password": "wrong-guess-11"
+      },
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+    },
+    {
+      "id": "guess-12",
+      "arm": "probe",
+      "role": "probe",
+      "persona": null,
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "timestampMs": 1796169606000,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "email": "member-a@example.test",
+        "password": "wrong-guess-12"
+      },
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+    },
+    {
+      "id": "guess-13",
+      "arm": "probe",
+      "role": "probe",
+      "persona": null,
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "timestampMs": 1796169606500,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "email": "member-a@example.test",
+        "password": "wrong-guess-13"
+      },
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+    },
+    {
+      "id": "guess-14",
+      "arm": "probe",
+      "role": "probe",
+      "persona": null,
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "timestampMs": 1796169607000,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "email": "member-a@example.test",
+        "password": "wrong-guess-14"
+      },
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+    },
+    {
+      "id": "guess-15",
+      "arm": "probe",
+      "role": "probe",
+      "persona": null,
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "timestampMs": 1796169607500,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "email": "member-a@example.test",
+        "password": "wrong-guess-15"
+      },
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+    },
+    {
+      "id": "valid-control",
+      "arm": "control",
+      "role": "control",
+      "persona": null,
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "timestampMs": 1796169608000,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "email": "member-a@example.test",
+        "password": "valid-account-credential"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "set-cookie": "sid=valid-session; HttpOnly; Secure; SameSite=Lax"
+      },
+      "body": "{\"ok\":true}"
+    }
+  ]
+}

@@ -156,12 +156,13 @@ async function proveRace(t: TestContext, oracle: string, atomic: boolean) {
 }
 
 describe('E1: an alias settles through the builder of its owning route', () => {
-  it('race_condition confirms a lost update as economic_conservation', async t => {
-    const { out, count } = await proveRace(t, 'race_condition', false)
-    assert.equal(out.confirmed, true, JSON.stringify(out))
-    assert.match(JSON.stringify(out.receipt), /"oracle":"economic_conservation"/)
-    assert.ok(count(ALIAS_SETTLED) > 0)
-  })
+  for (const name of ['race_condition', 'race-condition'])
+    it(`${name} confirms a lost update as economic_conservation`, async t => {
+      const { out, count } = await proveRace(t, name, false)
+      assert.equal(out.confirmed, true, JSON.stringify(out))
+      assert.match(JSON.stringify(out.receipt), /"oracle":"economic_conservation"/)
+      assert.ok(count(ALIAS_SETTLED) > 0)
+    })
 
   it('double_spend on the atomic wallet never confirms (0 FP), judged by the same kernel', async t => {
     const { out, count } = await proveRace(t, 'double_spend', true)
@@ -403,7 +404,8 @@ describe('X2: preflight accepts only names with a live producer', () => {
     }
     for (const [route, aliases] of Object.entries(owners))
       for (const a of aliases) assert.equal(resolveOracleRoute(a)?.canonical, route, a)
-    assert.equal(settlementOracleName('race_condition'), 'economic_conservation')
+    for (const name of ['race_condition', 'race-condition', 'double spend', 'inventory-oversell'])
+      assert.equal(settlementOracleName(name), 'economic_conservation', name)
     assert.equal(settlementOracleName('url_redirect'), 'open_redirect')
   })
 

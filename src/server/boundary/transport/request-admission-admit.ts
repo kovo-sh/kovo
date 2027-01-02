@@ -571,21 +571,15 @@ function admitCallerHeaders(
 function admitClassification(ctx: AdmitPayloadContext): AdmitClassifiedContext {
   const {
     request,
-    grant,
     internalOptions,
     normalizedMethod,
     initialOrigin,
-    effectiveScopePolicy,
     canonical,
     normalizedHeaders,
     hasMultipartParts,
   } = ctx
   // 7. Strict Method + GraphQL + JSON-RPC mutation classification
   const decisionHeaders = { ...normalizedHeaders }
-  const confirmedGraphqlEndpoints =
-    request.confirmedGraphqlEndpoints ??
-    grant.confirmedGraphqlEndpoints ??
-    effectiveScopePolicy?.confirmedGraphqlEndpoints
   const classification = classifyRequestMutation({
     origin: initialOrigin,
     method: normalizedMethod,
@@ -593,7 +587,7 @@ function admitClassification(ctx: AdmitPayloadContext): AdmitClassifiedContext {
     body: request.body ?? null,
     headers: normalizedHeaders,
     multipartParts: request.multipartParts,
-    ...(confirmedGraphqlEndpoints !== undefined ? { confirmedGraphqlEndpoints } : {}),
+    confirmedGraphqlEndpoints: request.confirmedGraphqlEndpoints,
   })
 
   // 9. ScopePolicy + Tier + Approval Policy + Exact Grant
@@ -619,7 +613,6 @@ function admitClassification(ctx: AdmitPayloadContext): AdmitClassifiedContext {
   return {
     ...ctx,
     decisionHeaders,
-    confirmedGraphqlEndpoints,
     classification,
     evaluateConsuming,
     multipartKind,

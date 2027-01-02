@@ -81,10 +81,10 @@ import {
 } from './prove-recorded-wire-body.ts'
 import {
   roundHopQuiesceOf,
+  yieldRoundHoldOn,
   yieldRoundSubspanHold,
   type ProveHopQuiesce,
 } from './prove-round-quiesce.ts'
-import { roundHoldOn } from './prove-round-origin-lease.ts'
 import { hopPlantOf } from './prove-quiet-window.ts'
 import { sendThroughThrottle } from './prove-hop-throttle.ts'
 import {
@@ -378,8 +378,7 @@ async function prepareHop(
   // and its DB pre-window.
   const { origin } = resolvedUrl
   const secrets = await atUnspentFactorStep(core, state, signal, check, wait => {
-    const lease = roundHoldOn(core, state.session, origin, dial)?.settled
-    if (typeof lease === 'string') yieldRoundSubspanHold(core, state.session, origin, lease, dial)
+    yieldRoundHoldOn(core, state.session, origin, dial)
     return wait()
   })
   if (secretPlane.kind === 'substitute_vault' && secrets.kind === 'carried')
@@ -506,8 +505,12 @@ export async function sendPreparedExchange(
           ...(p.rawReq.csrf !== undefined ? { csrf: p.rawReq.csrf } : {}),
           ...(p.followRedirects ? { followRedirects: true } : {}),
           ...(p.disableAutoReauth ? { disableAutoReauth: true } : {}),
-          // The real hop must start from the cookies its decoy started from: what the decoy's answer sets is dropped.
-          ...(p.wireArm === 'chain_ablation_decoy' ? { discardResponseCookies: true } : {}),
+          ...(p.rawReq.authMutation ? { authMutation: p.rawReq.authMutation } : {}),
+          // The real hop must start from the cookies its decoy started from: what the decoy's answer sets is dropped. An
+          // answer to a forged token may end the persona's session, which its next real request still needs.
+          ...(p.wireArm === 'chain_ablation_decoy' || p.rawReq.authMutation
+            ? { discardResponseCookies: true }
+            : {}),
           ...forkDialWireOf(p.dial),
           ...retryAfterWireOf(hopRetryAfterPolicyOf(state, p)),
           session: p.sessionKey,
@@ -645,6 +648,7 @@ export function recordPreparedExchange(
   if (committed.wireRequestBody) core.onCounter?.(WIRE_BODY_SEALED_COUNTER)
   recordForkScope(state, committed.exchangeId, p, res.forkSession ?? UNREAD_FORK_SESSION)
   if (wire.jarSnapshot) committedHostHopOf(committed).stampJarSnapshot(wire.jarSnapshot)
+  if (wire.derivedJws) committedHostHopOf(committed).stampDerivedJws(wire.derivedJws)
   return ok(committed)
 }
 

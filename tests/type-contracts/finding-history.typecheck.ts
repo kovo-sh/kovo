@@ -7,10 +7,10 @@ import type {
   CvssAssessment,
   FindingAssessmentSnapshot,
   FindingChainPromotion,
-  FindingId,
   RevisionId,
   resolveFindingChainPromotion,
 } from '../../src/server/core/dedup/finding-chain-promotion.ts'
+import type { StoredFindingId } from '../../src/server/core/ids/finding-id.ts'
 
 type Promotion<K extends FindingChainPromotion['kind']> = Extract<
   FindingChainPromotion,
@@ -19,18 +19,18 @@ type Promotion<K extends FindingChainPromotion['kind']> = Extract<
 
 declare const rawString: string
 declare const promotion: ReturnType<typeof resolveFindingChainPromotion>
-declare const findingId: FindingId
+declare const findingId: StoredFindingId
 declare const revisionId: RevisionId
 declare const snapshot: FindingAssessmentSnapshot
 
-// --- Brands: a raw string is neither a FindingId nor a RevisionId, and the two never interchange ---
-export const okFindingId: FindingId = promotion.findingId
-// @ts-expect-error a raw string is not a minted FindingId
-export const rawFindingId: FindingId = rawString
+// --- Brands: a raw string is neither a StoredFindingId nor a RevisionId, and the two never interchange ---
+export const okFindingId: StoredFindingId = promotion.findingId
+// @ts-expect-error a raw string is not a minted StoredFindingId
+export const rawFindingId: StoredFindingId = rawString
 // @ts-expect-error a raw string is not a minted RevisionId
 export const rawRevisionId: RevisionId = rawString
-// @ts-expect-error a RevisionId never stands in for the canonical FindingId
-export const crossedId: FindingId = revisionId
+// @ts-expect-error a RevisionId never stands in for the canonical StoredFindingId
+export const crossedId: StoredFindingId = revisionId
 
 // --- CVSS: score, vector and components are all present or all absent ---
 export const okScored: CvssAssessment = {

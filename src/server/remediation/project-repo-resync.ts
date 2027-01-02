@@ -109,7 +109,7 @@ export async function resyncProjectRepo(
   db.event(null, 'repo.resynced', `Re-synced repository ${repo.fullName}.`, {
     projectId,
     repoSlug: repo.fullName,
-    commitSha: repo.commitSha ?? null,
+    commitSha: repo.commitSha,
     specsImported,
     staleSpecsRemoved,
     unreadableSpecsKept: keptSpecWarnings.length,
@@ -118,7 +118,7 @@ export async function resyncProjectRepo(
   return ok({
     fullName: repo.fullName,
     defaultBranch: repo.defaultBranch,
-    commitSha: repo.commitSha ?? null,
+    commitSha: repo.commitSha,
     filesCount: repo.files.length,
     specsImported,
     specsUnchanged,

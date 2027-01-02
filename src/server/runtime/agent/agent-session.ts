@@ -37,6 +37,8 @@ export type { AgentScenario } from "./agent-prompts.ts"
 const ABORTED_CLOSE_WAIT_MS = 150
 
 export interface AgentTurnJob {
+  /** The run whose saved numbers count this turn's calls. */
+  runId: string
   directory: string
   sessionId: string
   requestId: string
@@ -174,6 +176,7 @@ export async function agentTurn(job: AgentTurnJob): Promise<Result<HiddenText, U
   const scrubForDisplay = (value: string): HiddenText => hideSecrets(value, liveSecrets())
 
   const providerOpts: ProviderOptions = {
+    runId: job.runId,
     signal: job.signal,
     ...(job.record !== undefined ? { record: job.record } : {}),
     secrets: liveSecrets,

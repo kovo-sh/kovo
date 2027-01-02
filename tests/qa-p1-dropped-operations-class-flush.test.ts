@@ -230,6 +230,7 @@ describe('dropped-operations: declared id-shaped literal paths', () => {
       signal,
       repoRoot,
       storage,
+      scopeRevision: storage.run(runId).scopeRevision,
     })
     assert.deepEqual(templatesOf(storage, runId, 'repo_ast'), [
       ...LITERALS.slice(0, 2),
