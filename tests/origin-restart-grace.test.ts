@@ -233,6 +233,11 @@ describe('origin restart grace', { concurrency: true }, () => {
         // The 502 answers at once, so the wider window only costs time when broken; it leaves the first attempt slack.
         const gateway = await awaitOriginRecovery(`${edge.origin}/`, 600)
         assert.deepEqual(gateway.kind === 'unrecovered' && gateway.lastError, 'HTTP 502')
+        const odd = await restartingOrigin(999)
+        t.after(() => odd.close())
+        await odd.up()
+        const unusable = await awaitOriginRecovery(`${odd.origin}/`, 600)
+        assert.match(unusable.kind === 'unrecovered' ? unusable.lastError : '', /has status 999/)
         const aborted = await awaitOriginRecovery(
           `${edge.origin}/`,
           2_000,

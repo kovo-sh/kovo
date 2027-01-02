@@ -58,6 +58,7 @@ describe('typed WireFailureKind replaces prose timeout / H2 regexes', () => {
     )
     assert.equal(isTimeoutError(stamped('h2_unavailable')), false)
     assert.equal(isTimeoutError(stamped('h2_stream_closed_before_headers')), false)
+    assert.equal(isTimeoutError(stamped('unusable_status')), false)
     assert.equal(isH2ProtocolFailure(stamped('h2_unavailable')), true)
   })
 

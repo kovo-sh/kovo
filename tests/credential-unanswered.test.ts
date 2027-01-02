@@ -81,13 +81,15 @@ for (const [through, fetchImpl] of [
   })
 }
 
-test('the gateway: a failed TLS handshake is not connected, an unknown coding and too long a body are unreadable', async t => {
+test('the gateway: a failed TLS handshake is not connected; an odd status, an unknown coding and too long a body are unreadable', async t => {
   const plain = await listenDisposable(t, (_req, res) => void res.end('{}'))
   assert.equal(
     await asked(transportOf(undefined), `https://127.0.0.1:${plain.port}`),
     'not_connected',
   )
   const answers: RequestListener[] = [
+    (_req, res) => void res.writeHead(999).end('{}'),
+    (_req, res) => void res.writeHead(600).end(),
     (_req, res) => void res.writeHead(200, { 'content-encoding': 'x-own' }).end('{}'),
     (_req, res) => void res.writeHead(200, { 'content-encoding': 'gzip' }).end('no gzip'),
     (_req, res) => void res.end(Buffer.alloc(3 * 1024 * 1024)),
@@ -122,15 +124,23 @@ test('a bug is no failure of the network', async t => {
   await assert.rejects(asked(transport, origin), bug)
 })
 
-/** The proof of a token header over a loopback app that checks it; `meets` sees each replay before it goes out. */
-async function headerProof(t: TestContext, meets: (replay: number) => 'send' | 'lose' | Error) {
+/**
+ * The proof of a token header over a loopback app that checks it; `meets` sees each replay before it goes out. With
+ * `odd_status` the app answers it with 999.
+ */
+async function headerProof(
+  t: TestContext,
+  meets: (replay: number) => 'send' | 'lose' | 'odd_status' | Error,
+) {
   const live = 'session-token-of-the-second-sign-in'
   const { origin } = await listenDisposable(t, (req, res) => {
     req.resume()
-    res.writeHead(req.headers['x-session'] === live ? 200 : 401).end('{}')
+    const status = req.headers['x-session'] === live ? 200 : 401
+    res.writeHead(hasOddStatus ? 999 : status).end('{}')
   })
   const transport = transportOf(undefined)
   let replays = 0
+  let hasOddStatus = false
   const proof = succeeded(
     await proveSessionHeaders({
       deps: {
@@ -139,8 +149,9 @@ async function headerProof(t: TestContext, meets: (replay: number) => 'send' | '
         credentialFetch: async (url, init, target, _purpose, ...rest) => {
           const met = meets((replays += 1))
           if (met instanceof Error) throw met
+          hasOddStatus = met === 'odd_status'
           const sent = await transport.credentialFetch(url, init, target, ...rest)
-          return met === 'send'
+          return met !== 'lose'
             ? sent
             : flatMapResult(
                 sent,
@@ -168,9 +179,12 @@ test('session headers: a lost replay never proves anything, whichever it is, and
   const whole = await headerProof(t, () => 'send')
   assert.equal(whole.proof.kind, 'proven')
   for (let lost = 1; lost <= whole.replays; lost += 1) {
-    const { proof } = await headerProof(t, replay => (replay === lost ? 'lose' : 'send'))
-    assert.ok(proof.kind === 'unproven', `replay ${lost} of ${whole.replays}: ${proof.kind}`)
-    assert.equal(proof.reason, 'replay_failed')
+    for (const how of ['lose', 'odd_status'] as const) {
+      const { proof } = await headerProof(t, replay => (replay === lost ? how : 'send'))
+      const place = `${how}: replay ${lost} of ${whole.replays}`
+      assert.ok(proof.kind === 'unproven', `${place}: ${proof.kind}`)
+      assert.equal(proof.reason, 'replay_failed', place)
+    }
     const bug = new TypeError('x is not a function')
     await assert.rejects(
       headerProof(t, replay => (replay === lost ? bug : 'send')),
