@@ -104,14 +104,15 @@ async function stoppedScan(label: string, shells: readonly Shell[]) {
     runScratchDir: mkdtempSync(join(base, 'run-')),
     runSignal: signal,
   })
+  const wired = {
+    ...rt,
+    sandbox: sandbox.port,
+    workspaces: { kind: 'provisioned' as const, ...sandbox, open: sandbox.openWorkspace },
+  }
   try {
     const error = await codingSwarmEngine
       .run(
-        {
-          ...rt,
-          sandbox: sandbox.port,
-          workspaces: { kind: 'provisioned' as const, ...sandbox, open: sandbox.openWorkspace },
-        },
+        wired,
         { target: TARGET, budgetUsd: 1, signal, deadlineMs: undefined },
       )
       .then(
