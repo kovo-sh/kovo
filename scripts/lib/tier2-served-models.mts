@@ -2,10 +2,7 @@
  * Which provider, profile and model served the trials of the stratified Tier 2 eval. The facts are the run's own
  * `llm.turn_served` events, one per answered model turn, read before the run's scratch store is deleted.
  */
-import {
-  TURN_SERVED_EVENT,
-  type TurnServedDetail,
-} from '../../src/server/engine/live-turn-driver-deps.ts'
+import { TURN_SERVED_EVENT } from '../../src/server/engine/live-turn-driver-deps.ts'
 import type { Store } from '../../src/server/store.ts'
 import type { ModelCustody } from './eval-model-custody.mts'
 
@@ -35,9 +32,10 @@ export function servedModelsOf(
 ): ServedModels {
   const served: ServedModel[] = []
   for (const { detail } of storage.eventsOfKinds(runId, [TURN_SERVED_EVENT])) {
-    const turn = detail as unknown as TurnServedDetail
-    if (turn.branchId !== branchId || turn.profileId === served.at(-1)?.profileId) continue
-    const { profileId, model } = turn
+    if (detail?.branchId !== branchId || detail.profileId === served.at(-1)?.profileId) continue
+    const { profileId, model } = detail
+    if (typeof profileId !== 'string' || typeof model !== 'string')
+      throw new Error(`a ${TURN_SERVED_EVENT} event of ${branchId} names no profile and model`)
     const profile = profiles.find(p => p.id === profileId)
     if (profile === undefined) throw new Error(`profile ${profileId} served a turn of another pool`)
     served.push({ providerId: String(profile.values.providerId), profileId, model })

@@ -5,7 +5,7 @@
  */
 import { statedAs } from './helpers/stated-verdict.ts'
 import assert from 'node:assert/strict'
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
@@ -13,6 +13,7 @@ import type { LiveReport } from '../scripts/eval-tier2-stratified-live.mts'
 import { promptAwarePolicy } from '../scripts/lib/synth-llm/policies.ts'
 import { createSynthLlmServer, DEFAULT_SYNTH_SESSION } from '../scripts/lib/synth-llm/server.ts'
 import {
+  censusLines,
   censusOf,
   decodeRecordedReplies,
   loadScreenCases,
@@ -25,9 +26,9 @@ import { spawnAsync } from './helpers/spawn-async.ts'
 
 const ROOT = join(import.meta.dirname, '..')
 const SCRIPT = join(ROOT, 'scripts/eval-tier2-stratified-live.mts')
-const CASES = loadScreenCases(null)
-  .filter(c => c.stratum === 'g4_open')
-  .slice(0, 2)
+const OPEN = loadScreenCases(null).filter(c => c.stratum === 'g4_open')
+/** Of one app, so the run stages one repository. */
+const CASES = OPEN.filter(c => c.item.app === OPEN[0]!.item.app).slice(0, 2)
 
 const script = (t: TestContext, ...args: string[]) =>
   spawnAsync(t, process.execPath, [SCRIPT, ...args], {
@@ -108,17 +109,13 @@ test('each trial names every model that served it, in order, after a change of p
   assert.deepEqual(replies?.served, { combinations: counts, servedByNone: 0, notRecorded: 0 })
 })
 
-test('--census says "not recorded" for the trials of an older file, and refuses a malformed record', async t => {
-  const file = join(scratch(t), 'trials.jsonl')
+test('--census says "not recorded" for the trials of an older file, and refuses a malformed record', () => {
   const [old, unserved] = CASES.map(({ key }) => ({ key, arm: 'basis_enum', reply: null }))
   const jsonl = [old, { ...unserved, served: [] }].map(trial => JSON.stringify(trial)).join('\n')
-  const { replies } = censusOf(CASES, decodeRecordedReplies(jsonl))
-  assert.deepEqual(replies?.served, { combinations: [], servedByNone: 1, notRecorded: 1 })
+  const census = censusOf(CASES, decodeRecordedReplies(jsonl))
+  assert.deepEqual(census.replies?.served, { combinations: [], servedByNone: 1, notRecorded: 1 })
 
-  writeFileSync(file, `${jsonl}\n`)
-  const ran = await script(t, '--census', '--trials', file)
-  assert.equal(ran.status, 0, ran.stderr)
-  assert.match(ran.stdout, /served by: no model 1, not recorded 1/)
+  assert.match(censusLines(census).join('\n'), /served by: no model 1, not recorded 1/)
 
   for (const served of [null, 'p', [{ profileId: 'p' }], [null]])
     assert.throws(

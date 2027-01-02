@@ -72,7 +72,7 @@ import { LLM_REPLAY_ARGS_WIRE_COERCED_COUNTER, LLM_REPLAY_PARTS_PRESERVED_COUNTE
 
 export {
   ASSISTANT_OUTPUT_TRUNCATED_COUNTER, ASSISTANT_TEXT_PRESERVED_COUNTER, CASSETTE_RECORD_DROPPED_COUNTER,
-  createTurnDriverSubstrate, type TurnDriverSubstrate, type V9TurnDriverDeps, type V9TurnDriverMetrics,
+  createTurnDriverSubstrate, TURN_SERVED_EVENT, type TurnDriverSubstrate, type V9TurnDriverDeps, type V9TurnDriverMetrics,
 } from './live-turn-driver-deps.ts'
 export {
   COORDINATOR_TURN_COUNTER, isOneShotPlannerRequest, OPTION7_PI_TOOLS, option7ActiveTools, type Option7SurfaceTurnRequest,
@@ -539,7 +539,7 @@ export function createV9TurnDriver(input: V9TurnDriverDeps): Option7TurnDriver {
         const served: TurnServedDetail = {
           assetId: req.asset.assetId, branchId: req.branchId, turn: req.turn, profileId: candidate.id, model: candidate.model,
         }
-        tryRecordEvent(deps.storage, deps.run.id, TURN_SERVED_EVENT, `${candidate.name} served turn ${req.turn}.`, { ...served })
+        tryRecordEvent(deps.storage, deps.run.id, TURN_SERVED_EVENT, `${candidate.name} served turn ${req.turn}.`, served)
         if (!oneShotPlanner) servedPromptTokens.set(servedPrefixKey(sessionKey, candidate.id), promptTokens)
         if (recorder) {
           // A write / redaction refusal never disrupts the live turn, but is counted (never silently erased).

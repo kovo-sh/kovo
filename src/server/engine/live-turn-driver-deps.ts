@@ -19,7 +19,7 @@ import { LLM_SPEND_PERSIST_FAILED_COUNTER, runSpendMeter } from './llm-spend-led
 
 /** Run event: one answered model turn, and the profile that served it, after any retry or failover. */
 export const TURN_SERVED_EVENT = 'llm.turn_served'
-export interface TurnServedDetail {
+export type TurnServedDetail = {
   readonly assetId: string
   readonly branchId: string
   readonly turn: number
