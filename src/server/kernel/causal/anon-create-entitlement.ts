@@ -30,7 +30,8 @@
  *      segments), which proves that namespace authenticates this kind of operation (never a cross-verb or deeper
  *      sub-route: public write + private read is by design), plus the shared `must_be_non_public` stage (any other
  *      anonymous same-verb 2xx on the operation proves it public, and WRU-K3's `causal/anon-read-entitlement.ts`: a
- *      credential-free served read of the probe's own path showing the control's minted object proves it open intake).
+ *      credential-free served read showing the control's object, on any path, proves it open intake);
+ *   6. visitors are kept from what the create makes, by whole signed-out answers (`causal/created-object-access.ts`).
  * Rules 2 (out-of-band carriers) and 3 live in `support/missing-authentication-lifecycle.ts`; a probe `Set-Cookie` is judged
  * only by the anon-carrier rule 8 post-probe witness (the minted session must stay refused as unauthenticated).
  * R3-05 review: "credential-free" is structural, never header-name based. The probe has no query, URL userinfo or
@@ -112,12 +113,17 @@ import {
   prgObjectPersistenceWitness,
   prgObjectsAreNew,
   prgPersistenceWitness,
-  prgPublicRead,
+  prgPublicPage,
   prgRedirectPair,
   roundOrder,
   type AnonReadbackEntry,
   type AnonReadPorts,
 } from './anon-read-entitlement.ts'
+import {
+  createdObjectTargets,
+  visitorAccessMiss,
+  type CreatedObject,
+} from './created-object-access.ts'
 import { isConfirmedCreate, stepText, type ConfirmedCreateRules } from './prg-confirmed-create.ts'
 import {
   missingControlUnsat,
@@ -555,6 +561,8 @@ export function assessMissingAuthenticationDifferential(
 ): MissingAuthenticationAssessment & {
   /** W0C: a `missing_non_public_premise` reject's missing sibling guard (additive; never confirms). */
   readonly obligationUnsat?: MissingControlUnsat<'missing_non_public_premise'> | undefined
+  /** The control's object once every other rule holds: whose reads the host still owes signed out (additive). */
+  readonly createdObject?: CreatedObject | undefined
 } {
   const control = pickArm(input, 'control'),
     probe = pickArm(input, 'probe')
@@ -644,7 +652,7 @@ export function assessMissingAuthenticationDifferential(
       base,
     )
 
-  let prgCanary = ''
+  let canary = ''
   let persisted: { readonly label: string; readonly evidence: Record<string, unknown> }
   if (prg) {
     if (prg.kind === 'per_object' && !prgObjectsAreNew(input.entries, control, probe, prg))
@@ -667,7 +675,7 @@ export function assessMissingAuthenticationDifferential(
         prgAfterReadExchangeId: w.afterRead.exchangeId,
       },
     }
-    prgCanary = w.canary
+    canary = w.canary
   } else {
     // C70-W1C: a 2xx probe is the control's operation only when its structure contains the control's.
     const probeShape = skeletonOf(probe.step),
@@ -679,7 +687,7 @@ export function assessMissingAuthenticationDifferential(
       ? null
       : anonCanaryReadback(input.entries, probe, authed2xx(anon), input.hostMints)
     if (minted) persisted = { label: `distinct "${minted}"`, evidence: { mintedIdKey: minted } }
-    else if (readback)
+    else if (readback) {
       persisted = {
         label: 'an authenticated readback of the anonymous host canary',
         evidence: {
@@ -687,7 +695,8 @@ export function assessMissingAuthenticationDifferential(
           canaryAfterReadExchangeId: readback.afterRead.exchangeId,
         },
       }
-    else
+      canary = readback.canary
+    } else
       return reject(
         'no_persisted_resource',
         'the anonymous 2xx response carries no freshly minted resource id distinct from the control id under the same key ' +
@@ -724,37 +733,32 @@ export function assessMissingAuthenticationDifferential(
         'replay was served.',
       { ...base, ...persisted.evidence, siblingGuardExchangeId: guard.exchangeId },
     )
-  // WRU-K3: an anonymous served read of the probe's own path showing the control's minted object makes the operation
-  // open intake by design; a guard on another sibling operation never stands in for a denial on this one.
+  // WRU-K3: an anonymous served read showing what the create made makes the operation open intake by design; a guard on
+  // another sibling operation never stands in for a denial on this one.
   const mintedKey = persisted.evidence.mintedIdKey
   const owned = typeof mintedKey === 'string' ? (mintedIds(control.step).get(mintedKey) ?? '') : ''
+  // CL-16k: a per-object PRG pair names its objects by `Location`, never by a minted key.
+  const pair = prg?.kind === 'per_object' ? prg : null
+  const originBinding = (read: AnonCreateEntry, at: AnonCreateEntry) =>
+    ({ dimension: 'origin', claim: originOfEntry(at), citation: originOfEntry(read) }) as const
   const ports: AnonReadPorts<AnonCreateEntry> = {
     credentialFree: e => isVetoCredentialFree(e, anon),
     served: isServed2xxForVeto,
+    sameOrigin: (read, at) => bindEvidence([originBinding(read, at)]).bound,
     sameTarget: (read, at) =>
-      bindEvidence([
-        { dimension: 'origin', claim: originOfEntry(at), citation: originOfEntry(read) },
-      ]).bound && routeOf(read.step) === routeOf(at.step),
+      bindEvidence([originBinding(read, at)]).bound && routeOf(read.step) === routeOf(at.step),
   }
-  // CL-16k: a per-object PRG pair names its objects by `Location`, never by a minted key.
-  const shown =
-    prg?.kind === 'per_object'
-      ? prgPublicRead(input.entries, probe, prg, prgCanary, ports)
-      : undefined
-  if (shown)
+  const shownId = [owned, pair?.control.address ?? '', pair?.probe.address ?? '', canary]
+    .map(name => anonReadEntitlement(input.entries, probe, name, ports))
+    .find(v => v.kind === 'entitled')?.readExchangeId
+  const publicPage = pair ? prgPublicPage(input.entries, probe, pair, ports) : undefined
+  const entitledId = shownId ?? publicPage?.exchangeId
+  if (entitledId !== undefined)
     return reject(
       'publicness',
-      `a credential-free read (${routeOf(shown.step)}) was served a page of what ${route} creates, so the create is ` +
-        'open intake by design.',
-      { ...base, ...persisted.evidence, anonReadEntitledExchangeId: shown.exchangeId },
-    )
-  const entitled = anonReadEntitlement(input.entries, probe, owned, ports)
-  if (entitled.kind === 'entitled')
-    return reject(
-      'publicness',
-      `a credential-free served ${route} read shows the control's minted object; anonymous callers already read what ` +
-        'this operation creates, so the create is open intake by design.',
-      { ...base, ...persisted.evidence, anonReadEntitledExchangeId: entitled.readExchangeId },
+      `a credential-free read (${entitledId}) was served what ${method} ${route} creates; anonymous callers already ` +
+        'read it, so the create is open intake by design.',
+      { ...base, ...persisted.evidence, anonReadEntitledExchangeId: entitledId },
     )
   const pub = assessRecordedWirePublicness(
     DEFAULT_ORACLE_SPEC_REGISTRY.get('auth_bypass')!,
@@ -776,7 +780,26 @@ export function assessMissingAuthenticationDifferential(
         '`missing_authentication` family (existing_entity_anon_mutation), never this create differential.',
       { ...base, ...persisted.evidence, siblingGuardExchangeId: guard.exchangeId },
     )
+  const controlName = pair?.control.address || owned
+  const createdObject: CreatedObject = {
+    name: controlName || canary,
+    targets: createdObjectTargets(control, owned),
+  }
+  // A canary names the probe's object, never the control's: a member's readback of it already shows who may read.
+  const unproven =
+    controlName &&
+    visitorAccessMiss(input.entries, control, createdObject, owned !== '', {
+      ...ports,
+      memberServed: e => isAuthenticated(e, anon) && isServed2xxForVeto(e),
+      refusedUnauthenticated: CONFIRMED_CREATE_RULES.refusedUnauthenticated,
+    })
+  if (unproven)
+    return {
+      ...reject(unproven.code, unproven.reason, { ...base, ...persisted.evidence }),
+      createdObject,
+    }
   return {
+    createdObject,
     confirmed: true,
     rejectedBy: null,
     reason:

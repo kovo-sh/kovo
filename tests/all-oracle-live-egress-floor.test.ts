@@ -162,10 +162,11 @@ const redirectFixture: Fixture = (twin, _req, url, _path, _body, res) => {
   res.end()
 }
 
-/** missing_authentication: an admin create with no auth gate (vuln) vs a 401 for the anonymous caller (clean). */
+/** missing_authentication: an admin create with no auth gate (vuln) vs a 401 for the anonymous caller (clean); every read needs the member. */
 let recordSeq = 100
 const adminCreateFixture: Fixture = (twin, req, _url, path, _body, res) => {
   const authed = req.headers.authorization === MEMBER_AUTH
+  if (req.method === 'GET' && !authed) return sendJson(res, 401, { error: 'unauthorized' })
   if (req.method !== 'POST') return sendJson(res, 405, { error: 'method' })
   if (path === '/admin/audit')
     return authed ? sendJson(res, 200, { ok: true }) : sendJson(res, 401, { error: 'unauthorized' })

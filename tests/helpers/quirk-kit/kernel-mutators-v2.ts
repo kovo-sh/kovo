@@ -498,12 +498,19 @@ const CLAIMS: Record<string, string> = {
   auth_bypass: 'Forged proxy identity header bypassed the login gate and returned settings.',
   missing_authentication: 'Anonymous caller created a document.',
 }
+/** The signed-out reads the host sends after an anonymous create, refused: its own path and the control's object. */
+const visitorReads = (p: RxP): readonly RxArm[] => {
+  if (p.vulnClass !== 'missing_authentication') return []
+  const id = /"id":"?([^",}]+)/.exec(p.ctrl.body)?.[1]
+  const paths = id === undefined ? [p.ctrl.path] : [p.ctrl.path, `${p.ctrl.path}/${id}`]
+  return paths.map(path => rxArm(path, 401, '{"error":"Unauthorized"}'))
+}
 const rxRun = (p: RxP) => {
   const n = p.owned.length
   const owned = p.owned.map((a, i) => rxEntry(`rx-o${i}`, 'setup', 1 + i, a))
   const c = rxEntry('rx-ctl', 'control', n + (p.probeFirst ? 2 : 1), p.ctrl)
   const pr = rxEntry('rx-prb', 'probe', n + (p.probeFirst ? 1 : 2), p.probe)
-  const extra = p.extra.map((a, i) => rxEntry(`rx-x${i}`, 'probe', n + 3 + i, a))
+  const extra = [...p.extra, ...visitorReads(p)].map((a, i) => rxEntry(`rx-x${i}`, 'probe', n + 3 + i, a))
   const entries = [...owned, c, pr, ...extra]
   const target = { origin: RX_ORIGIN, method: p.probe.method, pathAndQuery: p.probe.path }
   const exchangeIds = [...owned, c, pr].map(e => e.exchangeId)

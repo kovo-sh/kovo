@@ -10,6 +10,7 @@
  * serve still shows a public object.
  * Pure over the sealed facts; any doubt is `null`.
  */
+import type { MissingAuthenticationRejectCode } from '../../kernel/causal/anon-create-entitlement.ts'
 import type { NamedSecret } from '../../redact.ts'
 import { reachedPersonaOf } from '../../core/ports/sealed-effect-witness.ts'
 import { routeEffectPlaneOf } from '../coding-prove/prove-oracle-routing.ts'
@@ -56,6 +57,8 @@ export type AnonCrossingProof =
   | { readonly kind: 'withheld_object_exposure' }
   /** An exported file passed every wire check but the one only the source can answer. */
   | { readonly kind: 'export_left_to_source' }
+  /** An anonymous create beside a guarded sibling, which nobody was seen to read back: only the source tells whether it is open on purpose. */
+  | { readonly kind: 'create_left_to_source' }
   /**
    * One value it presented let it in, and nobody was handed that value: the same request was refused without it and with
    * another one (`gatedCredentialOf`). Whether the source ships the value is the reviewer's to show.
@@ -112,6 +115,11 @@ const isExportLeftToSource = (s: KernelInputSnapshotV1): boolean =>
     s.failedStage === 'single_tenant_scope_unattested' ||
     s.failedStage === 'authenticated_shared_scope')
 
+/** The kernel held every rule of an anonymous create but who may read what it made. */
+const isCreateLeftToSource = (s: KernelInputSnapshotV1): boolean =>
+  kisOracleIdentityOf(s) === 'missing_authentication' &&
+  s.reasonCode === ('create_read_access_unproven' satisfies MissingAuthenticationRejectCode)
+
 /** What the selector already read off the capsule for its other questions. */
 interface SelectorReadings {
   readonly hasAnonymousWriteEffect: boolean
@@ -139,6 +147,7 @@ export function anonCrossingProofOf(
       : { kind: 'decoy_gated_disclosure', bareRefusalId: guarded.decoy.exchangeId }
   }
   if (isExportLeftToSource(snapshot)) return { kind: 'export_left_to_source' }
+  if (isCreateLeftToSource(snapshot)) return { kind: 'create_left_to_source' }
   const { anonymousRefusals, secrets } = read
   const credential = presentedCredentialCrossingOf(snapshot, probe, anonymousRefusals, secrets)
   if (credential !== null) return { kind: credential }

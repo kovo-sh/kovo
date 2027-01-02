@@ -16,6 +16,10 @@ import {
 } from '../src/server/proof-receipt.ts'
 import { buildAgentScriptReceipt } from './helpers/agent-script-receipt.ts'
 import { asJson, repeatsJsonKey } from '../src/server/kernel/support/json-leaves.ts'
+import {
+  withRefusedVisitorEntries,
+  withRefusedVisitorReads,
+} from './helpers/refused-visitor-reads.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 /** Mirrors the host projection: a JSON response body decodes to `json` unless a key repeats (no single reading). */
@@ -92,7 +96,7 @@ function verdict(exchanges: Ex[], vulnClass = 'missing_authentication') {
   const built = buildAgentScriptReceipt({
     origin: ORIGIN,
     title: 'Unauthenticated document upload (CWE-306)',
-    exchanges,
+    exchanges: withRefusedVisitorReads(exchanges),
     claims: [
       {
         kind: 'boundary',
@@ -504,7 +508,7 @@ describe('missing_authentication receipt (CWE-306 auth-state differential)', () 
       extra: object[] = [],
     ) =>
       assessMissingAuthenticationDifferential({
-        entries: [
+        entries: withRefusedVisitorEntries([
           ...extra,
           step('g', 'setup', 401, '{"error":"no"}', { pathAndQuery: guardPath }),
           {
@@ -524,7 +528,7 @@ describe('missing_authentication receipt (CWE-306 auth-state differential)', () 
             requestHeaders: { authorization: 'Bearer tok-alice-0123456789' },
           }),
           step('p', 'probe', 200, '{"id":"doc_2"}', { pathAndQuery: route, ...probeExtra }),
-        ] as never,
+        ]) as never,
         controlId: 'c',
         probeId: 'p',
         hostMints: [],
