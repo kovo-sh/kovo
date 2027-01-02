@@ -17,6 +17,7 @@
 import {
   parseDecodedFormUrlEncodedPlane,
   parseDecodedQueryPlane,
+  type DecodedParamPlaneParse,
 } from '../../core/http/decoded-param-plane.ts'
 import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import { decodeMultipartEnvelope } from '../../protocol/multipart-envelope.ts'
@@ -346,6 +347,34 @@ export type RequestField = readonly [name: string, value: string]
 const FORM_URLENCODED = 'application/x-www-form-urlencoded'
 const MULTIPART = 'multipart/form-data'
 
+/** A `%` that opens no `%XX` escape: WHATWG percent-decoding keeps it as a literal percent sign. */
+// @syntactic-regex: rfc RFC 3986 §2.1 — a percent sign not followed by two hex digits
+const BARE_PERCENT = /%(?![0-9A-Fa-f]{2})/g
+
+/**
+ * Every `name=value` pair of a query or form plane, total like a browser's and a server's decoder: a bare `%` is a literal
+ * percent sign, and a name or value whose escapes are no UTF-8 keeps its raw spelling. Each side decodes on its own, so
+ * neither can hide the other (`%5Fcsrf=50%` still names `_csrf`).
+ */
+function planeFields(
+  text: string,
+  parse: (raw: string) => DecodedParamPlaneParse,
+): readonly RequestField[] {
+  const decoded = (raw: string): string => {
+    const plane = parse(raw.replace(BARE_PERCENT, '%25').replaceAll('=', '%3D'))
+    return plane.kind === 'malformed_percent_encoding' ? raw : (plane.entries[0]?.[0] ?? '')
+  }
+  return text
+    .split('&')
+    .filter(segment => segment.length > 0)
+    .map(segment => {
+      const eq = segment.indexOf('=')
+      return eq === -1
+        ? ([decoded(segment), ''] as const)
+        : ([decoded(segment.slice(0, eq)), decoded(segment.slice(eq + 1))] as const)
+    })
+}
+
 /** Every `name=value` line of a `text/plain` form body (WHATWG plain-text form encoding). */
 const plainFormFields = (text: string): RequestField[] =>
   text.split(/\r?\n/).flatMap(line => {
@@ -356,18 +385,17 @@ const plainFormFields = (text: string): RequestField[] =>
 function bodyFields(mediaType: string, text: string): readonly RequestField[] | null {
   if (text.length === 0) return []
   const essence = (mediaType.split(';', 1)[0] ?? '').trim().toLowerCase()
-  if (essence === FORM_URLENCODED) {
-    const plane = parseDecodedFormUrlEncodedPlane(text)
-    return plane.kind === 'malformed_percent_encoding' ? null : plane.entries
-  }
+  if (essence === FORM_URLENCODED) return planeFields(text, parseDecodedFormUrlEncodedPlane)
   if (essence === MULTIPART) {
     const env = decodeMultipartEnvelope(mediaType, text)
     return env === null ? null : env.parts.map(p => [p.name ?? '', p.rawBody] as const)
   }
   // A form can only post JSON as `text/plain`, so the body is read as JSON whatever its media type says.
   const wire = parseWireJsonText(text)
-  if (wire.kind !== 'unique') return plainFormFields(text)
-  const leaves = collectJsonLeavesBounded(wire.value)
+  if (wire.kind === 'invalid_or_truncated') return plainFormFields(text)
+  // A repeated key is read both ways: a server may keep either copy, so a token in one is a token sent.
+  const readings = wire.kind === 'unique' ? wire.value : [wire.firstWins, wire.lastWins]
+  const leaves = collectJsonLeavesBounded(readings)
   return leaves.kind === 'ok'
     ? leaves.value.map(({ key, value }) => [key, String(value)] as const)
     : null
@@ -381,9 +409,9 @@ export function requestFields(
   const url = httpUrlOf(rawUrl)
   const text = losslessBodyText(entity)
   if (url === null || text === null || entity.kind !== 'lossless') return null
-  const query = parseDecodedQueryPlane(url.search)
   const body = bodyFields(entity.mediaType, text)
-  if (query.kind === 'malformed_percent_encoding' || body === null) return null
+  if (body === null) return null
+  const query = planeFields(url.search.slice(1), parseDecodedQueryPlane)
   const path = url.pathname.split('/').filter(s => s.length > 0)
-  return [...path.map(s => ['', s] as const), ...query.entries, ...body]
+  return [...path.map(s => ['', s] as const), ...query, ...body]
 }

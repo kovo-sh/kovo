@@ -18,7 +18,8 @@
  *       (`None`, `Lax` or omitted); this browser path never routes through `csrf_bypass`, so its mutating-method gate
  *       (`probe_not_mutating`) does not apply here, the causal state change below is what proves the `GET` mutates;
  *   - strict causal host order `beforeReadback < crossSiteRequest < afterReadback`, a 2xx or same-origin
- *     post/redirect/get answer (`typed-outcome.ts`; a login-sink bounce or a 2xx failure envelope never counts), and a lossless
+ *     post/redirect/get answer (`typed-outcome.ts`; a login-sink bounce never counts; a 2xx body that reports an error
+ *     proves nothing either way, the persisted canary below decides), and a lossless
  *     after-readback digest that differs from the before digest (a read-only `GET` never confirms);
  *   - attribution: a digest also moves on a rotated token, a flash line or a recently-viewed list, so the change must be one
  *     host-minted mutation canary the request carried in its URL or body (`canaryTransition`): absent before and from both
@@ -69,12 +70,7 @@ import {
 } from '../support/evidence-binding.ts'
 import { carriesCanaryBytes } from '../support/canary-bytes.ts'
 import { compareSchemefulSite } from '../support/schemeful-site.ts'
-import {
-  exchangeIsPostRedirectGet,
-  foldOutcome,
-  foldStatus,
-  outcomeIsOk,
-} from '../support/typed-outcome.ts'
+import { exchangeIsPostRedirectGet, foldStatus, outcomeIsOk } from '../support/typed-outcome.ts'
 
 export type { AttachedCookie, AttachedCookies, AttestedSameSite, SealedBrowserStackCustody }
 
@@ -90,8 +86,6 @@ export interface SealedCdpWireExchange {
   readonly attachedCookies: AttachedCookies
   readonly status: number
   readonly responseHeaders: RecordedHeaders
-  /** `truncated`: Chromium never delivered the answer's body (a CORS-blocked read, a 204 navigation). */
-  readonly responseEntity: RecordedBody
   readonly hostSpan: HostSpanRecord
 }
 
@@ -188,29 +182,13 @@ function shapeOf(method: unknown): RequestShape | null {
     : null
 }
 
-/** A 2xx whose readable body is itself a failure envelope (`{"ok":false}`): the target refused the write. */
-function failureEnvelope(ex: SealedCdpWireExchange): boolean {
-  const request = recordedRequest(ex)
-  const responseBody = losslessBodyText(ex.responseEntity)
-  if (request === null || responseBody === null || ex.responseEntity.kind !== 'lossless')
-    return false
-  const outcome = foldOutcome({
-    ...request,
-    requestBody: losslessBodyText(ex.requestEntity),
-    status: ex.status,
-    responseHeaders: { 'content-type': ex.responseEntity.mediaType },
-    responseBody,
-  })
-  return !outcomeIsOk(outcome)
-}
-
 /**
- * The target accepted the request: a 2xx that is no failure envelope, or a same-origin post/redirect/get bounce (never a login sink) read off
+ * The target accepted the request: a 2xx, or a same-origin post/redirect/get bounce (never a login sink) read off
  * exactly one lossless `Location` line. A truncated or repeated `Location` record never accepts.
  */
 function accepted(ex: SealedCdpWireExchange, targetOrigin: string): boolean {
   if (!isCount(ex.status)) return false
-  if (outcomeIsOk(foldStatus(ex.status))) return !failureEnvelope(ex)
+  if (outcomeIsOk(foldStatus(ex.status))) return true
   const location = headerValues(ex.responseHeaders, 'location')
   if (location === null || location.length !== 1) return false
   const url = httpUrlOf(ex.url)
@@ -520,7 +498,7 @@ function victimIssue(input: BrowserCsrfInput): Issue | null {
   if (!accepted(ex, input.targetOrigin)) {
     return [
       'browser_csrf_request_refused',
-      'cross-site request was not answered 2xx (without a failure envelope) or a same-origin PRG',
+      'cross-site request was not answered 2xx or a same-origin PRG',
     ]
   }
   if (input.afterReadback.stateDigest === input.beforeReadback.stateDigest) {

@@ -100,6 +100,8 @@ describe('what an anonymous redirect proves (@kernel)', () => {
     ['/', '/en/home'],
     ['/u/b', '/u/b/overview'],
     ['/settings', '/cookie-consent'],
+    ['/admin/settings', '/admin/cookie-consent'],
+    ['/account', '/account/welcome'],
     ['/login', '/login/sso'],
     ['/settings', 'https://other.example.invalid/login'],
   ] as const)
@@ -110,6 +112,10 @@ describe('what an anonymous redirect proves (@kernel)', () => {
     ['/settings', '/login?next=%2Fsettings'],
     ['/en/settings', '/en/login'],
     ['/', '/signin'],
+    ['/account', '/account/login'],
+    ['/users', '/users/sign_in'],
+    ['/admin/settings', '/admin/login'],
+    ['/reports/7', '/portal/auth/login.php'],
   ] as const)
     it(`${from} -> ${to} withholds the page`, () =>
       assert.equal(control(from, 302, ['location', to]), 'withheld'))
@@ -183,9 +189,35 @@ describe('the values a request carries (@kernel)', () => {
       assert.deepEqual(fields(type, text), [...own, ['_csrf', 'v']], type)
   })
 
-  it('a body cut or malformed is unreadable, never empty', () => {
+  it('a cut body is unreadable, never empty', () => {
     assert.equal(requestFields(SITE, { kind: 'truncated' }), null)
-    assert.equal(fields('application/x-www-form-urlencoded', 'a=%zz'), null)
+  })
+
+  it('a repeated JSON key keeps both copies', () => {
+    const sent = fields('text/plain', '{"_csrf":"v","_csrf":"w"}')?.slice(3)
+    assert.deepEqual(sent, [
+      ['_csrf', 'v'],
+      ['_csrf', 'w'],
+    ])
+  })
+
+  it('a bare percent sign is a literal one and hides no field beside it', () => {
+    const type = 'application/x-www-form-urlencoded'
+    assert.deepEqual(fields(type, 'a=50%&_csrf=v')?.slice(3), [
+      ['a', '50%'],
+      ['_csrf', 'v'],
+    ])
+    for (const text of ['a=b&%5Fcsrf=50%', 'a=b&%5Fcsrf=%ff', 'a=b&%5Fcsrf=x=%y'])
+      assert.equal(fields(type, text)?.at(-1)?.[0], '_csrf', text)
+    const inQuery = requestFields(`${SITE}/?a=50%&t=x+y%2Bz`, {
+      kind: 'lossless',
+      mediaType: '',
+      text: '',
+    })
+    assert.deepEqual(inQuery, [
+      ['a', '50%'],
+      ['t', 'x+y+z'],
+    ])
   })
 })
 

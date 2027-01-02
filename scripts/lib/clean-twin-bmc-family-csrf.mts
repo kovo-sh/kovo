@@ -209,7 +209,9 @@ function csrfRound(
   const wire = wireOf(c)
   const form: Headers =
     wire.body === null ? {} : { 'content-type': 'application/x-www-form-urlencoded' }
-  const moved = c.attribution === 'digest_drift' ? DRIFTED_STATE : FORGED_STATE
+  // A write the 2xx body says failed stored nothing: only the digest drifts.
+  const drifts = c.attribution === 'digest_drift' || c.attribution === 'failure_envelope'
+  const moved = drifts ? DRIFTED_STATE : FORGED_STATE
   const after = changed ? moved : PRISTINE
   const hit = (text: string) =>
     ({ kind: text.includes(MUTATION_CANARY) ? 'carries' : 'absent' }) as const
@@ -357,11 +359,6 @@ function sealedRound(facts: BrowserCsrfRoundFacts, [before, request, after]: Rou
         value.split('\n').map(line => ({ name, value: line })),
       ),
     },
-    responseEntity: {
-      kind: 'lossless',
-      mediaType: headerOf(request.responseHeaders, 'content-type') ?? '',
-      text: request.responseBody ?? '',
-    },
     hostSpan: spanOf(request),
   }
   return { beforeReadback, crossSiteRequest, afterReadback }
@@ -401,8 +398,7 @@ const locationsOf = (ex: Exchange): string[] =>
     .flatMap(([, value]) => value.split('\n'))
 /** Why the answer never shows the request was carried out (`null`: it does). */
 function csrfRefusal(ex: Exchange): string | null {
-  if (is2xx(ex))
-    return ex.responseBody === '{"ok":false}' ? 'the 2xx answer says the write failed' : null
+  if (is2xx(ex)) return null
   if (ex.status !== 302 && ex.status !== 303)
     return 'neither a 2xx nor a method-rewriting 302 / 303 (301 / 307 / 308 only re-address the request)'
   const [location, ...repeats] = locationsOf(ex)

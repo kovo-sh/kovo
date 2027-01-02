@@ -4,7 +4,7 @@
  * serve that endpoint; and, on top of it, whether an anonymous control withheld a private canary (`anonymousControlOf`).
  */
 import { normRedirectPath } from '../../core/http/canonical-path-redirect.ts'
-import { isAuthRedirectTarget } from '../../core/http/next-flight.ts'
+import { authSinkPathKind, isAuthRedirectTarget } from '../../core/http/next-flight.ts'
 import { foldOutcome, foldStatus, outcomeIsClientRejection } from '../../protocol/wire-outcome.ts'
 import { isHttp2xx } from '../fact-graph/predicates.ts'
 import {
@@ -54,9 +54,10 @@ export function redirectHop(answer: RedirectAnswer): RedirectHop | null {
 /**
  * A `3xx` answer is the server's refusal to serve the endpoint when it sends the caller to sign in: its one `Location` (no
  * `Refresh`) lands on an http(s) target schemefully same-site to `siteOrigin` which the shared auth-redirect codec
- * (`isAuthRedirectTarget`) reads as an auth page, on another path than the request. Any other hop (a consent page, a locale
- * or mount bounce, a default or child page) may serve the same public content, so it stays inconclusive, as does a
- * cross-site hop.
+ * (`isAuthRedirectTarget`) reads as an auth page, on another path than the request. An app keeps its sign-in page under any
+ * mount, its own path included (`/admin/settings` -> `/admin/login`, `/account` -> `/account/login`), so the landing page
+ * name is read on its own too. Any other hop (a consent page, a locale or mount bounce, a default or child page) may serve
+ * the same public content, so it stays inconclusive, as does a cross-site hop.
  */
 export function redirectAwayTarget(
   hop: Pick<RedirectHop, 'target'>,
@@ -71,11 +72,13 @@ export function redirectAwayTarget(
   if (site !== 'same-origin' && site !== 'same-site') return false
   const reqPath = normRedirectPath(request.pathname)
   const locPath = normRedirectPath(target.pathname)
-  // The same endpoint again: itself, a prefixed canonicalization of it, or a page below it.
-  if (locPath === reqPath) return false
-  if (reqPath !== '/' && (locPath.endsWith(reqPath) || locPath.startsWith(`${reqPath}/`)))
+  // The same endpoint again: itself, or a prefixed canonicalization of it.
+  if (locPath === reqPath || (reqPath !== '/' && locPath.endsWith(reqPath))) return false
+  // A public sign-in page that opens one of its own steps (`/login` -> `/login/sso`) refused nothing.
+  if (locPath.startsWith(`${reqPath}/`) && authSinkPathKind(reqPath) === 'login_challenge')
     return false
-  return isAuthRedirectTarget(target.href, target.origin)
+  const page = locPath.slice(locPath.lastIndexOf('/'))
+  return isAuthRedirectTarget(target.href, target.origin) || authSinkPathKind(page) !== null
 }
 
 export const is2xx = (s: unknown): boolean => typeof s === 'number' && isHttp2xx(s)
