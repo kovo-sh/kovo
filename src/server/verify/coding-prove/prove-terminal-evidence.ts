@@ -498,7 +498,8 @@ export function settleTerminalOracle(
     const citedSet = new Set(cited.exchangeIds)
     const onlyCited = (ids: readonly string[]) => ids.filter(id => citedSet.has(id))
     // The `probe` slot, else the last hop the kernel may read as the terminal one.
-    const decidingExchangeId = ev.roleBindings[PROBE_ROLE_TAG] ?? onlyCited(v8TerminalHopIds(ev)).at(-1)
+    const decidingExchangeId =
+      ev.roleBindings[PROBE_ROLE_TAG] ?? onlyCited(v8TerminalHopIds(ev)).at(-1)
     const ctx = {
       ...{ oracle: input.oracle, ev, exchanges, pathTemplate, target: null },
       ...{ decidingExchangeId, cited },

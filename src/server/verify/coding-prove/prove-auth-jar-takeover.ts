@@ -75,6 +75,7 @@ import {
   type TokenControls,
 } from './prove-takeover-secrets.ts'
 import { rejectedSettlement } from './prove-terminal-evidence.ts'
+import { withHintLine } from './settlement-result.ts'
 import { anonControlOf } from './support/cross-tenant-controls.ts'
 import { isServedOrPrg, isWireOk } from './support/wire-reading.ts'
 
@@ -545,7 +546,7 @@ export async function settleBesideJarTakeover(
   if (standing.confirmed) return standing
   if (outcome.kind === 'unsealed') {
     const lacks = `The write set ${claim.target}'s password, but no account takeover is sealed: ${GAPS[outcome.gap]}.`
-    return { ...standing, hint: standing.hint ? `${standing.hint}\n${lacks}` : lacks }
+    return withHintLine(standing, lacks)
   }
   return rejectedSettlement(
     inferPathTemplate(input, state),

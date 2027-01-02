@@ -59,7 +59,7 @@ import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rej
 import type { ProveOobMint } from './prove-host-ports.ts'
 import type { WebauthnMintRecord } from './prove-webauthn-mint.ts'
 import { foldStatus, outcomeIsOk } from '../../protocol/wire-outcome.ts'
-import { machineCode, type RoundVerdict } from './settlement-result.ts'
+import { machineCode, type RoundOutcomeArm } from './settlement-result.ts'
 import { type NonceEgressLedger, wireSwapMint } from './prove-handle-subst.ts'
 import type { ProveConsoleBuffer } from './prove-console.ts'
 import type { ProveRoundClock } from './prove-realm-microtasks.ts'
@@ -638,7 +638,7 @@ export interface PeerTenancyRetarget {
   readonly peerOwner: string
 }
 
-export type RoundExecutionResult = RoundVerdict & {
+export type RoundExecutionResult = RoundOutcomeArm & {
   readonly pathTemplate?: string | undefined
   readonly failedStage?: string | undefined
   readonly reasonCode: string

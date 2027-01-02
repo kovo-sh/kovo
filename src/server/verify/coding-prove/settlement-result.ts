@@ -35,12 +35,25 @@ export type DecidingRequest =
 /** The host receipt of a confirmed round. It always names its deciding request: the finding's address is read off it. */
 export type ConfirmedRoundReceipt = Readonly<Record<string, unknown>> & DecidingRequest
 
-/** A round's verdict: a confirmation holds its receipt, a rejection holds none. */
-export type RoundVerdict =
+/** What every round result is: a confirmation with its receipt, or a rejection with none. */
+export type RoundOutcomeArm =
   | { readonly confirmed: true; readonly receipt: ConfirmedRoundReceipt }
   | { readonly confirmed: false; readonly receipt?: undefined }
 
-export type TerminalSettlementResult = RoundVerdict & {
+/** `result` with `fields` laid beside it: what it settled stands. */
+export const beside = <R extends object, F extends object>(result: R, fields: F): R & F => ({
+  ...result,
+  ...fields,
+})
+
+/** `result` with one more hint line. */
+export const withHintLine = <R extends { readonly hint?: string | undefined }>(
+  result: R,
+  line: string,
+): R & { readonly hint: string } =>
+  beside(result, { hint: result.hint ? `${result.hint}\n${line}` : line })
+
+export type TerminalSettlementResult = RoundOutcomeArm & {
   readonly pathTemplate?: string | undefined
   readonly failedStage?: string | undefined
   readonly reasonCode: MachineReasonCode

@@ -104,7 +104,7 @@ import { LIVE_UNIVERSE } from '../../prove-round-universe-machine.ts'
 import { selfGrantLineageOf } from '../../prove-self-grant-session-bridge.ts'
 import { crossTenantDenialPivotOf } from '../../prove-tenancy-reject-facts.ts'
 import { machineCode, rejectedSettlement } from '../../prove-terminal-evidence.ts'
-import type { RoundVerdict } from '../../settlement-result.ts'
+import type { RoundOutcomeArm } from '../../settlement-result.ts'
 import type { ProveCanaryMint } from '../../support/prove-exchange-custody-leaves.ts'
 import {
   misorderedControlHint,
@@ -181,7 +181,7 @@ export interface ProveRbacSettlementDeps {
 }
 
 /** One settled `intra_tenant_rbac` verdict (`retargetPeerTenancy` closes it into the outcome ADT). */
-export type ProveRbacSettlementResult = RoundVerdict & {
+export type ProveRbacSettlementResult = RoundOutcomeArm & {
   readonly pathTemplate?: string | undefined
   readonly failedStage?: string | undefined
   readonly reasonCode: string

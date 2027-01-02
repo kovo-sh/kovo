@@ -1,6 +1,7 @@
 /**
  * Compile-time suite (type-only; never executed): a confirmed round names the request that proved it. Every
- * `@ts-expect-error` is a confirmation that names none; each sits beside a positive control. Checked by `tsconfig.json`.
+ * `@ts-expect-error` is a confirmation that names none; each sits beside a positive control. Checked by `tsconfig.json` and
+ * `tsconfig.strict.json`.
  */
 import type { RoundExecutionResult } from '../../src/server/verify/coding-prove/prove-round-state.ts'
 import {
@@ -8,7 +9,6 @@ import {
   type ConfirmedRoundReceipt,
   type DecidingRequest,
 } from '../../src/server/verify/coding-prove/settlement-result.ts'
-import type { HostReceiptTarget } from '../../src/server/engine/coding-swarm/seam-host-receipt.ts'
 import type { KernelWitness } from '../../src/server/verify/inline/kernel-witness-relay.ts'
 
 declare const witness: KernelWitness
@@ -50,8 +50,3 @@ export const unnamed: RoundExecutionResult = {
   // @ts-expect-error a confirmed round's receipt names its deciding request
   receipt: { exchangeIds: ['r2:3'] },
 }
-
-// --- the finding's address ---
-export const named: HostReceiptTarget = { kind: 'probe_exchange', exchangeId: 'r2:3' }
-// @ts-expect-error the last request on record is no address
-export const guessed: HostReceiptTarget = { kind: 'last_cited_exchange' }

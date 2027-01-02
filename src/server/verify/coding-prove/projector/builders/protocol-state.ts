@@ -42,10 +42,9 @@ import {
   type RoundRejectFacts,
   withRejectFacts,
 } from '../../prove-reject-facts-types.ts'
-import { adjudicateRoundProbe, unadjudicated } from '../../prove-round-probe.ts'
+import { adjudicateRoundProbe } from '../../prove-round-probe.ts'
 import {
   inferPathTemplate,
-  roundProbeOf,
   type RoundExecutionResult,
   type RoundState,
 } from '../../prove-round-state.ts'
@@ -107,10 +106,7 @@ const kernelRejected = (out: NonAuthzCustodyOutcome, code: string): boolean =>
   !out.confirmed && out.reasonCode === `${out.oracle}_${code}`
 
 /** A causal kernel verdict relayed verbatim: its typed miss, or a confirmation carrying the cited receipt. */
-function relayCausal(
-  oracle: ProtocolSubOracle,
-  shaped: CausalSettled,
-): RoundExecutionResult {
+function relayCausal(oracle: ProtocolSubOracle, shaped: CausalSettled): RoundExecutionResult {
   const resolvedPath = normalizePathTemplate(shaped.probe.path)
   const v = shaped.causal
   if (!v.ok) return causalMissRejection(resolvedPath, v, 'protocol_state')

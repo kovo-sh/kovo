@@ -410,7 +410,13 @@ export async function settleBracketedDbRowDiff(
   const request = { ...arming.request, dbRowDiff }
   const { exchangeIds } = arming
   const result = buffer.settle(port =>
-    relayDbRowDiff(port, request, { probe: probe.exchangeId, all: exchangeIds }, pathTemplate, mode),
+    relayDbRowDiff(
+      port,
+      request,
+      { probe: probe.exchangeId, all: exchangeIds },
+      pathTemplate,
+      mode,
+    ),
   )
   const s0 = readRowsOf(dbRowDiff.s0PreControl)
   steerUnlinkedTarget(core, state, result.primitiveMiss?.actorLink, s0)

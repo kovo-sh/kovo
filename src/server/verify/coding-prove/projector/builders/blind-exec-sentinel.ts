@@ -34,6 +34,7 @@ import { roundFactExchanges } from '../../prove-fact-exchange-views.ts'
 import type { ProveHostCore } from '../../prove-host-core.ts'
 import { nonAuthzMintLedgerOf, type FsSentinelRecord } from '../../prove-host-mints-nonauthz.ts'
 import { evidenceFactLog, FS_SENTINEL_UNAVAILABLE } from '../../prove-host-ports.ts'
+import { probeSlotOf } from '../../prove-probe-tag.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from '../../prove-rejection-diagnostics.ts'
 import {
   inferPathTemplate,
@@ -262,9 +263,8 @@ export const settle: ProjectorSettle<BlindExecEvidence> = ctx => {
     throw new TypeError('blind_exec settlement: unreachable refusal')
   count(`confirmed.${armer.mode}`)
   // Both pairs send one operation: the one the script marked as its probe, else the first.
-  const marked = pairs.find(p =>
-    state.exchanges.some(e => e.exchangeId === p.exchangeId && e.roleTag === 'probe'),
-  )
+  const slot = probeSlotOf(state.exchanges)
+  const marked = pairs.find(p => slot.kind === 'one' && p.exchangeId === slot.probe.exchangeId)
   if (custody.kind === 'host_exec_observer') count('confirmed.host_exec_observer')
   return confirmedSettlement(last.result.verdict, path, armer.mode, {
     oracle: STAGE,

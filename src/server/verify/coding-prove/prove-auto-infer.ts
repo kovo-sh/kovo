@@ -57,6 +57,7 @@ import {
 } from './prove-request-targets.ts'
 import type { RoundExecutionResult, RoundState } from './prove-round-state.ts'
 import { rejectedSettlement } from './prove-terminal-evidence.ts'
+import { withHintLine } from './settlement-result.ts'
 import {
   adoptGetFallbackBinding,
   bindOwnerCanary,
@@ -503,8 +504,7 @@ export function withFirstSightSummary(
   summary: RoundFirstSight,
 ): RoundExecutionResult {
   if (r.confirmed) return r
-  const line = renderedInference(summary)
-  return { ...r, hint: r.hint ? `${r.hint}\n${line}` : line }
+  return withHintLine(r, renderedInference(summary))
 }
 
 /** C100-style pre-round isolation facts of a proof round, read from its declared plan only (never script text). */
@@ -715,5 +715,5 @@ export function withRoundPairCheck(
       'round_diff',
     )
   if (r2.confirmed) return r2
-  return { ...r2, hint: r2.hint ? `${r2.hint}\n${line}` : line }
+  return withHintLine(r2, line)
 }

@@ -74,6 +74,7 @@ import {
 import { declaredPersonaPrivilege } from './prove-persona-privilege.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundExecutionResult, RoundState } from './prove-round-state.ts'
+import { withHintLine } from './settlement-result.ts'
 import { unsettledCandidatesOf } from './choreography/universal-set.ts'
 import { chainBrowserPivotOf, type ChainBrowserPivot } from './prove-chain-browser-pivot.ts'
 import {
@@ -476,7 +477,7 @@ function selfGrantedTerminal(state: RoundState, settlement: ChainReceiptSettleme
 
 /** `r` with why its chain settled nothing; a confirmed result stands as it is. */
 export const withChainHint = (r: RoundExecutionResult, line: string): RoundExecutionResult =>
-  r.confirmed ? r : { ...r, hint: r.hint ? `${r.hint}\n${line}` : line }
+  r.confirmed ? r : withHintLine(r, line)
 
 /** One caller class's judgment of the round chain (counted; only `settled` may confirm the round). */
 type ChainClassJudgment =

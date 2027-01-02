@@ -12,6 +12,7 @@ import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import {
   bindHostReceiptPersistence,
   hostReceiptTargetOf,
+  type HostReceiptTarget,
 } from '../src/server/engine/coding-swarm/seam-host-receipt.ts'
 import { createSeamKernelPort } from '../src/server/engine/coding-swarm/seam-kernel-port.ts'
 import { confirmingRound } from '../src/server/engine/coding-swarm/seam-receipt-identity.ts'
@@ -33,6 +34,9 @@ import {
 } from './helpers/seam-test-factory.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
+
+// @ts-expect-error the last request on record is no address: `tsc` refuses the guess
+void ({ kind: 'last_cited' } satisfies HostReceiptTarget)
 
 /** A sink that only remembers what it was asked to confirm. */
 function recordingSink() {
@@ -75,7 +79,7 @@ await kovo.probe(() => upload('anonymous'))
     return { outcome, round, ref, addresses: addresses() }
   }
 
-  test('the finding names the anonymous upload, never the outsider readback after it', async t => {
+  test('TP twin: the finding names the anonymous upload, never the outsider readback after it', async t => {
     const { outcome, round, ref, addresses } = await prove(t, 'vulnerable')
     assert.equal(outcome.confirmed, true, JSON.stringify(outcome))
     assert.equal(round?.['plane'], 'db_row_insert')
@@ -167,7 +171,7 @@ await kovo.control('afterRead', () => kovo.user('olga').fetch('${SETTINGS}'))
     return { out, addresses: addresses() }
   }
 
-  test('the finding names the refused write', async t => {
+  test('TP twin: the finding names the refused write', async t => {
     const { out, addresses } = await prove(t, 'vulnerable')
     assert.equal(out.confirmed, true, JSON.stringify(out))
     assert.deepEqual(addresses, [`POST ${SETTINGS}`])

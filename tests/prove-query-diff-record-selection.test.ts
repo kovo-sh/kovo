@@ -164,16 +164,13 @@ describe('coding-prove settlement relay primitive', () => {
 
   it('relays a custody verdict verbatim: rejection under custody_oracle_rejected, receipt led by the oracle', () => {
     const out = { oracle: 'compute_expr', reasonCode: 'no_eval_delta', reason: 'kernel says no' }
-    assert.deepEqual(
-      relayCustodyOutcome({ ...out, confirmed: false }, '/p', null),
-      {
-        confirmed: false,
-        pathTemplate: '/p',
-        failedStage: 'no_eval_delta',
-        reasonCode: 'no_eval_delta',
-        hint: 'kernel says no',
-      },
-    )
+    assert.deepEqual(relayCustodyOutcome({ ...out, confirmed: false }, '/p', null), {
+      confirmed: false,
+      pathTemplate: '/p',
+      failedStage: 'no_eval_delta',
+      reasonCode: 'no_eval_delta',
+      hint: 'kernel says no',
+    })
     const prose = relayCustodyOutcome(
       { ...out, confirmed: false, reasonCode: 'Not a code' },
       '/p',
@@ -200,8 +197,9 @@ describe('coding-prove settlement relay primitive', () => {
       }),
     )
     assert.equal(
-      confirmedSettlement(confirmed.witness, undefined, 'Prose reason.', { decidingExchangeId: 'x1' })
-        .reasonCode,
+      confirmedSettlement(confirmed.witness, undefined, 'Prose reason.', {
+        decidingExchangeId: 'x1',
+      }).reasonCode,
       'kernel_confirmed',
     )
   })

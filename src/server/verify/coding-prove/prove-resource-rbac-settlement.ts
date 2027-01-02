@@ -50,7 +50,7 @@ import {
 } from './prove-round-envelope.ts'
 import { isJudgeableDenial, rbacDeletionOf, rbacRefusalOf } from './prove-rbac-refusal-class.ts'
 import { machineCode } from './prove-terminal-evidence.ts'
-import type { RoundVerdict } from './settlement-result.ts'
+import type { RoundOutcomeArm } from './settlement-result.ts'
 import {
   carriedMarkerOf,
   severalMarkersFact,
@@ -93,7 +93,7 @@ export interface ResourceRbacSettlementInput {
   readonly onCounter: (name: string, delta?: number) => void
 }
 
-export type ResourceRbacSettlementResult = RoundVerdict & {
+export type ResourceRbacSettlementResult = RoundOutcomeArm & {
   readonly pathTemplate: string
   readonly failedStage?: string | undefined
   readonly reasonCode: string
