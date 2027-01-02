@@ -303,7 +303,7 @@ function namedInputOf(
   const name = at < 0 ? named : named.slice(0, at)
   if ((plane !== 'query' && plane !== 'body' && plane !== 'header') || name === '')
     return `--param '${redact(value)}' is not query:name, body:name or header:name (each may end in @file:line)`
-  const input = { plane, name: plane === 'header' ? name.toLowerCase() : name }
+  const input: ParamName = { plane, name: plane === 'header' ? name.toLowerCase() : name }
   if (at < 0) return { input, anchor: routeAnchor }
   const own = anchorPacketOf(load, named.slice(at + 1))
   return own.kind === 'refused'
