@@ -23,10 +23,10 @@ import { lastRoundOf, loadRequests, type RecordedRequest } from './recorded-requ
 import { requestStepsOf } from './request-steps.ts'
 import { code, joined, type Redactor, redactorOf, say } from './shown-text.ts'
 
-/** What a judged row says without a known class: its label is `EXPLICIT_RESTRICTION_VIOLATED`. */
-const PLAIN_TITLE = 'The app lets a request do what its own code restricts'
+/** What a judged row says without a known class. */
+const PLAIN_TITLE = 'The app lets a request cross a boundary between its users'
 const PLAIN_FIX =
-  'Enforce the restriction that the source lines above state on every request to this route.'
+  'Check, on every request to this route, that the caller may read or change the record it names.'
 
 const ATTEMPT_UNKNOWN =
   'Kovo has no record of which requests the reviewer judged, so it cannot say how to repeat them.'
@@ -115,7 +115,7 @@ export function liveVerifiedWriteUpsOf(
       title: clean.text(`${known?.plainTitle ?? PLAIN_TITLE} (${method} ${pathTemplate})`),
       className: known?.label ?? null,
       cwe: cweOfJudgedClass(effectiveClass),
-      reason: argued === undefined ? null : clean.text(argued.violationCase),
+      reason: argued === undefined ? null : clean.text(argued.reasoning),
       fix: known?.remediation ?? PLAIN_FIX,
       reproduction:
         judged === null

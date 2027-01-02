@@ -41,6 +41,7 @@ import {
 } from './helpers/prove-host-test-ports.ts'
 import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob/custody-snapshot.ts'
 import { NO_REDEEMED_TOKEN_BROKER } from '../src/server/verify/coding-prove/prove-redeemed-token-custody.ts'
+import { TEST_SOURCE_REPO } from './helpers/source-repo.ts'
 
 const RUN_ID = 'egress-receipt-no-hollow-signature'
 const PERSONAS = [
@@ -231,7 +232,7 @@ async function proveOnClock(clock: HostClock, binding: BrokerBinding = honest, s
         OOB_DIRECT_TARGET,
         clock.watchClose,
       ),
-      sourceRepo: { kind: 'unavailable', reason: 'test_no_source_repo' },
+      sourceRepo: TEST_SOURCE_REPO,
       declaredRoutes: { kind: 'unavailable', reason: 'test_no_declared_routes' },
       kernelSnapshots: { kind: 'unavailable', reason: 'test_no_kis_store' },
       browserPort: { kind: 'unavailable', reason: 'test_no_rendered_browser' },

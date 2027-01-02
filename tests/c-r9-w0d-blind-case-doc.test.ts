@@ -17,9 +17,10 @@ import {
 } from '../src/server/verify/policy-corroboration/case-file.ts'
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
 import { priorExchangeBodiesOf } from '../src/server/verify/policy-corroboration/prior-exchange-bodies.ts'
+import { POLICY_DISCLAIMER_TOOLS } from '../src/server/verify/policy-corroboration/policy-disclaimer-check.ts'
 import {
   spanClaimProbeOf,
-  spanClaimPromptOf,
+  withProbe,
 } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import {
   sanitizeKernelInputSnapshot,
@@ -115,19 +116,23 @@ function docOf(
   return defenseCaseDocOf(input, undefined, [], 'none', ...takeover)
 }
 
+/** The text a check's message held before the PROBE when the bytes below were recorded. */
+const RECORDED_REST = [
+  ...['CLAIMS', 'violationCase: "v"', 'steelmanDefense: "s"', 'platformGlobalAuthority: none'],
+  'executedBranchData: tenant_private_or_state_change',
+  'executedBranchPolicy: restricted_or_bypassed',
+  'restrictionBasis: same_entity_same_operation_restricted',
+  'requirementBasis: executable_production_code',
+  ...['', 'CITED SPANS', '(none)'],
+].join('\n')
+
 function checkMessageOf(doc: DefenseCaseDoc): string {
   const probe = spanClaimProbeOf(doc)
   assert.ok(probe !== null)
-  return spanClaimPromptOf(
-    {
-      ...{ review: { kind: 'sealed_effect', probe }, violationCase: 'v', steelmanDefense: 's' },
-      ...{ platformGlobalAuthority: 'none', executedBranchPolicy: 'restricted_or_bypassed' },
-      executedBranchData: 'tenant_private_or_state_change',
-      restrictionBasis: 'same_entity_same_operation_restricted',
-      ...{ requirementBasis: 'executable_production_code', effectDataClass: 'metadata' },
-      readImpact: 'settled_by_wire',
-      citedSpans: [],
-    } as Parameters<typeof spanClaimPromptOf>[0],
+  const claims = { violationCase: 'v', steelmanDefense: 's' }
+  return withProbe(
+    { system: '', tools: POLICY_DISCLAIMER_TOOLS, rest: RECORDED_REST },
+    { review: { kind: 'sealed_effect', probe }, ...claims },
     'standard',
   ).user
 }

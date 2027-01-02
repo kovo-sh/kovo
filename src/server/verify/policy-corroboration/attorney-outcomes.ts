@@ -8,16 +8,15 @@ import type { ReviewEnd, SettledReview } from '../../observability/post-loop-rev
 import type { StoredVerificationLead } from '../../storage/repos/verification-leads.ts'
 import type { SealedAcquittalKey } from './acquittal-cache.ts'
 import type { HostReviewFault } from './host-review-fault.ts'
-import type { DefenseAttorneyReply } from './reviewer-reply.ts'
+import type { ReviewerReply } from './reviewer-reply.ts'
 import type { SourceReviewExclusion } from './unified-intake.ts'
 import type { AbstainAssessment } from './verdict.ts'
-import { SOURCE_FACT_KEYS } from './verdict-facts-shared.ts'
 
 /** One lead's settled abstain: the host assessment plus the attorney's decoded reply (`null`: failed / malformed). */
 export interface LeadAbstention {
   readonly lead: StoredVerificationLead
   readonly assessment: AbstainAssessment
-  readonly reply: DefenseAttorneyReply | null
+  readonly reply: ReviewerReply | null
   /** The observed denials its case file showed the reviewer (`null`: no case file was built). */
   readonly observedDenialCount: number | null
   /** How many recorded exchanges that case file left out, and told the reviewer of (`null`: no case file was built). */
@@ -29,17 +28,11 @@ export interface LeadAbstention {
 }
 
 /** The reply half of an abstain event (`null` fields: the conversation settled no reply). */
-const replyDetailOf = (reply: DefenseAttorneyReply | null): Record<string, unknown> => ({
-  label: reply?.label ?? null,
-  violationCase: reply?.violationCase ?? null,
-  ...Object.fromEntries(SOURCE_FACT_KEYS.map(key => [key, reply?.[key] ?? null])),
-  addressedDenials: reply?.addressedDenials ?? null,
-  acquittalGrant: reply?.acquittalGrant ?? null,
-  primaryEntity: reply?.primaryEntity ?? null,
+const replyDetailOf = (reply: ReviewerReply | null): Record<string, unknown> => ({
+  confidence: reply?.confidence ?? null,
+  reasoning: reply?.reasoning ?? null,
   effectDataClass: reply?.effectDataClass ?? null,
   citedDefectClass: reply?.citedDefectClass ?? null,
-  steelmanDefense: reply?.steelmanDefense ?? null,
-  missingFact: reply?.missingFact ?? null,
   citations: reply?.citations ?? null,
 })
 
@@ -133,28 +126,16 @@ function abstainedReviewOf(reason: AbstainAssessment['reason'], detail: string):
       return { kind: 'no_violation' }
     case 'label_insufficient_evidence':
     // An acquittal without its evidence decides nothing, and it was never a conviction.
-    case 'acquittal_conflict_unaddressed':
     case 'acquittal_uncited':
-    case 'acquittal_grant_unstated':
-    case 'acquittal_grant_off_claim':
-    case 'acquittal_privilege_ceiling_unverified':
-    case 'acquittal_policy_disclaimer_unverified':
       return { kind: 'not_enough_evidence' }
     case 'attorney_failed':
     case 'malformed_reply':
       return { kind: 'failed_unusable_reply', reason, detail }
     // The reviewer submitted a conviction, and the host withheld it.
-    case 'empty_steelman':
     case 'no_citation':
     case 'span_unverified':
     case 'blank_argument':
-    case 'fact_rejected':
-    case 'no_restriction_span':
-    case 'entity_unnamed':
     case 'shipped_credential_unverified':
-    case 'span_claim_mismatch':
-    case 'span_claim_not_established':
-    case 'span_claim_decode_failed':
     case 'effect_served_only':
     case 'actor_owns_record':
     case 'own_record_defect_unverified':

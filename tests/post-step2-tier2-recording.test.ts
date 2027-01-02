@@ -8,7 +8,6 @@ import assert from 'node:assert/strict'
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { SCRIPTED_SPAN_CLAIMS } from '../scripts/lib/scripted-span-claims.mts'
 import { SwarmTurnRefusedError } from '../src/server/core/budgets/turn-gate.ts'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { parseSessionId } from '../src/server/core/ids/custody-ids.ts'
@@ -22,10 +21,7 @@ import type { Tier2AttorneyBinder } from '../src/server/orchestration/run-sessio
 import { redact } from '../src/server/redact.ts'
 import { ProviderFailureError } from '../src/server/runtime/llm/provider.ts'
 import { createSessionQuery } from '../src/server/session-query/index.ts'
-import {
-  runTier2JudgedPass,
-  type AttorneyPort,
-} from '../src/server/verify/policy-corroboration/attorney-runner.ts'
+import { runTier2JudgedPass } from '../src/server/verify/policy-corroboration/attorney-runner.ts'
 import { NOTHING_OMITTED } from '../src/server/verify/policy-corroboration/omitted-exchange-tools.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration/lexical-liveness.ts'
 import {
@@ -40,6 +36,7 @@ import { NO_SOURCE_FACTS, WIRE_ONLY } from './helpers/review-offer.ts'
 import {
   backendOf,
   board,
+  cite,
   close,
   CONVICTS,
   liveBinder,
@@ -140,11 +137,17 @@ test('a review skipped as a whole says why, and nothing after it reads as run', 
   assert.deepEqual(new Set(after), new Set(['not_reached']))
 })
 
+/** A conviction whose handler line does not exist: the host drops it. */
+const UNCITED = verdict({
+  ...(CONVICTS as { args: object }).args,
+  citations: [cite(40), cite(2)],
+})
+
 test('each settled review keeps its own result, its time and what was prepared for it', async t => {
-  const resultOf = async (argue: Argue, spanClaims?: AttorneyPort['spanClaims']) => {
+  const resultOf = async (argue: Argue) => {
     const s = await closeScan(t)
     s.seal(stripped())
-    await close(s, scripted(argue, spanClaims))
+    await close(s, scripted(argue))
     const { last, events } = await served(s)
     const [row, ...rest] = last.leads
     assert.ok(row && rest.length === 0)
@@ -157,7 +160,7 @@ test('each settled review keeps its own result, its time and what was prepared f
   })
   assert.deepEqual(live.row.result, { kind: 'flaw_seen_live' })
   assert.equal(live.row.advisoryFlaw, 'source_and_live_traffic')
-  assert.deepEqual(live.row.factCheck, { kind: 'consistent' })
+  assert.equal(live.row.factCheck, null, 'a conviction asks no second model')
   assert.ok(live.row.startedAt! > 0 && live.row.durationMs! >= 0)
   assert.deepEqual(live.last.review, { kind: 'succeeded' })
   assert.deepEqual(states(live.last.prepare), [
@@ -178,13 +181,15 @@ test('each settled review keeps its own result, its time and what was prepared f
   assert.equal(file?.packetSha256, live.row.packetSha256)
 
   assert.equal((await resultOf(async () => ACQUITS)).row.result.kind, 'no_violation')
-  const unsure = verdict({ label: 'INSUFFICIENT_EVIDENCE' })
+  const unsure = verdict({ confidence: 'low' })
   assert.equal((await resultOf(async () => unsure)).row.result.kind, 'not_enough_evidence')
-  const dropped = await resultOf(async () => CONVICTS, {
-    verify: async () => ({ kind: 'contradicted', detail: 'line 2 guards it' }),
-  })
+  const dropped = await resultOf(async () => UNCITED)
   assert.deepEqual(dropped.row.result, {
-    ...{ kind: 'verdict_dropped', reason: 'span_claim_mismatch', detail: 'line 2 guards it' },
+    ...{
+      kind: 'verdict_dropped',
+      reason: 'span_unverified',
+      detail: 'src/keys.js:40-40: line_range',
+    },
   })
   const silent = await resultOf(async () => ({ kind: 'no_verdict', detail: 'said nothing' }))
   assert.equal(silent.row.result.kind, 'failed_unusable_reply')
@@ -501,7 +506,6 @@ test('every message to a reviewer is byte-identical with recording on and off', 
       ...{ onAbstain: () => undefined, liveness: LEXICAL_SPAN_LIVENESS, secrets: [], lanes: 1 },
       onProviderStrain: () => () => undefined,
       attorney: {
-        spanClaims: SCRIPTED_SPAN_CLAIMS,
         argue: async brief => {
           briefs.push(structuredClone(brief))
           return CONVICTS

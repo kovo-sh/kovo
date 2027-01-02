@@ -32,6 +32,7 @@ import { isCredentialFree } from './anonymous-read-corroboration.ts'
 import { swappedValueOf } from './decoy-selector-control.ts'
 import { comparableReadWith, headerValuesOf } from './fork-universe-scope.ts'
 import { credentialSpellingsOf } from './shipped-credential-literal.ts'
+import type { LiveEffectWitness } from './thin-wire-effect.ts'
 import type { GatedCredential } from './verdict-facts-shared.ts'
 import {
   decodedRequestOf,
@@ -258,6 +259,21 @@ function wasHandedOut(
       return spellings.some(v => answer.includes(v))
     })
   )
+}
+
+/**
+ * The value that alone let an anonymous probe in, and that nobody was handed; `none`: no such value did, or the effect itself
+ * shows that an issued credential crossed a boundary. Whether the source ships it decides the finding
+ * (`shipped-credential-literal.ts`).
+ */
+export function unissuedGatedCredentialOf(
+  snapshot: KernelInputSnapshotV1,
+  secrets: readonly NamedSecret[],
+  { kind }: Pick<LiveEffectWitness, 'kind'>,
+): GatedCredential {
+  if (kind === 'credential_takeover' || kind === 'minted_credential_reach') return 'none'
+  const gated = gatedCredentialOf(snapshot, secrets)
+  return gated === null || wasHandedOut(snapshot, gated) ? 'none' : gated.credential
 }
 
 /** The credentials the script itself put on `f`; none when a vault secret or a signed-in jar's cookie rode with them. */

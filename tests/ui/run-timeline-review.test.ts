@@ -249,10 +249,10 @@ async function recordReview(store: Store, runId: string) {
   const transcript = createV9DurableTranscriptWriter({
     ...{ directory: reviewTranscriptDir(store.directory, runId), sessionId: file },
   })
-  const verdict = { label: 'EXPLICIT_RESTRICTION_VIOLATED' }
+  const verdict = { confidence: 'high' }
   for (const [index, name, args, result] of [
     [0, 'bash', { command: 'cat src/keys.js' }, 'the source'],
-    [1, 'submit_verdict', {}, 'violationCase is missing'],
+    [1, 'submit_verdict', {}, 'reasoning is missing'],
     [2, 'submit_verdict', verdict, 'accepted'],
   ] as const) {
     const ref = { file, branch: 'reviewer.sha-flaw', index }
@@ -274,8 +274,8 @@ async function recordReview(store: Store, runId: string) {
   await transcript.close()
   const lines = { path: 'src/keys.js', startLine: 1, endLine: 4, role: 'unguarded_path' }
   review.verdictGiven(flaw!, () => ({
-    ...{ ...verdict, violationCase: 'Nothing checks the role.', facts: {} },
-    ...{ steelmanDefense: 'It may be open to all.', citations: [{ ...lines, check: null }] },
+    ...{ confidence: 'high', reasoning: 'Nothing checks the role.' },
+    citations: [{ path: lines.path, startLine: 1, endLine: 4, check: null }],
   }))
   const check = review.factChecking(flaw!, [lines])
   await check.watch({ system: 'Check the claims.', user: 'THE CLAIMS' }, async () => ({
@@ -527,7 +527,7 @@ test('run timeline page: results and review', async t => {
     let from = 0
     for (const text of [
       ...['CASE FILE of flaw', 'Reviewer reply 1', 'Verdict sent back for correction'],
-      ...['violationCase is missing', 'Reviewer reply 3', 'Nothing checks the role.'],
+      ...['reasoning is missing', 'Reviewer reply 3', 'Nothing checks the role.'],
       ...['The cited lines support the claims.', 'They hold.', 'For the team only', 'w1 (prover)'],
     ]) {
       const at = said.indexOf(text, from)

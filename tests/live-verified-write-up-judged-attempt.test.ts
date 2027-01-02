@@ -70,7 +70,7 @@ async function twoAttempts(t: TestContext) {
     lead,
     {
       ...{ tier: 'judged', ciExitPolicy: 0, label: 'EXPLICIT_RESTRICTION_VIOLATED' },
-      steelmanDefense: 'Notes may be shared.',
+      reasoning: 'Notes may be shared.',
       citedSpans: [
         {
           ...{ spanId: 's1', path: 'src/notes.js', startLine: 1, endLine: 2 },
@@ -85,7 +85,7 @@ async function twoAttempts(t: TestContext) {
   const judgedOn = (probeExchangeId: string | null) => {
     if (probeExchangeId !== null)
       store.event(run.id, TIER2_JUDGED_EVENT.leadJudged, 'Tier 2 Judged lead judged.', {
-        ...{ leadId: lead.id, packetSha256: PACKET, violationCase: CASE },
+        ...{ leadId: lead.id, packetSha256: PACKET, reasoning: CASE },
         effect: { kind: 'state_delta', probeExchangeId, changed: ['text'] },
       })
     const context = createActionContext({ store: () => store })

@@ -378,7 +378,9 @@ class MinimalCodingWorker {
       if (res.toolCalls.length === 0) {
         // An empty glitch (0 tool calls, 0 text) is re-asked with one appended host notice, never a clean finish.
         const textOnly = this.turnShape.textOnlyTurn()
-        if (textOnly.kind === 'retry') {
+        if (textOnly.kind === 'thought_only' && role.parksOnThought(this.o.role, this.turnShape))
+          continue
+        if (textOnly.kind === 'retry' || textOnly.kind === 'thought_only') {
           this.counter('llm.empty_response_retry')
           const metadata = { emptyResponseNotice: true }
           await session.append({ role: 'user', content: textOnly.notice }, { metadata })

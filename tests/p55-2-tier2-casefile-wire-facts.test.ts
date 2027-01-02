@@ -8,6 +8,7 @@
  *   - the span-claim check reads exactly the same facts, and a changed identity answer reopens an acquittal.
  * The last tests close a real run over a real store.
  */
+import { POLICY_DISCLAIMER_SYSTEM_PROMPT } from '../src/server/verify/policy-corroboration/policy-disclaimer-check.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { CANONICAL_UNIVERSE } from '../src/server/core/ids/exchange-universe.ts'
@@ -27,10 +28,7 @@ import {
 } from '../src/server/verify/policy-corroboration/fork-universe-scope.ts'
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
 import { priorExchangeBodiesOf } from '../src/server/verify/policy-corroboration/prior-exchange-bodies.ts'
-import {
-  spanClaimProbeOf,
-  SPAN_CLAIM_SYSTEM_PROMPT,
-} from '../src/server/verify/policy-corroboration/span-claim-check.ts'
+import { spanClaimProbeOf } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import { authorityFlipReader } from '../src/server/verify/policy-corroboration/authority-flips.ts'
 import type {
   KernelInputSnapshotV1,
@@ -363,14 +361,12 @@ describe('actor identity reads', () => {
   })
 })
 
-test('the span-claim check is told how to read both facts and what the wire cannot contradict', () => {
-  const prompt = SPAN_CLAIM_SYSTEM_PROMPT.replace(/\s+/g, ' ')
+test('the span-claim check is told how to read both facts', () => {
+  const prompt = POLICY_DISCLAIMER_SYSTEM_PROMPT.replace(/\s+/g, ' ')
   assert.ok(!prompt.includes('no application role is recorded for any party'))
   for (const phrase of [
     'raw application responses that show it (an actorIdentity body',
     'collection_or_role no object',
-    'Only a claim about a recorded exchange can fail against the PROBE',
-    'treats a probedObjectNotFound 404 as an authorization denial',
   ])
     assert.ok(prompt.includes(phrase), phrase)
 })

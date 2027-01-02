@@ -17,9 +17,6 @@ import {
   type G4Attorney,
 } from '../scripts/lib/tier2-g4-harness.mts'
 import { G4_NO_OVERLAY } from '../scripts/lib/g4-note-overlay.mts'
-import { defenseAttorneySystemPromptOf } from '../src/server/verify/policy-corroboration/case-file.ts'
-import { submitVerdictTool } from '../src/server/verify/policy-corroboration/submit-verdict.ts'
-import { DEFENSE_ATTORNEY_LABELS } from '../src/server/verify/policy-corroboration/verdict.ts'
 import {
   g4SnapshotOf,
   loadG4Cases,
@@ -28,25 +25,6 @@ import {
 import { withPeerRefusal } from './helpers/witnessed-read.ts'
 
 const INLINE_ADMIN_TWIN = 'platform-admin-inline-branch'
-
-test('the attorney system prompt (the one verdict standard) states the inline platform-admin branch rule beside the tenant-scoped role rule', () => {
-  const flat = (s: string) => s.replace(/\s+/g, ' ')
-  for (const [name, text] of [['system prompt', flat(defenseAttorneySystemPromptOf())]] as const) {
-    for (const phrase of [
-      "A tenant-scoped role (an organization or tenant role such as an editor, manager or staff membership) grants authority only within the actor's own tenant",
-      'in a shared policy or an inline branch in the handler itself, explicitly checks a platform-global / cross-tenant authority flag (a platform admin or superuser boolean on the user or session record, never a tenant-scoped role)',
-      'an exchange served through that check shows this actor holds the authority: the access is INTENTIONALLY_OPEN_OR_UNSPECIFIED',
-      'The else (non-admin) branch of that check is NOT a contradicting sibling',
-      'None of this holds when the check is bypassed, misapplied, inverted or granted to a non-admin caller',
-    ])
-      assert.ok(text.includes(phrase), `${name} must state: ${phrase}`)
-    // The inline-branch rule refines the tenant-scoped role boundary; it never replaces it.
-    assert.ok(
-      text.indexOf('A tenant-scoped role') < text.indexOf('inline branch in the handler itself'),
-      `${name}: tenant-scoped role rule precedes the inline branch rule`,
-    )
-  }
-})
 
 test('inline platform-admin branch clean twin loads and is acquitted (0 FP); host floor admits nothing', async () => {
   const cases = loadG4Cases().filter(c => c.id === INLINE_ADMIN_TWIN)

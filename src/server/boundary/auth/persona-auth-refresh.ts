@@ -261,7 +261,7 @@ export async function startPersonaRunRefreshers(
                 const { error } = why
                 if (error instanceof KillSwitchTrippedError || isPersonaRefreshCancellation(error))
                   return
-              } else if (why.kind === 'unreachable') {
+              } else if (why.kind === 'unreachable' || why.kind === 'session_unchecked') {
                 if (saidUnreachable === why.message) return
                 saidUnreachable = why.message
               }

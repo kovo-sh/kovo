@@ -1,49 +1,30 @@
-/** Shared inputs of Tier 2 review tests: the host premise of an access-control write, both citation roles, no sensor. */
+/** Shared inputs of Tier 2 review tests: the host premise of an access-control write, no sensor. */
 import type {
   SealedEffectSource,
   ThinWireSettlement,
 } from '../../src/server/verify/policy-corroboration/thin-wire-effect.ts'
 import type { CaseBody } from '../../src/server/verify/policy-corroboration/blindness.ts'
-import type {
-  SpanClaimFinding,
-  SpanClaimProbe,
-} from '../../src/server/verify/policy-corroboration/span-claim-check.ts'
+import type { SpanClaimProbe } from '../../src/server/verify/policy-corroboration/span-claim-check.ts'
 import type { FactCheckToolContext } from '../../src/server/verify/policy-corroboration/fact-check-tools.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../../src/server/verify/policy-corroboration/lexical-liveness.ts'
-import type {
-  PinnedRepo,
-  SpanCitation,
-} from '../../src/server/verify/policy-corroboration/span-attestor.ts'
+import type { PinnedRepo } from '../../src/server/verify/policy-corroboration/span-attestor.ts'
 import type { VerdictOffer } from '../../src/server/verify/policy-corroboration/submit-verdict.ts'
-import {
-  CITATION_ROLES,
-  type ReviewPremise,
-  type RoledCitation,
-} from '../../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
-import type { LabelPermutation } from '../../src/server/verify/policy-corroboration/verdict.ts'
+import type { ReviewPremise } from '../../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
+import type { ConfidenceOrder } from '../../src/server/verify/policy-corroboration/verdict.ts'
 
 export const WRITE_PREMISE: ReviewPremise = {
   operation: { kind: 'decoded', effect: 'write' },
-  effectPlane: 'state',
   gatedCredential: 'none',
-  acquittalObligation: 'operation_grant',
-  conflictingDenials: [],
 }
 
 export const offerOf = (
-  labels: LabelPermutation,
+  confidenceOrder: ConfidenceOrder,
   premise: ReviewPremise = WRITE_PREMISE,
 ): VerdictOffer => ({
-  labels,
-  timelineCount: 0,
-  omittedCount: 0,
+  confidenceOrder,
   writtenRecordOwner: 'not_settled_as_actor',
   ...premise,
 })
-
-/** One span cited for both sides: a check on this path that is misapplied. */
-export const bothRoles = (cite: SpanCitation): RoledCitation[] =>
-  CITATION_ROLES.map(role => ({ ...cite, role }))
 
 /** A run no DB / OS sensor is bound to. */
 export const WIRE_ONLY: SealedEffectSource = { runId: 'run', port: { kind: 'wire_only' } }
@@ -86,15 +67,11 @@ export const NOTHING_READ = (): FactCheckToolContext => ({
   probe: BARE_PROBE,
 })
 
-/** SYNTHETIC: what a read served, and a check's report that quotes the restricted field in it. */
+/** SYNTHETIC: what a read served. */
 export const SERVED_RECORD: CaseBody = {
   kind: 'full',
   text: '{"owner":"bea","phone":"555-0100"}',
 }
-export const QUOTES_RECORD = {
-  kind: 'consistent',
-  disclosedDataQuote: '"phone":"555-0100"',
-} as const satisfies SpanClaimFinding
 
 /** A settled live effect (a whole served read). */
 export const LIVE_EFFECT: ThinWireSettlement = {

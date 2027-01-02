@@ -4,8 +4,8 @@
  *   - `renderRootBrief()` — the Root's assignment, appended once after its opening facts: source mount (checkpoint
  *     resets re-deliver the brief verbatim), the resolved
  *     sub-worker topology (`max_children`, `spawn_worker` stays offered even at 0), the shared plane pointers and the
- *     run-shared wire index. The Root owns the full loop (read, explore, prove) and is
- *     told to fan out over disjoint unvisited areas before its own deep-dives; how many workers and which areas stay
+ *     run-shared wire index. The Root is the run's triage coordinator: it delegates reading and probing while it has
+ *     sub-workers, and owns the full loop (read, explore, prove) itself only without any; how many workers and which areas stay
  *     its judgment (no lens, lane, class cue or worker count), beside the timing fact that initial spawns made before
  *     the first `kovo-run` overlap the host's fork prewarm, and the open work every session pulls from itself.
  *     On a `--focus-report` run 2 factual lines name the staged report doc; on a dev-only `--focus-endpoint` run 1 line
@@ -15,12 +15,9 @@
  *     goal and workflow line already sit in the worker system prompt. A `spawn_worker` attempt / lead focus
  *     (`renderWorkerFocusLines`) opens that brief, never the system prompt: every child shares ONE byte-identical head
  *     (KV prefix).
- *   - `renderNarrationOnlyNotice()` — the ONE raw `[host notice]` fact line a tool-less Root turn appends (a narration
- *     turn is never a finish; only `finish_scan`, the turn gate, the deadline / abort or a provider failure end it).
  *
  * Zero framework hints, zero ranked probe-class checklists and no tenancy-only bias: the model decides from the facts.
  */
-import type { MainPartMoney } from '../../core/ports/llm-spend.ts'
 import { OPENAPI_ROUTES_DOC } from './shared-plane-readme.ts'
 
 /** Raw facts of the Root's brief (rendered once at boot; a checkpoint reset re-delivers it verbatim). */
@@ -79,20 +76,21 @@ function openWorkLines(): string[] {
       'personas, or a marker or redirect the wire showed there, no verdict. ' +
       "kovo-board claim 'METHOD /path' takes a row for one session, one at a time: claiming the next " +
       "gives the last back, as does kovo-board release 'METHOD /path'; a stopped worker's rows reopen by themselves.",
-    'Warm workers pull their own next row from it once their area is covered: keep them running rather than handing rows ' +
-      'out. A prover settles the related open leads first; an auditor claims no row. Spawn into an idle slot for an ' +
-      'independent area, and claim a row yourself before you work on it.',
+    'Warm workers pull their own next row from it once their area is covered. To change what one ' +
+      'does next, message_worker it: it keeps the source, sign-ins and scripts it has. ' +
+      'A prover settles the related open leads first; an auditor claims no row. Spawn into an idle slot for an ' +
+      'independent area. With max_children=0, claim a row yourself before you work on it.',
   ]
 }
 
-/** The Root's assignment: one reviewer of the whole target that may delegate areas to sub-workers. */
+/** The Root's assignment: it triages the whole target and delegates the work, or does it alone without sub-workers. */
 export function renderRootBrief(f: RootBriefFacts): string {
   return [
-    `[root brief] You are the Root on ${f.target} and own the full loop: read source, explore the live ` +
-      'target with kovo-run, and prove each differential with a kovo.probe script. Fan-out over disjoint ' +
-      'unvisited areas comes before your own deep-dives: spawn_worker delegates an independent source area, route ' +
-      'family or role to a parallel sub-worker while you investigate another, ' +
-      'its report is pushed to you as [worker events], message_worker steers it, stop_worker cancels it.',
+    `[root brief] You are the Root Triage Coordinator on ${f.target}. While max_children > 0, delegate source ` +
+      'reading and live probing: spawn_worker delegates an independent source area, route family or role to a ' +
+      'parallel sub-worker, its report is pushed to you as [worker events], message_worker steers it while it is ' +
+      'warm, stop_worker preempts it. With max_children=0 you own the full loop yourself: read source, explore the ' +
+      'live target with kovo-run, and prove each differential with a kovo.probe script.',
     `Source: a read-only mount under /repos, beside the live target ${f.target}.`,
     `Sub-workers: max_children=${f.maxChildren} at boot (idle worker slots = max_children minus the ` +
       'running ones; the host facts of every turn carry the live max_children, re-sized from the realized $ per agent-second against ' +
@@ -106,8 +104,8 @@ export function renderRootBrief(f: RootBriefFacts): string {
     'Split: an auditor reads one disjoint area of /repos and posts kovo-board leads; a prover settles a lead with a ' +
       'kovo.probe script run with `kovo-run`, ' +
       'or `kovo-run --oracle <id>` when the lead names an oracle (`kovo-run --oracle <id> --dry-run` prints its contract). ' +
-      'The host starts no worker on a lead: pass it to spawn_worker, or settle it yourself; ' +
-      'to add facts for a running worker, message_worker it.',
+      'The host starts no worker on a lead: pass it to spawn_worker, or message_worker it to a warm prover ' +
+      'that already knows its area, code path or auth setup; with max_children=0, settle it yourself.',
     ...openWorkLines(),
     'Negative notes: a "dead" or "skip" note counts only for the exact fixtures / object instances it lists. It never ' +
       'rules out an unsent_mutating_ops row while another fixture or instance is untested; ask for the list in each brief.',
@@ -146,43 +144,4 @@ export function renderWorkerFocusLines(f: WorkerFocusFacts): string[] {
         "this area; a sibling's confirmation reaches you as an attempt_group board fact.",
     leadLine === null ? '' : `[lead] ${leadLine}`,
   ].filter(Boolean)
-}
-
-// ---- Narration-only Root turn ----
-
-/** Live raw facts at a tool-less Root turn (the same values the `[host progress]` line reports). */
-export interface NarrationOnlyFacts {
-  /** Running sub-workers. */
-  readonly activeWorkers: number
-  readonly idleSlots: number
-  readonly spendUsd: number
-  readonly money: MainPartMoney
-  readonly elapsedSec: number
-  /** Total run window in seconds (`null`: no deadline). */
-  readonly windowSec: number | null
-}
-
-/** `elapsed + seconds to deadline` (`null` without a deadline): the run window the notice reports. */
-export function coordinatorWindowSec(
-  elapsedSec: number,
-  deadlineMs: number | null,
-  nowMs: number,
-): number | null {
-  if (deadlineMs === null) return null
-  return Math.round(elapsedSec + Math.max(0, (deadlineMs - nowMs) / 1000))
-}
-
-/** The ONE `[host notice]` line appended as a new user message after a tool-less Root turn (KV prefix untouched). */
-export function renderNarrationOnlyNotice(f: NarrationOnlyFacts): string {
-  const window = f.windowSec === null ? 'none' : `${f.windowSec}s`
-  const spent = `$${f.spendUsd.toFixed(2)}`
-  const money =
-    f.money.kind === 'unlimited'
-      ? `spend=${spent}/unbounded`
-      : `spent=${spent} of budget=$${f.money.budgetUsd.toFixed(2)} left=$${f.money.leftUsd.toFixed(2)}`
-  return (
-    `[host notice] No tool called (narration only). active_workers=${f.activeWorkers} ` +
-    `idle_slots=${f.idleSlots} ` +
-    `${money} elapsed=${Math.round(f.elapsedSec)}s/${window}.`
-  )
 }

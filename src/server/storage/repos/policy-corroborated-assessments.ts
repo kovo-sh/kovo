@@ -40,7 +40,7 @@ const storedCitedSpansSchema = z.tuple([storedCitedSpanSchema], storedCitedSpanS
 /** The persisted facts of a judged assessment (a structural subset of `verify/policy-corroboration/verdict.ts`). */
 interface JudgedAssessmentRecordFacts {
   readonly label: 'EXPLICIT_RESTRICTION_VIOLATED'
-  readonly steelmanDefense: string
+  readonly reasoning: string
   readonly citedSpans: NonEmptyCitedSpans
   readonly packetSha256: string
   /** The defect class verified against the cited source (absent: none was). */
@@ -101,7 +101,8 @@ export interface StoredPolicyCorroboratedAssessment {
   readonly exportedTier: typeof LIVE_VERIFIED_EXPORTED_TIER
   readonly ciExitPolicy: 0
   readonly label: 'EXPLICIT_RESTRICTION_VIOLATED'
-  readonly steelmanDefense: string
+  /** What the reviewer argued; a row from before confidence levels holds the defense it weighed. */
+  readonly reasoning: string
   readonly citedSpans: NonEmptyCitedSpans
   readonly packetSha256: string
   /** `null`: its class has no calibrated profile, or the row was recorded before grades were. */
@@ -245,7 +246,7 @@ function fromRow(
     exportedTier: exportedTierOf(row.id, lazy.exported_tier),
     ciExitPolicy: 0,
     label: 'EXPLICIT_RESTRICTION_VIOLATED',
-    steelmanDefense: row.steelmanDefense,
+    reasoning: row.reasoning,
     citedSpans: citedSpansOf(row),
     packetSha256: row.packetSha256,
     grade: gradeOf(row.id, lazy),
@@ -290,7 +291,7 @@ export class PolicyCorroboratedAssessmentsRepository {
             pathTemplate: lead.pathTemplate,
             operationKey: lead.operationKey,
             label: assessment.label,
-            steelmanDefense: assessment.steelmanDefense,
+            reasoning: assessment.reasoning,
             citedSpansJson: JSON.stringify(assessment.citedSpans.map(citedSpanOf)),
             packetSha256: assessment.packetSha256,
             ciExitPolicy: assessment.ciExitPolicy,

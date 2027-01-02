@@ -12,7 +12,6 @@ import { join } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
 import { storedLeadOf } from '../src/server/verify/leads/stored-lead-projection.ts'
 import { servedOnlyCapsule } from '../scripts/lib/g4-source-only.mts'
-import { SCRIPTED_SPAN_CLAIMS } from '../scripts/lib/scripted-span-claims.mts'
 import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
 import { selectWireLeads } from '../src/server/verify/leads/lead-admission.ts'
 import {
@@ -47,14 +46,8 @@ const DECLINES: AttorneyInvocation = {
 const ACQUITS: AttorneyInvocation = {
   kind: 'submitted',
   args: {
-    violationCase: 'The read may be owner-only.',
-    steelmanDefense: 'Members are meant to read it.',
-    platformGlobalAuthority: 'none',
-    executedBranchData: 'tenant_private_or_state_change',
-    executedBranchPolicy: 'unspecified',
-    restrictionBasis: 'none',
-    requirementBasis: 'none_found',
-    label: 'INTENTIONALLY_OPEN_OR_UNSPECIFIED',
+    reasoning: 'The read may be owner-only.',
+    confidence: 'open',
     citations: [],
   },
 }
@@ -122,7 +115,6 @@ async function runPass(
     effects: WIRE_ONLY,
     source: NO_SOURCE_FACTS,
     attorney: {
-      spanClaims: SCRIPTED_SPAN_CLAIMS,
       argue: async brief => {
         briefs.set(brief.leadId, brief)
         note(`open ${brief.leadId}`)

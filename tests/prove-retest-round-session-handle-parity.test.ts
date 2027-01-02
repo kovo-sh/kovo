@@ -30,6 +30,8 @@ import {
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 import { mintedLogin } from './helpers/isolated-mint.ts'
 import { realRunStore } from './helpers/real-run-store.ts'
+import { SOURCE_REPO_DIR, mountSourceRepo } from './helpers/source-repo.ts'
+import { projectReposDir } from '../src/server/remediation/github-connector.ts'
 
 const ORIGIN = 'https://app.retest-round-jar.example'
 const PUBLIC_ADDR: PublicAddress = { address: '93.184.216.34', family: 4 }
@@ -121,7 +123,8 @@ async function replayRetest(
   artifact: PersistedProveArtifact,
 ) {
   const [runId, findingId] = ['retest-round-jar', 'finding-round-jar']
-  const { store: storage } = realRunStore(close => t.after(close), { runs: [runId] })
+  const { store: storage, projectId } = realRunStore(close => t.after(close), { runs: [runId] })
+  mountSourceRepo(storage.directory, projectId)
   storage.findingsRepo.recordProveArtifact(runId, findingId, proveArtifactStorageRow(artifact))
   return retestPersistedProveArtifact({
     spec: { kind: 'http_chain', origin: ORIGIN, steps: [] },
@@ -132,6 +135,7 @@ async function replayRetest(
     runId,
     assignmentId: 'a1',
     findingId,
+    reposDir: projectReposDir(storage.directory, projectId),
   })
 }
 
@@ -202,7 +206,7 @@ describe('retest transports share the live seam round session handle', () => {
       broker: h.broker,
       grant: h.grant,
       artifact,
-      sanitizedRepoDir: null,
+      sanitizedRepoDir: SOURCE_REPO_DIR,
     })
     const signal = AbortSignal.timeout(4_000)
     for (const session of ['r1:1', 'r2:2']) {

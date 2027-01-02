@@ -110,7 +110,6 @@ function surface(t: TestContext, ledger = new RunSurfaceLedger()) {
             routeCoverageFile: null,
           },
         },
-        [],
         adapter.tally(),
       ),
     )

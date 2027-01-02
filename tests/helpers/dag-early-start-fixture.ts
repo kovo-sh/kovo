@@ -1,8 +1,8 @@
 /**
  * Real-git fixture of the `--dag` early-start tests: the real dispatcher (`runKovoDispatch`), the real `job-done` hook
- * and the real pre-enqueue check. The first hook of a test process, and the first one an early start runs itself, is the
- * real child; later ones call the same `main` in this process, since loading the dispatcher costs more CPU than the hook's
- * own work. Only the LLM worker (a scripted commit in a worktree of the planned base) and
+ * and the real pre-enqueue check. The first hook of a test process, and the first child of each kind that the dispatcher
+ * starts (`IN_HERE`), is the real child; later ones call the same code in this process, since loading it costs more CPU
+ * than its own work. Only the LLM worker (a scripted commit in a worktree of the planned base) and
  * the merge train (a scripted `git merge --no-ff`) are replaced. The fixture's gate plan names the docs lane, so a check
  * costs git only.
  */
@@ -12,15 +12,27 @@ import { EventEmitter } from 'node:events'
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { PassThrough } from 'node:stream'
 import { after } from 'node:test'
 import { promisify } from 'node:util'
-import type { Git } from '../../scripts/lib/kovo-dispatch-dag-early-replay.mts'
+import { plainGit } from '../../scripts/lib/kovo-dispatch-dag-early-record.mts'
+import {
+  type Git,
+  replayOwnChange,
+  type ReplayInput,
+} from '../../scripts/lib/kovo-dispatch-dag-early-replay.mts'
+import { main as kernelChildMain } from '../../scripts/lib/kovo-dispatch-kernel-overlap.mts'
 import { jobDoneEnv } from '../../scripts/run-batch-report.mts'
 import { COPYABLE, copyPrepared, gitScript } from './git-script.ts'
 import { hermeticHostEnv } from './hermetic-host-env.ts'
-import { exactEnv, runCliInProcess, type CliMain } from './run-cli-in-process.ts'
+import {
+  type CliMain,
+  type CliRunResult,
+  exactEnv,
+  runCliBeside,
+  runCliInProcess,
+} from './run-cli-in-process.ts'
 import { spawnFromSmallParent } from './spawn-from-small-parent.ts'
 
 export type Rec = Record<string, any>
@@ -156,11 +168,30 @@ async function runHook(f: Fixture, command: string, env: NodeJS.ProcessEnv): Pro
   return r.stderr
 }
 
-/** A `job-done` an early start runs itself (`runJobDoneHook`): the same rule, behind the child it asks `spawn` for. */
-function jobDoneChild(argv: readonly string[], cwd: string, env: NodeJS.ProcessEnv): ChildProcess {
+type Started = [argv: readonly string[], cwd: string, env: NodeJS.ProcessEnv]
+// Beside other runs: the `job-done` that waits for it may have the turn.
+const kernelChild = (...[[script = '', ...argv], cwd, env]: Started) =>
+  runCliBeside(a => kernelChildMain(a, process), argv, { script, cwd, env })
+/** The dispatcher's own children, by the script and the first argument it starts node with. */
+const IN_HERE: Record<string, (...started: Started) => Promise<CliRunResult>> = {
+  'kovo-dispatch.mjs job-done': jobDone,
+  'kovo-dispatch-kernel-overlap.mts --pre-enqueue-child': kernelChild,
+  'kovo-dispatch-kernel-overlap.mts --pre-review-guard-child': kernelChild,
+  'kovo-dispatch-dag-early-replay-child.mts {': ([script = '', at = ''], cwd, env) => {
+    const replay = () => {
+      const input = { ...(JSON.parse(at) as Omit<ReplayInput, 'env'>), env: process.env }
+      process.stdout.write(JSON.stringify(replayOwnChange(plainGit, input)))
+      return 0
+    }
+    return runCliBeside(replay, [], { script, cwd, env })
+  },
+}
+/** Behind the child the dispatcher asks `spawn` for. */
+function childInHere(run: Promise<CliRunResult>): ChildProcess {
   const [stdout, stderr] = [new PassThrough(), new PassThrough()]
-  const child = Object.assign(new EventEmitter(), { stdout, stderr, kill: () => false })
-  const settled = jobDone(argv, cwd, env).then(
+  const stdio = [null, stdout, stderr]
+  const child = Object.assign(new EventEmitter(), { stdout, stderr, stdio, kill: () => false })
+  const settled = run.then(
     r => {
       stdout.end(r.stdout)
       stderr.end(r.stderr)
@@ -169,19 +200,27 @@ function jobDoneChild(argv: readonly string[], cwd: string, env: NodeJS.ProcessE
     (error: Error) => void child.emit('error', error),
   )
   const drained = [stdout, stderr].map(s => new Promise(r => s.once('end', r)))
-  void Promise.all([settled, ...drained]).then(([code]) => child.emit('close', code, null))
+  void Promise.all([settled, ...drained]).then(([code]) => {
+    child.emit('exit', code, null)
+    child.emit('close', code, null)
+  })
   return child as unknown as ChildProcess
 }
 const nodeSpawn = childProcess.spawn
-let ownHookChildRan = false
+const childRan = new Set<string>()
 childProcess.spawn = new Proxy(nodeSpawn, {
   apply(target, self, params) {
-    const [, argv, options] = params as [string, readonly string[] | undefined, Rec | undefined]
-    if (!Array.isArray(argv) || !isJobDone(argv) || !ownHookChildRan) {
-      ownHookChildRan ||= Array.isArray(argv) && isJobDone(argv)
+    const [, args, options] = params as [string, readonly string[] | undefined, Rec | undefined]
+    const given = Array.isArray(args) ? args : []
+    const argv = given.slice(given.indexOf(process.execPath) + 1) // after the shell that watches over some of them
+    const [script = '', first = ''] = argv
+    const kind = `${basename(script)} ${first.startsWith('{') ? '{' : first}`
+    const inHere = IN_HERE[kind]
+    if (inHere === undefined || !childRan.has(kind)) {
+      childRan.add(kind)
       return Reflect.apply(target, self, params)
     }
-    return jobDoneChild(argv, options!.cwd, options!.env)
+    return childInHere(inHere(argv, options!.cwd, options!.env))
   },
 })
 syncBuiltinESMExports()

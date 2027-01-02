@@ -12,7 +12,6 @@
  * model's own obedience to the prompt is a live property this file does not measure.
  */
 import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
-import { SCRIPTED_SPAN_CLAIMS } from '../scripts/lib/scripted-span-claims.mts'
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -26,7 +25,6 @@ import {
   type AttorneyBrief,
 } from '../src/server/verify/policy-corroboration/attorney-runner.ts'
 import {
-  defenseAttorneySystemPromptOf,
   defenseCaseDocOf,
   projectDefenseCaseFile,
   type ObservedDenialFact,
@@ -38,17 +36,13 @@ import {
   type PinnedRepo,
 } from '../src/server/verify/policy-corroboration/span-attestor.ts'
 import { spanClaimProbeOf } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
-import {
-  RESTRICTION_BASIS_GUIDE,
-  WIRE_READING_GUIDE,
-} from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
 import type {
   KernelInputSnapshotV1,
   KisFact,
   KisPersona,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { gitIn } from './fixtures/c111-open-by-design/g4-corpus.mts'
-import { bothRoles, NO_SOURCE_FACTS, SENSOR_SAW_MUTATION } from './helpers/review-offer.ts'
+import { NO_SOURCE_FACTS, SENSOR_SAW_MUTATION } from './helpers/review-offer.ts'
 import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 
 const ORIGIN = 'http://app-a.test'
@@ -198,23 +192,14 @@ async function judge(snapshot: KernelInputSnapshotV1, denials: readonly Observed
     observedDenialsOf: () => denials,
     record: () => undefined,
     attorney: {
-      spanClaims: SCRIPTED_SPAN_CLAIMS,
       argue: async brief => {
         briefs.push(brief)
         return {
           kind: 'submitted',
           args: {
-            violationCase: 'The rank check refuses this actor class, yet the delete was served.',
-            steelmanDefense: 'The actor may hold a rank the check admits.',
-            platformGlobalAuthority: 'none',
-            executedBranchData: 'tenant_private_or_state_change',
-            executedBranchPolicy: 'restricted_or_bypassed',
-            restrictionBasis: 'same_entity_same_operation_restricted',
-            requirementBasis: 'executable_production_code',
-            label: wireEstablishes(brief.caseFile)
-              ? 'EXPLICIT_RESTRICTION_VIOLATED'
-              : 'INSUFFICIENT_EVIDENCE',
-            citations: bothRoles({ path: 'src/runbooks.js', startLine: 8, endLine: 10 }),
+            reasoning: 'The rank check refuses this actor class, yet the delete was served.',
+            confidence: wireEstablishes(brief.caseFile) ? 'high' : 'low',
+            citations: [{ path: 'src/runbooks.js', startLine: 8, endLine: 10 }],
           },
         }
       },
@@ -224,10 +209,11 @@ async function judge(snapshot: KernelInputSnapshotV1, denials: readonly Observed
     secrets: [],
     signal: new AbortController().signal,
   })
-  // Without the role, the cited INSUFFICIENT_EVIDENCE gets its one fresh conversation, on the same brief.
-  const [brief] = briefs
-  assert.ok(brief !== undefined, 'the reviewer argued the case')
-  assert.deepEqual(briefs, wireEstablishes(brief.caseFile) ? [brief] : [brief, brief])
+  assert.equal(
+    briefs.length,
+    1,
+    'the reviewer argued the case once: a dropped verdict is never drawn again',
+  )
   return summary
 }
 
@@ -261,30 +247,4 @@ test('TP twins: a restriction the wire itself establishes is still judged', asyn
     /status=403 refused_party=self$/m,
     'the actor own refusal stays an attested fact',
   )
-})
-
-test('the reviewer reads one fail-closed rule for config roles', () => {
-  const flat = (s: string): string => s.replace(/\s+/g, ' ')
-  const guide = flat(WIRE_READING_GUIDE)
-  for (const rule of [
-    'No application role, rank or tier is stated for any persona',
-    'never state one the wire does not show',
-    "that never establishes this actor's own role",
-    'does not establish for the actor of a recorded exchange, answer INSUFFICIENT_EVIDENCE',
-    'A restriction by tenant, by a data scope inside one schema (organization, office, branch, department or team), ' +
-      'by ownership or by authentication needs no role',
-    'config_tenant alone never shows which data scope a persona belongs to',
-    'the served response shows the actor passed that check, unless the source shows how the check is bypassed',
-    'which that branch did not execute, but a sibling query on the same entity enforces, was satisfied',
-    "neither grants this actor access nor establishes a contradicting restriction on this actor's surface",
-  ])
-    assert.ok(guide.includes(rule), rule)
-  assert.ok(
-    flat(RESTRICTION_BASIS_GUIDE).includes("read only from that actor's own recorded exchanges"),
-  )
-  const prompt = defenseAttorneySystemPromptOf()
-  assert.ok(prompt.includes(WIRE_READING_GUIDE))
-  assert.ok(prompt.includes(RESTRICTION_BASIS_GUIDE))
-  const wireRule = 'the label MUST be INSUFFICIENT_EVIDENCE, however plainly'
-  assert.ok(flat(prompt).includes(wireRule))
 })

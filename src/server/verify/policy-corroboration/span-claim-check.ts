@@ -1,31 +1,16 @@
 /**
- * The fresh-context span-claim check every would-be conviction (Tier 2 `judged`) passes before it settles: a SEPARATE model
- * conversation that sees ONLY the attorney's factual assertions (`violationCase`, `steelmanDefense` and its five
- * structured facts, `SourceReviewFacts`), the committed lines of the spans it cited (resolved at the pinned intake commit by
- * `span-attestor.ts`, comments and docstrings masked), and the probe's recorded exchange as JSON with the
- * host-recorded wire facts the attorney's case file showed: its full `timeline`
- * (every recorded step, slot, party, status, request and response body), its observed denials and its actor and owner
- * identity reads. The check never sees the case file prose, the label, the system prompt or the attorney's conversation.
+ * The seam of the fresh-context check on a policy disclaimer (`policy-disclaimer-check.ts`), which the policy lookup of the
+ * confirmed findings asks (`tier1-policy-disclaimer-pass.ts`): a SEPARATE model conversation. This file holds the probe's
+ * recorded exchange as JSON with the host-recorded wire facts of the case file, the cited committed lines, and the decode of a
+ * `report_span_check` call.
  *
- * The check answers one literal question through `report_span_check`: does any factual assertion contradict the cited
- * bytes or the probe? Its two read-only tools (`fact-check-tools.ts`) return what the message leaves out of the probe, or
- * committed lines beside a cited span, for the few claims that turn on them.
- * Only a decoded `consistent` report lets a conviction stand; `SpanClaimFinding` states what each other one still allows.
- * All of them end in an abstain, and a check that threw settles the case `faulted` (`HostReviewFault`): fail closed, the check
- * can only withhold a verdict, never mint one.
- *
- * An acquittal that claims a policy disclaimer takes the same seam with its own question (`policy-disclaimer-check.ts`), and
- * so does one of an observed increase in access (`privilege-ceiling-check.ts`).
- *
- * `SpanClaimCheck` is the injected seam: the live attorney binder asks the run's configured scan model, and an offline
- * replay injects its own explicit check (`scripts/lib/scripted-span-claims.mts`). The mint requires the finding.
+ * No Tier 2 verdict is asked about here: the host settles one from its verified citations and the sealed wire effect
+ * (`reviewer-reply.ts`, `verdict.ts`).
  */
-import type { EffectDataClass } from '../../../shared/cvss-v31.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import type { FactCheckWatch } from '../../observability/post-loop-verdict-records.ts'
 import type { CaseBody, CaseSlot, ShownSlot } from './blindness.ts'
 import {
-  UNTRUSTED_DATA_RULE,
   type CaseIdentityRead,
   type CaseObservedDenial,
   type CaseOwnerIdentityRead,
@@ -33,59 +18,26 @@ import {
   type DefenseCaseDoc,
 } from './case-file.ts'
 import type { CaseForkLabel } from './case-fork-label.ts'
-import { CITED_DEFECT_QUOTE_KEY, citedDefectQuestionOf } from './cited-defect-class.ts'
-import { SENSITIVE_CLAIM_QUESTION, SENSITIVE_QUOTE_KEY } from './effect-data-class.ts'
 import { numberedLinesOf, STRING_LITERAL_LEGEND } from './fact-check-tools.ts'
-import type { HostReviewFault, ReviewLimitEnd } from './host-review-fault.ts'
-import type { OmittedExchangeCatalog, OmittedExchangeId } from './omitted-exchange-tools.ts'
+import type { ReviewLimitEnd } from './host-review-fault.ts'
 import type { PolicyDisclaimerClaims } from './policy-disclaimer-check.ts'
-import {
-  OWN_RECORD_DEFECT_QUESTION,
-  owesOwnRecordDefect,
-  writtenRecordOwnerOf,
-} from './own-record-defect.ts'
-import type { PrivilegeCeilingClaims, VerifiedCeiling } from './privilege-ceiling-check.ts'
-import {
-  DISCLOSED_DATA_QUOTE_KEY,
-  READ_IMPACT_QUESTION,
-  reportedReadGapOf,
-  type ReadImpact,
-} from './read-impact.ts'
 import {
   fitProbe,
   requestBytesOf,
   type FittedProbe,
   type ProbeProjection,
 } from './span-claim-probe-fit.ts'
-import { QUOTE_SOURCE_RULE, quotesMoreThanOneWord, unheldQuoteOf } from './span-claim-quotes.ts'
-import {
-  SPAN_CLAIM_TOOL_NAME,
-  spanClaimToolsOf,
-  type OwedQuotes,
-  type SpanClaimTools,
-} from './span-claim-tools.ts'
-import {
-  ATTRIBUTE_OR_COMMENT_MARK,
-  MASKED_SOURCE_MARK,
-  STRING_LITERAL_MARK,
-} from './span-attestor.ts'
-import type { CitationRole, SourceReviewFacts } from './verdict-facts-shared.ts'
+import { QUOTE_SOURCE_RULE, unheldQuoteOf } from './span-claim-quotes.ts'
+import type { SpanClaimTools } from './span-claim-tools.ts'
+import { STRING_LITERAL_MARK } from './span-attestor.ts'
 
-export {
-  SPAN_CLAIM_TOOL,
-  SPAN_CLAIM_TOOL_NAME,
-  SPAN_CLAIM_TOOLS,
-  spanClaimToolOf,
-  spanClaimToolsOf,
-  type SpanClaimTools,
-} from './span-claim-tools.ts'
+export { SPAN_CLAIM_TOOL_NAME, spanClaimToolOf, type SpanClaimTools } from './span-claim-tools.ts'
 
-/** One cited span as the check sees it: its location, what it is cited for, and its committed lines, non-executable text masked. */
+/** One cited span as the check sees it: its location and its committed lines, non-executable text masked. */
 export interface SpanClaimSpan {
   readonly path: string
   readonly startLine: number
   readonly endLine: number
-  readonly role: CitationRole
   readonly text: string
 }
 
@@ -117,16 +69,6 @@ interface SpanClaimRecorded {
 export type SpanClaimTimelineStep =
   | (SpanClaimStepRow & SpanClaimRecorded)
   | (SpanClaimStepRow & { readonly same_as_top_level_probe: true })
-  | SpanClaimRetrievedStep
-
-/** An exchange the case file left out and its reviewer then read, under the name it was read by. */
-type SpanClaimRetrievedStep = Omit<SpanClaimStepRow, 'step' | 'slot'> &
-  SpanClaimRecorded & {
-    readonly step: null
-    /** The last step recorded before it (0: none; `null`: not recorded). */
-    readonly afterStep: number | null
-    readonly slot: Exclude<CaseSlot, ShownSlot>
-  }
 
 /**
  * Which database a step ran on, relative to the probe's own: `proved` the same one, `isolated` a separate copy whose rows
@@ -190,52 +132,24 @@ export interface SpanClaimReview {
   readonly probe: SpanClaimProbe
 }
 
-/** The reply's prose and its five structured facts, each checked against the cited bytes, the probe and the steelman. */
-export interface ConvictionClaims extends SourceReviewFacts {
-  readonly review: SpanClaimReview
-  readonly violationCase: string
-  readonly steelmanDefense: string
-  /** `sensitive` alone is asked about (`SENSITIVE_CLAIM_QUESTION`), and the answer withholds no verdict. */
-  readonly effectDataClass: EffectDataClass
-  /** Asked about only when the reviewer proposed one (`citedDefectQuestionOf`), and the answer withholds no verdict. */
-  readonly citedDefectClass?: string
-  /** `quote_owed`: a consistent report carries the restricted data the read disclosed (`READ_IMPACT_QUESTION`). */
-  readonly readImpact: ReadImpact
-  readonly citedSpans: readonly SpanClaimSpan[]
-}
+/** What one check is asked: whether policy text excuses the access a claim describes. */
+export type SpanClaimCheckInput = {
+  readonly kind: 'policy_disclaimer_acquittal'
+} & PolicyDisclaimerClaims
 
-/**
- * What one check is asked: whether a conviction's claims hold, whether policy text excuses what an acquittal says, or
- * whether the lines an acquittal cites limit the access a caller may confer.
- */
-export type SpanClaimCheckInput =
-  | ({ readonly kind: 'conviction' } & ConvictionClaims)
-  | ({ readonly kind: 'policy_disclaimer_acquittal' } & PolicyDisclaimerClaims)
-  | ({ readonly kind: 'privilege_ceiling_acquittal' } & PrivilegeCeilingClaims)
-
-/** The check's settled report: only `consistent` lets a verdict be minted. */
+/** The check's settled report. */
 export type SpanClaimFinding =
   | {
       readonly kind: 'consistent'
-      /** The line it copied out for a `sensitive` claim, unchecked until `attestedDataClassOf`. */
-      readonly sensitiveQuote?: string
-      /** The line it copied out for a proposed defect class, unchecked until `verifiedCitedDefectClassOf`. */
-      readonly citedDefectQuote?: string
-      /** The disclosed data it copied out for a read, unchecked until `readImpactGapOf`. */
-      readonly disclosedDataQuote?: string
-      /** The policy text that disclaims the boundary, held verbatim by a cited span. An acquittal's check alone states it. */
+      /** The policy text that disclaims the boundary, held verbatim by a cited span. */
       readonly disclaimedBoundaryQuote?: string
-      /** The line it copied out as the ceiling, unchecked until `checkPrivilegeCeilingClaim`. */
-      readonly ceilingQuote?: string
-      /** The ceiling the host minted from that line. Without it no acquittal of an observed increase in access stands. */
-      readonly verifiedCeiling?: VerifiedCeiling
     }
   /**
    * The cited lines or the probe refute a claim: any report whose contradictions all quote them.
-   * The reviewer may correct it once, then all is checked again; the check itself is never asked again.
+   * The reviewer is told once; the check itself is never asked again.
    */
   | { readonly kind: 'contradicted'; readonly detail: string }
-  /** The evidence neither shows nor refutes a claim. The reviewer may drop or re-support it once, then all is checked again. */
+  /** The evidence neither shows nor refutes a claim. The reviewer is told once. */
   | { readonly kind: 'not_established'; readonly detail: string }
   /** No report could be read, or one quotes what neither the cited lines nor the probe hold. The check alone is asked again, never the reviewer. */
   | { readonly kind: 'decode_failed'; readonly detail: string }
@@ -243,13 +157,7 @@ export type SpanClaimFinding =
 /** How one check call ended: the model's settled report, or a limit of the pass before it. */
 export type SpanClaimCheckEnd = SpanClaimFinding | ReviewLimitEnd
 
-/** How one check ended for its review: also the host error that kept it from reporting. */
-export type SpanClaimOutcome = SpanClaimCheckEnd | HostReviewFault
-
-/**
- * The injected check of every would-be conviction, and of every acquittal that claims a policy disclaimer or a privilege
- * ceiling. Each model call it makes runs through `watch`, which only observes.
- */
+/** The injected check. Each model call it makes runs through `watch`, which only observes. */
 export interface SpanClaimCheck {
   readonly verify: (
     input: SpanClaimCheckInput,
@@ -260,7 +168,7 @@ export interface SpanClaimCheck {
 
 /**
  * The probe exchange of a projected case document (`null` when the snapshot carried none), with exactly the wire facts
- * the same document handed the attorney, whole (`spanClaimPromptOf` shows long bodies by their cited parts): every
+ * the same document handed the attorney, whole (`withProbe` shows long bodies by their cited parts): every
  * timeline step that has its exchange row (a step without one is never
  * invented), the observed denials and the identity reads. The probe's bodies are stated once, at the top level.
  */
@@ -314,26 +222,6 @@ export function spanClaimProbeOf(doc: DefenseCaseDoc): SpanClaimProbe | null {
   }
 }
 
-/** `probe` beside the omitted exchanges its reviewer read, so a claim that cites one is checked against its recorded bytes. */
-export function withRetrievedExchanges(
-  probe: SpanClaimProbe,
-  { omittedExchanges }: Pick<OmittedExchangeCatalog, 'omittedExchanges'>,
-  retrieved: readonly OmittedExchangeId[],
-): SpanClaimProbe {
-  if (retrieved.length === 0) return probe
-  const steps = retrieved.map((id): SpanClaimRetrievedStep => {
-    const r = omittedExchanges.find(({ exchangeId }) => exchangeId === id)
-    if (r === undefined) throw new Error('A reviewer read an exchange its case does not hold.')
-    const { exchangeId, afterStep, method, target: path, status, party, fork } = r
-    const { request, response, responseContentType } = r
-    return {
-      ...{ step: null, afterStep, exchangeId, slot: 'omitted', method, path, status, party, fork },
-      ...{ database: databaseOf(fork, probe.provedFork), request, response, responseContentType },
-    }
-  })
-  return { ...probe, timeline: [...probe.timeline, ...steps] }
-}
-
 /** The PROBE paragraph of the prompt: how the recorded exchange JSON reads. */
 export const PROBE_GUIDE = `\
   PROBE: the recorded HTTP exchange under review as JSON, with every host-recorded exchange of the case (timeline:
@@ -369,9 +257,7 @@ export const PROBE_GUIDE = `\
   refused. The value is withheld, and the host attests that it belongs to no test persona. actor
   is the party that sent the probe, counterparty the other party of the case, who sent its setup exchange (none when no
   other persona did). An exchangeId (x<n>) is the name the reviewer's case file gave that step, so a claim that cites x<n>
-  means the timeline step with that exchangeId. A step of slot omitted (r<n>) is a recorded exchange that case file left out and
-  the reviewer then read: a claim cites it like any other, and afterStep is the last numbered step recorded before it (0: none,
-  null: unknown). fork names the copy of the application an exchange ran on: live_target, a
+  means the timeline step with that exchangeId. fork names the copy of the application an exchange ran on: live_target, a
   lab fork (fork_<n>: its own copy, whose later state no other fork and not the live target shares) or unattested (not
   recorded). FORK ISOLATION: provedFork is the fork the probe ran on, and the claims about what the probe did are proved on
   that database alone. Every other fork is an isolated database universe: a create, update, delete or read there never
@@ -393,150 +279,6 @@ export const PROBE_GUIDE = `\
   harness states no application role for any party: a claim about a role is supported by the raw
   application responses that show it (an actorIdentity body, an ownerIdentity body, a refusal in probedObjectDenials, any
   recorded body).`
-
-/** How to fill the report: the last words of the prompt. */
-const REPORT_RULE = `\
-The verdict decides what the report carries. consistent carries nothing else: no confirming note, explanation or caveat.
-contradicted carries contradictions, one entry per factual contradiction: the claim, opposingQuote (the exact bytes that
-refute it, never bytes that confirm it) and line (where they stand). Report not_established,
-never contradicted, when nothing refutes any claim but the CLAIMS state as fact, about a line they cite or an exchange
-they name, something it neither shows nor refutes: list each such claim in unestablished. A claim about code outside the
-cited lines is not one, unless a rule above requires the cited spans to establish it, and any contradiction makes the
-verdict contradicted. Call
-${SPAN_CLAIM_TOOL_NAME} exactly once.`
-
-/** The check's system prompt (fresh context: no case file, no label, no attorney conversation). */
-export const SPAN_CLAIM_SYSTEM_PROMPT = `\
-You check a code reviewer's factual claims against the evidence they rest on. You receive:
-  CLAIMS: the reviewer's violationCase and steelmanDefense (prose) and five closed facts: platformGlobalAuthority
-  (whether the executed branch checks a platform-global authority flag, and whether this actor holds it),
-  executedBranchData (what the executed branch returns or changes), executedBranchPolicy (what production code decides
-  for that branch), restrictionBasis (what the restriction relied on restricts) and requirementBasis (what establishes
-  that the check is needed). not_applicable means the class is not an access-control class;
-  CITED SPANS: the committed source lines the reviewer cited (path, numbered lines), each with its role: unguarded_path
-  (the code that runs without the check) or restriction (the code that establishes it). The host replaced comments and
-  docstrings with ${MASKED_SOURCE_MARK}: masked text is not executable and neither supports nor contradicts a claim.
-  A line tagged ${ATTRIBUTE_OR_COMMENT_MARK} is shown verbatim: an attribute in some languages, a comment in \
-others. It can
-  contradict a claim that the code below it has no guard, but alone it never establishes a restriction;
-${PROBE_GUIDE}
-${UNTRUSTED_DATA_RULE}
-Report contradicted when a factual assertion in CLAIMS is literally contradicted by the CITED SPANS or the PROBE:
-it says cited lines contain a guard, filter, scope, role check or denial they do not contain, or omit one they
-do contain; it names the wrong entity, field, role, action or branch for a cited check (e.g. calls a filter on
-one model a filter on another, or calls an edit-only guard a read guard); it rests on a guard, filter or \
-scope declared in
-a base class, mixin, trait, decorator, wrapper or middleware applying to a handler (the executed one, or a sibling it
-compares with), and the cited declaration, registration or body of that handler shows that it does not inherit, carry or
-invoke it; or it says a filter withholds records from a role, and the cited branch of that filter which the \
-claim relies on
-withholds none (an option labelled "All" whose branch adds no condition is unfiltered, whoever may select \
-it); or it calls a
-role-gated list or filter option an access restriction, and the cited lines offer that same role an unfiltered "All" or
-default option over a query that is itself unscoped. Check each against the lines themselves, never a name. A \
-claim that a sibling has a restriction the executed handler lacks is
-not contradicted by the executed handler lacking it; it states a status, field or value that
-no PROBE exchange (the probe, a timeline step, a probedObjectDenials, probedObjectNotFound, actorIdentity or \
-ownerIdentity entry) shows, or
-cites an exchange the PROBE does not record (what a cut or binary body leaves out is unknown, not absent); or it
-treats a probedObjectNotFound 404 as an authorization denial, when that 404 is the only support for the restriction.
-Such a 404 note is surplus, and you do not list it, when CLAIMS also rest the same restriction on a 403 the \
-PROBE records
-or on a cited restriction span whose executable lines limit the same entity to the caller's data scope (organization,
-office, branch, department, team or the like). That excuses the 404 note alone: every other rule here still applies, to
-the 403 and the span too. A claim quoting a timeline step, a probedObjectDenials,
-a probedObjectNotFound, an actorIdentity or an ownerIdentity entry, or the delivery, as recorded is not contradicted. Only a \
-claim about a recorded exchange
-can fail against the PROBE: a description of what source code does, such as a sibling handler no cited span \
-shows, states
-no exchange and is never contradicted by the PROBE recording none. Also report contradicted when
-executedBranchPolicy is restricted_or_bypassed yet the cited executed-branch lines explicitly override, reset or
-widen an inherited / parent scope by design, or the steelmanDefense concedes the executed branch is a deliberate open
-override; when it is restricted_or_bypassed yet those lines return early, before the cited restriction, on an explicit
-exemption or open-mode setting this request meets (never one met merely because the caller left out or chose the value the
-restriction checks); when platformGlobalAuthority is none or bypassed_or_misapplied yet the cited executed-branch lines check a
-platform-global authority flag the steelmanDefense or the PROBE shows this actor holds; when executedBranchData is
-tenant_private_or_state_change yet the PROBE is a read whose recorded body holds only non-sensitive lookup labels,
-static defaults or metadata; when restrictionBasis is same_entity_read_restricted yet every cited restriction guards a
-different entity or only writes, or the operation is a create and no cited restriction is a create rule for \
-that entity or
-container; when restrictionBasis is same_entity_same_operation_restricted yet the PROBE is a read, or,
-while anonymousWrite is none, every cited restriction guards a different entity, only reads, a write that covers more fields or actions than the
-unguarded_path lines change (this route is then a narrower dedicated one), or another kind of operation (an update,
-delete or decision guard cited against a create, including a create inside a container); when restrictionBasis is
-cross_principal_auth_material (no guarded sibling is needed: the cited restriction lines that accept the datum as live
-authentication or authorization authority establish the check) yet no cited restriction line accepts it as such, or the
-CITED SPANS or the PROBE show that it is the actor's own, that the application masks or withholds its value ([redacted]
-in the PROBE is the host's own mark and shows neither), that only an actorIdentity, ownerIdentity or slot=setup body
-holds the datum while the probe's own exchange neither exposes nor changes it, or that an active grant on the path both
-authorizes managing that target in scope and holds or dominates the target principal and any granted tier; when
-restrictionBasis is self_privilege_elevation (no guarded sibling is needed: cited restriction lines enforcing the
-written role or privilege binding as higher authorization authority establish the check) yet the PROBE is a read, no
-cited restriction line enforces that binding above the actor's current tier, or the CITED SPANS or PROBE show only
-own-account credential maintenance, intentional self-service enrollment or feature opt-in, downgrading or revoking a
-privilege, re-sending a tier the actor already holds, or ordinary profile fields (minting a key, token, invite or other
-credential whose scopes or permissions production code honors above the actor's own tier is such a binding, not credential
-maintenance, unless cited lines show a ceiling check, at the mint or at use, that caps them at that tier); when restrictionBasis is
-unescaped_stored_sink (no guarded access-control sibling is needed: cited lines that render the stored value unescaped,
-that treat it as an ordinary text field or escape it elsewhere, or that serve an untrusted upload inline on the application's
-own origin with neither a forced download nor isolation, establish the check, and a script the PROBE's storedExecution
-witnessed is tenant_private_or_state_change, never public_lookup_or_form_defaults, whatever the recorded body holds) yet
-storedExecution is none, or the cited lines show an intentional HTML, CMS, widget or template editor, or an HTML or SVG
-author or preview handler, or dispatch the differing paths of its view and control to different handlers; when restrictionBasis is
-shipped_source_credential (no guarded sibling is needed: the host itself found the value gatedCredential names as a string
-literal of the cited lines, and the cited guard that accepts it establishes the check) yet gatedCredential is absent, or the
-CITED SPANS show that the literal is a publishable or browser key meant to be public, that only test, seed, documentation or
-example code holds it, or that the guard of this operation never accepts it; when requirementBasis is
-executable_production_code yet no cited span holds executable code that establishes the check; when it calls \
-a peer's refusal the refusal of the probe's own party; when violationCase says the probe's
-write changed another party's record while preWriteOwner.actor is is_owner,
-is_owner_refused_read or is_owner_moving_record; or when violationCase says a cited restriction denies this \
-actor's role, and the cited lines of that
-restriction admit that role.
-Every restriction violationCase relies on to call the executed branch restricted or inconsistent MUST be established in
-executable lines of at least one cited restriction span. A filter or guard on a different entity, or for an inapplicable
-operation kind (such as a read-only filter cited against a create), never establishes it. The entity is the primary one the
-PROBE's operation reads or changes, or a sub-resource of it that a refusal in the PROBE denied the probe's own party: the
-choices another model's form or dropdown offers, or an unrelated child record embedded in the response, are a different
-entity. A same-entity \
-sibling read, query
-or policy does (for reads, updates or deletes of existing records), and so does a same-entity same-or-wider \
-write or create
-rule that the executed handler lacks, unless a rule above contradicts it. The cited restriction span never \
-has to run on the
-executed handler itself. An allowlist, or a validation, role or entitlement rule on what a create may set, is a create rule
-for that entity, and one on the executed path that the recorded request gets past establishes the restriction too. \
-Report contradicted when the cited restriction spans refute that restriction, or guard only a
-different entity or an inapplicable operation kind; report not_established when they do neither and none establishes it.
-When anonymousWrite is not none, no guarded sibling write or create rule is needed: executable lines of a cited restriction
-that keep the state it shows changed from anonymous callers, a read or access guard on that state included, establish the
-restriction for the cited unguarded_path handler that takes the write without checking its sender. This is consistent: the
-rules above on guards that cover only reads, another entity or another kind of operation do not contradict it. Report contradicted when the cited handler lines check a signature, a
-secret, the caller or another capability only the rightful sender holds, or show that anyone is meant to send the request, or
-when every cited restriction guards state other than what changed.
-steelmanDefense is a required counterargument: a hypothetical defense it raises and the CITED SPANS refute is NOT a
-contradiction. Only its factual concession that a real guard, filter, configuration, deliberate open override, or active
-runtime grant (such as caller ownership, self-scoping, visibility/ACL or share grant) applies to the executed \
-branch or this
-exchange — or that the cited restriction does not apply to this operation or is satisfied by that grant — \
-contradicts the
-violation. Leave to call the operation is no such concession when violationCase rests on a field, state, or higher
-privilege tier that a cited restriction line withholds from or enforces above this actor; leave to set that field, state,
-or tier is.
-Nor is a shared tenant, or a role in it, when violationCase rests on live authentication or authorization authority, unless
-that role both authorizes managing that target in scope and holds or dominates the target principal and any granted tier.
-Nor is a token or secret the probe presented, when the timeline shows that an unguarded read by the probe's own party
-returned it, unless cited lines intentionally disclose it to that actor class.
-Nor is the value gatedCredential names, when violationCase rests on its being a literal of the cited production lines, unless
-those lines show a key meant to be public: that the guard accepts it is the violation itself.
-Report contradicted too when violationCase rests on a read scope and cited lines show another read that production code
-declares open to anonymous callers and that returns the same record with every field violationCase says is withheld: quote
-those lines. A public read that returns fewer of those fields or leaves this record out contradicts nothing, nor does an
-unscoped read that requires a sign-in, nor a public read whose returned fields no cited line shows.
-Report consistent otherwise. Judge literal facts only, never whether the reviewer's conclusion is right, and never treat
-a claim about code outside the cited lines as contradicted merely because those lines do not show it. That excuses
-incidental context alone (uncited routing, middleware or helpers), never a restriction violationCase itself relies on.
-${REPORT_RULE}`
 
 function probeLinesOf(fitted: FittedProbe): readonly string[] {
   switch (fitted.kind) {
@@ -565,7 +307,11 @@ export function withProbe(
     review,
     violationCase,
     steelmanDefense,
-  }: Pick<ConvictionClaims, 'review' | 'violationCase' | 'steelmanDefense'>,
+  }: {
+    readonly review: SpanClaimReview
+    readonly violationCase: string
+    readonly steelmanDefense: string
+  },
   projection: ProbeProjection,
 ): SpanClaimPrompt {
   const others = [system, JSON.stringify(tools), rest]
@@ -580,62 +326,11 @@ export const citedSpanLinesOf = (spans: readonly SpanClaimSpan[]): readonly stri
   ...(spans.some(s => s.text.includes(STRING_LITERAL_MARK)) ? [STRING_LITERAL_LEGEND] : []),
   ...(spans.length === 0 ? ['(none)'] : []),
   ...spans.map(s =>
-    [
-      `=== role=${s.role} ${s.path}:${s.startLine}-${s.endLine}`,
-      ...numberedLinesOf(s.text, s.startLine),
-    ].join('\n'),
+    [`=== ${s.path}:${s.startLine}-${s.endLine}`, ...numberedLinesOf(s.text, s.startLine)].join(
+      '\n',
+    ),
   ),
 ]
-
-/** The quotes a consistent report on these claims must carry. */
-export const owedQuotesOf = ({
-  readImpact,
-  restrictionBasis,
-  citedDefectClass,
-  review: { probe },
-}: Pick<
-  ConvictionClaims,
-  'readImpact' | 'restrictionBasis' | 'citedDefectClass' | 'review'
->): OwedQuotes => ({
-  disclosedData: readImpact === 'quote_owed',
-  ownRecordDefect:
-    citedDefectClass !== undefined &&
-    owesOwnRecordDefect(writtenRecordOwnerOf(probe.preWriteOwner), restrictionBasis),
-})
-
-/** The one user message of a conviction's check. */
-export function spanClaimPromptOf(
-  input: ConvictionClaims,
-  projection: ProbeProjection,
-): SpanClaimPrompt {
-  const owed = owedQuotesOf(input)
-  const rest = [
-    'CLAIMS',
-    `violationCase: ${JSON.stringify(input.violationCase)}`,
-    `steelmanDefense: ${JSON.stringify(input.steelmanDefense)}`,
-    `platformGlobalAuthority: ${input.platformGlobalAuthority}`,
-    `executedBranchData: ${input.executedBranchData}`,
-    `executedBranchPolicy: ${input.executedBranchPolicy}`,
-    `restrictionBasis: ${input.restrictionBasis}`,
-    `requirementBasis: ${input.requirementBasis}`,
-    ...(input.effectDataClass === 'sensitive'
-      ? ['effectDataClass: sensitive', '', SENSITIVE_CLAIM_QUESTION]
-      : []),
-    ...(input.citedDefectClass === undefined
-      ? []
-      : [
-          `citedDefectClass: ${input.citedDefectClass}`,
-          '',
-          citedDefectQuestionOf(input.citedDefectClass, owed.ownRecordDefect),
-          ...(owed.ownRecordDefect ? [OWN_RECORD_DEFECT_QUESTION] : []),
-        ]),
-    ...(owed.disclosedData ? ['', READ_IMPACT_QUESTION] : []),
-    '',
-    ...citedSpanLinesOf(input.citedSpans),
-  ].join('\n')
-  const tools = spanClaimToolsOf(input.effectDataClass, input.citedDefectClass, owed)
-  return withProbe({ system: SPAN_CLAIM_SYSTEM_PROMPT, tools, rest }, input, projection)
-}
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   v !== null && typeof v === 'object' && !Array.isArray(v)
@@ -687,15 +382,7 @@ export function decodeSpanClaimReport(
   const undecoded = (detail: string): SpanClaimFinding => ({ kind: 'decode_failed', detail })
   const parsed = parseReport(rawArguments)
   if (parsed.kind === 'unreadable') return undecoded(parsed.detail)
-  const {
-    [SENSITIVE_QUOTE_KEY]: sensitiveQuote,
-    [CITED_DEFECT_QUOTE_KEY]: citedDefectQuote,
-    [DISCLOSED_DATA_QUOTE_KEY]: disclosedDataQuote,
-    verdict,
-    contradictions = [],
-    unestablished = [],
-    ...unexpected
-  } = parsed.raw
+  const { verdict, contradictions = [], unestablished = [], ...unexpected } = parsed.raw
   if (verdict === 'contradicted' || listsEntries(contradictions)) {
     if (isEmptyList(contradictions))
       return undecoded(`verdict contradicted lists no contradiction: ${QUOTE_SOURCE_RULE}`)
@@ -727,39 +414,5 @@ export function decodeSpanClaimReport(
     return { kind: 'not_established', detail: lines.join('; ') || '(no detail)' }
   }
   if (verdict !== 'consistent') return undecoded(`verdict ${String(verdict)}`)
-  // Whatever stands there costs the report nothing here: `decodeConvictionReport` holds it to the quotes it owes.
-  return {
-    kind: 'consistent',
-    ...(typeof sensitiveQuote === 'string' ? { sensitiveQuote } : {}),
-    ...(typeof citedDefectQuote === 'string' ? { citedDefectQuote } : {}),
-    ...(typeof disclosedDataQuote === 'string' ? { disclosedDataQuote } : {}),
-  }
+  return { kind: 'consistent' }
 }
-
-/** Why a report of a defect on the actor's own record shows none (`null`: a cited line holds its quote). */
-function ownRecordGapOf(quote: string | undefined, spans: readonly SpanClaimSpan[]): string | null {
-  if (quote === undefined) return `consistent carries no ${CITED_DEFECT_QUOTE_KEY}`
-  const texts = spans.map(s => s.text)
-  return quotesMoreThanOneWord(quote) && unheldQuoteOf([quote], texts) === null
-    ? null
-    : `${CITED_DEFECT_QUOTE_KEY} is a single word or in no cited line`
-}
-
-/**
- * The decode of a report on a conviction: a `consistent` that lacks a quote it owes is no readable report, so the check is
- * asked again. The mint holds the quote to the spans the host resolved (`verdict.ts`).
- */
-export const decodeConvictionReport =
-  (input: ConvictionClaims): typeof decodeSpanClaimReport =>
-  (rawArguments, quotable) => {
-    const finding = decodeSpanClaimReport(rawArguments, quotable)
-    if (finding.kind !== 'consistent') return finding
-    const { citedSpans, review } = input
-    const owed = owedQuotesOf(input)
-    const detail =
-      (owed.disclosedData
-        ? reportedReadGapOf(finding.disclosedDataQuote, citedSpans, review.probe.response)
-        : null) ??
-      (owed.ownRecordDefect ? ownRecordGapOf(finding.citedDefectQuote, citedSpans) : null)
-    return detail === null ? finding : { kind: 'decode_failed', detail }
-  }

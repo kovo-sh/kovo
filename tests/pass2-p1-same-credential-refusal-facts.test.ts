@@ -10,7 +10,6 @@
 import assert from 'node:assert/strict'
 import { describe, test, type TestContext } from 'node:test'
 import type { AttorneyInvocation } from '../src/server/verify/policy-corroboration/attorney-runner.ts'
-import { SPAN_CLAIM_TOOL_NAME } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import { closeScan, stripped, type RecordedHit } from './helpers/close-scan.ts'
 import {
   cite,
@@ -45,11 +44,7 @@ const submits = (reply: AttorneyInvocation) => {
   const args = reply.args as Record<string, unknown>
   return { text: '', calls: [{ name: 'submit_verdict', arguments: args }] }
 }
-const ACQUITTAL = submits(verdict({ citations: [cite(1, 'unguarded_path')] }))
-const CONSISTENT = {
-  text: '',
-  calls: [{ name: SPAN_CLAIM_TOOL_NAME, arguments: { contradictions: [], verdict: 'consistent' } }],
-}
+const ACQUITTAL = submits(verdict({ citations: [cite(1)] }))
 
 /** Closes one real run over `hits`; the loopback model submits `replies` in order. */
 async function reviewed(
@@ -67,26 +62,25 @@ async function reviewed(
   return {
     requests: bodies.length,
     sent: bodies[0]!,
-    held: bodies.filter(body => body.includes('submit_verdict held (')).length,
+    held: bodies.filter(body => body.includes('submit_verdict rejected (')).length,
     reason: detail?.reason,
     cached: typeof detail?.acquittalKey === 'string',
     convicted: s.storage.listPolicyCorroboratedAssessmentsForRun(s.runId).length,
   }
 }
 
-/** Both refusals are in the first request, each as this actor's own, and neither is numbered for an answer. */
+/** Both refusals are in the first request, each as this actor's own. */
 function assertShownNeutrally(sent: string): void {
   assert.ok(sent.includes('unpaired object-free refusals (host-recorded wire'))
   assert.ok(sent.includes('operation: GET /api/invoices\\n'))
   assert.ok(sent.includes('\\nobject-free refusals (host-recorded wire'))
   assert.ok(sent.includes('operation: GET /api/exports\\n'))
   assert.equal(sent.split('status=403 refused_party=self').length - 1, 2)
-  assert.ok(!sent.includes(' denial=D1'), 'a raw fact, never a conflict to answer')
 }
 
 describe('recorded refusals of the same credential on other collections', () => {
   test('TP: a restricted token convicts with its refusals elsewhere before the reviewer', async t => {
-    const r = await reviewed(t, RESTRICTED, [submits(CONVICTS), CONSISTENT])
+    const r = await reviewed(t, RESTRICTED, [submits(CONVICTS)])
     assertShownNeutrally(r.sent)
     assert.deepEqual([r.convicted, r.held, r.reason], [1, 0, undefined])
   })

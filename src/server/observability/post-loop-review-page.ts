@@ -17,8 +17,10 @@ import type {
   FactCheckAnswer,
   FactCheckPrompt,
   SentBackVerdict,
-  VerdictCard,
+  ReviewConclusion,
+  RecordedVerdict,
 } from './post-loop-verdict-records.ts'
+import { reviewConclusionOf } from './post-loop-verdict-records.ts'
 import {
   NOT_RECORDED,
   type NotRecorded,
@@ -72,7 +74,7 @@ export interface PostLoopReviewPage {
   /** Verdicts Kovo sent back for correction, oldest first. */
   readonly sentBack: readonly SentBackVerdict[] | NotRecorded
   /** The verdict the review settled on. Null when it ended without one. */
-  readonly verdict: VerdictCard | NotRecorded | null
+  readonly verdict: RecordedVerdict | NotRecorded | null
   /** Null when no flaw reached the check. */
   readonly factCheck: FactCheckExchange | NotRecorded | null
 }
@@ -122,14 +124,11 @@ function restsOnVerdict(kind: LeadReviewRow['result']['kind']): boolean {
   }
 }
 
-/** The labels of the two verdicts that earn a second review (`DEFENSE_ATTORNEY_LABELS`). */
-const ACQUITTAL = 'INTENTIONALLY_OPEN_OR_UNSPECIFIED'
-const CONVICTION = 'EXPLICIT_RESTRICTION_VIOLATED'
-
 /**
  * Whose answer a reopened case settled on. The first one was a standing conviction or acquittal, so any other settled
- * answer is the second's. One of those two is the second's only if it gave it, and a conviction only if its own fact
- * check kept it: when the second review ended without a usable answer, the first one stands.
+ * answer is the second's. One of those two is the second's only if it gave it, and a conviction only if every line it cited
+ * resolved (and, in a run that still checked convictions, its own fact check kept it): when the second review ended without a
+ * usable answer, the first one stands.
  */
 function decidedByOf(
   { result }: LeadReviewRow,
@@ -138,16 +137,24 @@ function decidedByOf(
   recordsVerdicts: boolean,
 ): SecondReview['decidedBy'] {
   if (!restsOnVerdict(result.kind)) return null
-  const labelOf = (records: readonly ReviewBody[]) =>
-    lastOf(records, 'verdict_given')?.verdict.label
+  const concludedIn = (records: readonly ReviewBody[]): ReviewConclusion | null => {
+    const last = lastOf(records, 'verdict_given')
+    return last === undefined ? null : reviewConclusionOf(last.verdict)
+  }
   if (result.kind === 'no_violation') {
     if (!recordsVerdicts) return 'not_recorded'
-    return labelOf(secondRecords) === ACQUITTAL ? 'second' : 'first'
+    return concludedIn(secondRecords) === 'no_violation' ? 'second' : 'first'
   }
   // A close that recorded no verdicts reopened acquittals alone, so its flaw is the second's too.
-  if (result.kind !== 'flaw_seen_live' || labelOf(firstRecords) !== CONVICTION) return 'second'
-  const checked = lastOf(secondRecords, 'fact_check_ended')?.outcome.kind
-  return labelOf(secondRecords) === CONVICTION && checked === 'consistent' ? 'second' : 'first'
+  if (result.kind !== 'flaw_seen_live' || concludedIn(firstRecords) !== 'violation') return 'second'
+  const given = lastOf(secondRecords, 'verdict_given')?.verdict
+  const checked = lastOf(secondRecords, 'fact_check_ended')?.outcome.kind ?? 'consistent'
+  const stands =
+    given !== undefined &&
+    reviewConclusionOf(given) === 'violation' &&
+    given.citations.every(({ check }) => check?.kind === 'verified') &&
+    checked === 'consistent'
+  return stands ? 'second' : 'first'
 }
 
 /**

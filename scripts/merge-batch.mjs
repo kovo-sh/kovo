@@ -138,8 +138,8 @@ const landingCommitOf = (repo, sha, ref) =>
  * pool wait never blocks this event loop. Fails closed when the child names no verdict. A direct run used to call the checker with the plain manifest and so passed a new
  * unlisted kernel file the train blocked; `tests/merge-batch-kernel-lane-unmanifested-file.test.ts` pins parity.
  */
-export function defaultKernelReview({ worktree, base, stop }, cli = TRAIN_KERNEL_REVIEW_CLI) {
-  return reviewRangeInChild({ worktree, base, cli, stop })
+export function defaultKernelReview(r, cli = TRAIN_KERNEL_REVIEW_CLI) {
+  return reviewRangeInChild({ ...r, cli })
 }
 
 /** Solo fan-out pool picker. Injected gates (tests) never probe the real pool unless a picker is injected too. */
@@ -158,8 +158,8 @@ export function consumeMergeHookEnv(push, env = process.env) {
  * Programmatic entry. deps (all optional, injectable for hermetic tests):
  *   gate({ baseSha, tipSha, label, branches, hint: 'any'|'remote'|'local', onStarted, shardRequest }) => Promise<{ ok, unavailable?,
  *     host?, logPath?, placeMs? }> (onStarted(): the gate child is running -> the tip's post-gate checks start beside it)
- *   kernelReview({ repo, worktree, base, branch, stop }) => TrainKernelReview | { ok, note? } (preflight per branch + every
- *     landing tip; an `infra_fault` = never ran -> GATE_UNAVAILABLE retry, merge-infra-verdict.mts reviewOutcome)
+ *   kernelReview({ repo, base, branch, stop, ...ReviewedTree }) => TrainKernelReview | { ok, note? } (preflight per branch:
+ *     `kind: 'commit'` + `commit`; every landing tip: `kind: 'worktree'` + `worktree`; an `infra_fault` = never ran -> GATE_UNAVAILABLE retry, merge-infra-verdict.mts reviewOutcome)
  *   postMergeReview({ repo, baseSha, headSha, branches, stateDir, queueFile }) => start result (fire-and-forget;
  *     default: detached scripts/lib/post-merge-review.mts child)
  *   rerunOnBase({ repo, baseSha, files }) => Promise<{ ok, failedCases, error }> (ONE base re-run of failing tests; 3x:

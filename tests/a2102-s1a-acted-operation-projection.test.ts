@@ -78,7 +78,7 @@ function surface() {
     /** The rows of the `[host facts]` line a fresh session reads (`''`: no line). */
     named: () =>
       /unproved_served_claims=\d+ \[(.*)\]/.exec(
-        renderRootOpenWork(rootOpenWorkOf(adapter.tally(), []), FRESH_OPEN_WORK),
+        renderRootOpenWork(rootOpenWorkOf(adapter.tally(), [], []), FRESH_OPEN_WORK),
       )?.[1] ?? '',
     writes: () => openActedWritesOf(adapter.tally().open).map(openOpOf),
     /** Whether an anchored lead on `route` gets a `served_2xx` row. */

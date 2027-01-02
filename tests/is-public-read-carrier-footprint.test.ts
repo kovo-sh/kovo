@@ -121,7 +121,7 @@ function run(t: TestContext) {
         .map(item => renderFrontierItem(item, { kind: 'open' }).split('\t'))
         .find(cells => cells[1]?.startsWith(`GET ${path} `)) ?? [],
     rootRow: (path: string): string =>
-      rootOpenWorkOf(adapter.tally(), []).unproved_served_claims.get(`GET ${path}`) ?? '',
+      rootOpenWorkOf(adapter.tally(), [], []).unproved_served_claims.get(`GET ${path}`) ?? '',
   }
 }
 type Run = ReturnType<typeof run>

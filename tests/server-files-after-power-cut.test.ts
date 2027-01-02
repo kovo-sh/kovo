@@ -388,9 +388,15 @@ test('an edit that replaces the sign-in of an account removes the old one only a
     personaId = createProjectPersona(storage, input).id
   })
   const begun = ['PRAGMA synchronous = FULL', ...forced('persona-*', 'credentials')]
-  assert.deepEqual(made.slice(0, 5), begun)
+  /** The calls after the first commit, which lists the new files to be removed again should Kovo end before their row is there. */
+  const afterListing = (calls: readonly string[]) => {
+    const listed = ['PRAGMA synchronous = FULL', 'COMMIT', 'PRAGMA synchronous = 1']
+    assert.deepEqual(calls.slice(0, 3), listed)
+    return calls.slice(3)
+  }
+  assert.deepEqual(afterListing(made).slice(0, 5), begun)
   assert.deepEqual(made.slice(-2), ['COMMIT', 'PRAGMA synchronous = 1'])
-  const edited = await callsOf(t, () =>
+  const calls = await callsOf(t, () =>
     updateProjectPersona(
       storage,
       updatePersona.parse({
@@ -401,6 +407,7 @@ test('an edit that replaces the sign-in of an account removes the old one only a
       }),
     ),
   )
+  const edited = afterListing(calls)
   assert.deepEqual(edited.slice(0, 5), begun)
   const gone = edited.indexOf('remove persona-*')
   assert.ok(gone > edited.indexOf('COMMIT'), edited.join('\n'))

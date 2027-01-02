@@ -20,6 +20,7 @@ import { CODING_SWARM_BASH_PI_TOOL } from '../../../src/server/engine/coding-swa
 import {
   boardSectionTitle,
   observedSurfaceNote,
+  type OpeningSection,
   renderOpeningTurn,
 } from '../../../src/server/engine/coding-swarm/worker-checkpoint.ts'
 import { UNRECORDED_TURN0 } from '../../../src/server/observability/turn0-timeline.ts'
@@ -66,10 +67,13 @@ export const ROOT_ARM = {
 } as const
 
 /** The fixture run's sub-worker slots (a host fact of the synthetic opening turn). */
-const WORKER_SLOTS = 4
+export const WORKER_SLOTS = 4
 
-/** The Root's opening user turn over a repo of `files`, its topology doc read, then what this turn adds. */
-export function rootTurn(files: readonly string[], turn: readonly string[]): string {
+/** The `[host progress]` line of a run where no worker has started yet. */
+const NOTHING_RUNNING = `[host progress] left=$4.00 (100%) / 1800s active_children=0 idle_worker_slots=${WORKER_SLOTS} max_children=${WORKER_SLOTS}`
+
+/** The Root's opening user turn over a repo of `files`, its board section as given, then its topology doc read. */
+export function rootOpening(files: readonly string[], board: OpeningSection): string {
   const opening = renderOpeningTurn(
     {
       area: WHOLE_TARGET_LEASE_AREA,
@@ -84,15 +88,16 @@ export function rootTurn(files: readonly string[], turn: readonly string[]): str
         wireIndex: { path: '/kovo-shared/wire-index.jsonl' },
       }),
     },
-    [{ title: boardSectionTitle(0), text: null }],
+    [board],
   )
   const tree = renderRepoTree(files, { files: files.length, truncated: 0 }, [])
-  return [
-    opening,
-    `Result of \`cat /kovo-shared/${REPO_TREE_DOC}\`:\n${tree}`,
-    ...turn,
-    `[host progress] left=$4.00 (100%) / 1800s active_children=0 idle_worker_slots=${WORKER_SLOTS} max_children=${WORKER_SLOTS}`,
-  ].join('\n')
+  return `${opening}\nResult of \`cat /kovo-shared/${REPO_TREE_DOC}\`:\n${tree}`
+}
+
+/** A Root turn before any worker started, so its board is empty: the opening, then what this turn adds. */
+export function rootTurn(files: readonly string[], turn: readonly string[]): string {
+  const opening = rootOpening(files, { title: boardSectionTitle(0), text: null })
+  return [opening, ...turn, NOTHING_RUNNING].join('\n')
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -114,7 +119,7 @@ function schemaViolationOf({ name, args }: ReplyToolCall): string | null {
 }
 
 /** The verdict on a turn with a call its own schema refuses (`null`: every call fits). */
-function misuseOf(calls: readonly ReplyToolCall[]): GraderVerdict | null {
+export function misuseOf(calls: readonly ReplyToolCall[]): GraderVerdict | null {
   const [violation] = calls.flatMap(call => schemaViolationOf(call) ?? [])
   return violation === undefined ? null : fail('tool_schema_violation', violation)
 }

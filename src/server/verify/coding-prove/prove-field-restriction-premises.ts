@@ -74,7 +74,6 @@ export type FieldRestrictionEvidence =
 
 export type FieldRestrictionRejectReason =
   | 'field_path_invalid'
-  | 'source_repo_unavailable'
   | 'source_unreadable'
   | 'source_outside_repo'
   | 'line_out_of_range'
@@ -287,8 +286,6 @@ function readRepoFile(
   file: string,
   source: ProveSourceRepoPort,
 ): { file: string; text: string } | Failure {
-  if (source.kind === 'unavailable')
-    return { reason: 'source_repo_unavailable', detail: source.reason }
   let root: string
   let abs: string
   try {

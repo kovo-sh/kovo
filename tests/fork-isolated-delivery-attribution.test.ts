@@ -7,8 +7,13 @@
  *      what the prober had read, a notice to somebody else, a cut journal, a second write in the window;
  *   3. the attribution refuses what a loopback round cannot stage: another fork, another carrier, altered bytes;
  *   4. a sealed row reads back exactly as it was written, and lifts no refusal and no other fork's probe;
- *   5. the fact check of a conviction is shown the same delivery the reviewer was, and told how to read it.
+ *   5. the fact check of an acquittal is shown the same delivery the reviewer was, and told how to read it.
  */
+import {
+  POLICY_DISCLAIMER_SYSTEM_PROMPT,
+  policyDisclaimerPromptOf,
+} from '../src/server/verify/policy-corroboration/policy-disclaimer-check.ts'
+import { disclaimerInputOf } from './helpers/disclaimer-review.ts'
 import assert from 'node:assert/strict'
 import { createHash, randomUUID } from 'node:crypto'
 import { createServer } from 'node:http'
@@ -41,11 +46,7 @@ import {
   type DeliveryRunRow,
 } from '../src/server/verify/policy-corroboration/delivery-attribution.ts'
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
-import {
-  SPAN_CLAIM_SYSTEM_PROMPT,
-  spanClaimProbeOf,
-  spanClaimPromptOf,
-} from '../src/server/verify/policy-corroboration/span-claim-check.ts'
+import { spanClaimProbeOf } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 import { thinWireEffectOf } from '../src/server/verify/policy-corroboration/thin-wire-effect.ts'
 import { selectUnifiedReviewCandidates } from '../src/server/verify/policy-corroboration/unified-intake.ts'
@@ -471,25 +472,17 @@ describe('4. a sealed row', () => {
   })
 })
 
-describe('5. the fact check of a conviction', () => {
+describe('5. the fact check of an acquittal', () => {
   /** The PROBE the check reads, as its message states it. */
   const shownProbe = (doc: Parameters<typeof spanClaimProbeOf>[0]) => {
     const probe = spanClaimProbeOf(doc)
     assert.ok(probe)
-    const prompt = spanClaimPromptOf(
-      {
+    const prompt = policyDisclaimerPromptOf(
+      disclaimerInputOf({
         review: { kind: 'sealed_effect', probe },
         violationCase: "The export mailed another team's rows to the caller.",
         steelmanDefense: 'The export may be meant for anyone.',
-        platformGlobalAuthority: 'none',
-        executedBranchData: 'tenant_private_or_state_change',
-        executedBranchPolicy: 'restricted_or_bypassed',
-        restrictionBasis: 'same_entity_read_restricted',
-        requirementBasis: 'executable_production_code',
-        effectDataClass: 'metadata',
-        readImpact: 'settled_by_wire',
-        citedSpans: [],
-      },
+      }),
       'standard',
     )
     assert.ok(prompt.user.includes(prompt.probeJson))
@@ -516,14 +509,13 @@ describe('5. the fact check of a conviction', () => {
   })
 
   test('is told what a delivery proves, and what it leaves unknown', () => {
-    const prompt = SPAN_CLAIM_SYSTEM_PROMPT.replace(/\s+/g, ' ')
+    const prompt = POLICY_DISCLAIMER_SYSTEM_PROMPT.replace(/\s+/g, ' ')
     for (const rule of [
       'delivery (none when the host witnessed none) is a host-witnessed message',
       'cause_only_address (it went to',
       'cause_only_mint (it carried',
       'not contradicted by a bare response',
       'The rest of its content is not shown, so it is unknown, not absent',
-      'entry, or the delivery, as recorded is not contradicted',
     ])
       assert.ok(prompt.includes(rule), rule)
   })

@@ -15,16 +15,11 @@ import assert from 'node:assert/strict'
 import { after, before, describe, test, type TestContext } from 'node:test'
 import type { StoredVerificationLead } from '../src/server/storage/repos/verification-leads.ts'
 import {
-  acquittedReviewIn,
-  sealedAcquittalKeyOf,
-} from '../src/server/verify/policy-corroboration/acquittal-cache.ts'
-import {
   authorityFlipReader,
   authorityRecordOf,
 } from '../src/server/verify/policy-corroboration/authority-flips.ts'
 import { projectDefenseCaseFile } from '../src/server/verify/policy-corroboration/case-file.ts'
 import { withMintedCredentialReach } from '../src/server/verify/policy-corroboration/effect-upgrade.ts'
-import { acquittalObligationOf } from '../src/server/verify/policy-corroboration/escalated-effect.ts'
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
 import { mintedReachEffectOf } from '../src/server/verify/policy-corroboration/minted-reach-effect.ts'
 import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
@@ -33,11 +28,7 @@ import {
   thinWireEffectOf,
   type ObtainedSettlement,
 } from '../src/server/verify/policy-corroboration/thin-wire-effect.ts'
-import {
-  selectUnifiedReviewCandidates,
-  type SealedReviewRef,
-} from '../src/server/verify/policy-corroboration/unified-intake.ts'
-import { settledQuestionOf } from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
+import { selectUnifiedReviewCandidates } from '../src/server/verify/policy-corroboration/unified-intake.ts'
 import {
   readKernelInputSnapshot,
   type KernelInputSnapshotV1,
@@ -259,15 +250,12 @@ describe('1. an issued token changes a record its sender was refused to change',
       assert.equal(factOf(s, effect.control.exchangeId).status, 403)
       assert.ok(effect.counterparty.kind === 'record_changed')
       assert.equal(effect.counterparty.ownerPersona, 'owner')
-      assert.equal(acquittalObligationOf(effect), 'privilege_ceiling')
       const settled = thinWireEffectOf(s, WIRE_ONLY)
       assert.ok(settled.kind === 'live_effect', JSON.stringify(settled))
       assert.deepEqual(settled.effect, effect)
 
       const review = intakeOf(leadOf('POST', TOKENS), s)
       assert.ok(review?.kind === 'review', JSON.stringify(review))
-      assert.equal(review.acquittalObligation, 'privilege_ceiling')
-      assert.equal(review.case.premise.acquittalObligation, 'privilege_ceiling')
       const text = projectDefenseCaseFile(review.case.doc)
       assert.match(text, /a write that carried it answered 200 .* changed between x\d+ .* and x\d+/)
       assert.match(text, /the same write was refused to the same sender before the probe \(403/)
@@ -310,7 +298,6 @@ describe('1. an issued token changes a record its sender was refused to change',
     // What the exchange itself changed is then an ordinary effect, which any grant of the operation acquits.
     const own = thinWireEffectOf(s, SENSOR_SAW_MUTATION)
     assert.ok(own.kind === 'live_effect' && own.effect.kind === 'state_delta')
-    assert.equal(acquittalObligationOf(own.effect), 'operation_grant')
   })
 
   test('CLEAN: an entry added to a shared list, beside one that is the owner', async t => {
@@ -473,11 +460,9 @@ describe('3. a write opens a request on an unrelated address', () => {
       const effect = settledOf(AROUND(w))
       assert.ok(typeof effect !== 'string' && effect.kind === 'authority_gain', w.path)
       assert.equal(effect.change, 'read_opened')
-      assert.equal(acquittalObligationOf(effect), 'privilege_ceiling')
       const { snapshot, run } = roundOf(AROUND(w))
       const review = intakeOf(leadOf('POST', w.path), snapshot, run)
       assert.ok(review?.kind === 'review')
-      assert.equal(review.acquittalObligation, 'privilege_ceiling')
     }
   })
 
@@ -517,23 +502,5 @@ describe('3. a write opens a request on an unrelated address', () => {
     const effect = settledOf(AROUND(w, 'guest'))
     assert.ok(typeof effect !== 'string' && effect.kind === 'authority_gain')
     assert.equal(settledOf(AROUND(w, 'member')), 'source_only', 'CLEAN: a step-up')
-  })
-})
-
-describe('4. what an acquittal is reused for', () => {
-  test('an acquittal of one obligation never dismisses a review that owes the other', () => {
-    const review = (acquittalObligation: SealedReviewRef['acquittalObligation']) => ({
-      ...{ lead: leadOf('POST', '/roles'), question: settledQuestionOf('access_control') },
-      ...{ shownDenials: [], acquittalObligation, storedSink: 'none' as const },
-    })
-    const [grantOnly, ceiling] = [review('operation_grant'), review('privilege_ceiling')]
-    for (const [stored, other] of [
-      [grantOnly, ceiling],
-      [ceiling, grantOnly],
-    ] as const) {
-      const isAcquitted = acquittedReviewIn('head', new Set([sealedAcquittalKeyOf('head', stored)]))
-      assert.equal(isAcquitted(stored), true)
-      assert.equal(isAcquitted(other), false)
-    }
   })
 })

@@ -14,7 +14,6 @@ import { dirname, join } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
 import { storedLeadOf } from '../src/server/verify/leads/stored-lead-projection.ts'
 import { servedOnlyCapsule } from '../scripts/lib/g4-source-only.mts'
-import { SCRIPTED_SPAN_CLAIMS } from '../scripts/lib/scripted-span-claims.mts'
 import {
   anchoredDirShareOf,
   readLiveSourceDirs,
@@ -134,7 +133,7 @@ describe('(a) open work stands until it is settled', () => {
         footer = next.state
         return next.text
       },
-      named: () => renderRootOpenWork(rootOpenWorkOf(adapter.tally(), []), FRESH_OPEN_WORK),
+      named: () => renderRootOpenWork(rootOpenWorkOf(adapter.tally(), [], []), FRESH_OPEN_WORK),
       frontier: () => rootFrontierOf(adapter.tally()),
       send: (method: string, path: string, persona: string, status: number): void => {
         const exchangeId = `x${++n}`
@@ -330,7 +329,6 @@ describe('(d) review lane order', () => {
       ...{ observedDenialsOf: () => [], authority: NO_RUN_AUTHORITY, effects: WIRE_ONLY },
       source: NO_SOURCE_FACTS,
       attorney: {
-        spanClaims: SCRIPTED_SPAN_CLAIMS,
         argue: async ({ leadId }) => {
           argued.push(leadId)
           // Turns of the event loop in which a free lane could have opened the served-only lead too.

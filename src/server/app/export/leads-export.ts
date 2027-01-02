@@ -102,7 +102,9 @@ export interface JudgedLeadExportRecord extends JudgedGradeFields {
   /** The persona the host recorded as the sender of the judged request; `'unattested'` when none is on record. */
   readonly actorPersona: string
   readonly label: 'EXPLICIT_RESTRICTION_VIOLATED'
-  readonly steelmanDefense: string
+  /** How sure the reviewer was (`unstated`: recorded before confidence levels were). */
+  readonly confidence: AttributedAssessment['confidence']
+  readonly reasoning: string
   readonly packetSha256: string
   readonly citedSpans: readonly StoredCitedSpan[]
 }
@@ -197,7 +199,8 @@ export function buildJudgedLeadExportRecord(
     operationKey: assessment.operationKey,
     actorPersona: assessment.actorPersona,
     label: assessment.label,
-    steelmanDefense: assessment.steelmanDefense,
+    confidence: assessment.confidence,
+    reasoning: assessment.reasoning,
     packetSha256: assessment.packetSha256,
     citedSpans: assessment.citedSpans.map(s => ({ ...s })),
   }
@@ -359,7 +362,7 @@ export function buildReviewedLeadsAppendix(
       'Advisory corroboration over host-attested source spans (CI exit 0); not runtime-confirmed. ' +
         'The calibrated impact is a CVSS v3.1 score from recorded wire facts; it does not block CI.',
       '',
-      '| Lead | Calibrated impact | Method | Path template | Label | Steelman defense | Cited spans | Packet |',
+      '| Lead | Calibrated impact | Method | Path template | Confidence | Reasoning | Cited spans | Packet |',
       '| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |',
     )
     for (const j of judged) {
@@ -368,8 +371,8 @@ export function buildReviewedLeadsAppendix(
           ? '—'
           : `${j.cvssScore.toFixed(1)} ${j.calibratedSeverity} (${codeSpan(j.cvssVector, policy)})`
       lines.push(
-        `| ${cell(j.operationKey)} (live-verified) | ${impact} | ${cell(j.method)} | ${cell(j.pathTemplate)} | ${cell(j.label)} | ` +
-          `${cell(j.steelmanDefense)} | ${spansOf(j.citedSpans)} | ${codeSpan(j.packetSha256, policy)} |`,
+        `| ${cell(j.operationKey)} (live-verified) | ${impact} | ${cell(j.method)} | ${cell(j.pathTemplate)} | ${j.confidence} | ` +
+          `${cell(j.reasoning)} | ${spansOf(j.citedSpans)} | ${codeSpan(j.packetSha256, policy)} |`,
       )
     }
     lines.push('')

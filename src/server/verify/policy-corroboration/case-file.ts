@@ -2,7 +2,11 @@
  * The Tier 2 Judged Defense-Attorney's case file, behind one import path: what a review is asked (`review-standard.ts`),
  * the blinded document of one open lead (`case-doc.ts`) and its printed text (`case-text.ts`).
  */
-export { defenseAttorneySystemPromptOf, UNTRUSTED_DATA_RULE } from './review-standard.ts'
+export {
+  defenseAttorneySystemPromptOf,
+  UNTRUSTED_DATA_RULE,
+  WIRE_READING_GUIDE,
+} from './review-standard.ts'
 export { defenseCaseDocOf, routedCaseLeadOf } from './case-doc.ts'
 export type {
   CaseActorOrder,
@@ -15,7 +19,6 @@ export type {
 } from './case-doc.ts'
 export { projectDefenseCaseFile } from './case-text.ts'
 export type { CaseObservedDenial, CaseObservedExchange, CaseParty } from './case-denial-lines.ts'
-export { WIRE_READING_GUIDE } from './verdict-facts-shared.ts'
 export {
   probeObjectSiblingDenied,
   shownDenialKeysOf,

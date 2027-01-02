@@ -207,6 +207,8 @@ export interface ParsedTapCase {
   failureType: string
   location: string
   error: string
+  /** What a skipped or `todo` case gives as its reason; empty when it gives none, and for every other case. */
+  skipReason: string
 }
 
 export interface ParsedTapSummary {
@@ -286,10 +288,12 @@ export function parseTapOutput(tapText: string, repoRoot?: string): ParsedTapRes
       const ok = resM[2] === 'ok'
       let rawDesc = resM[4] ?? ''
       let directive: 'SKIP' | 'TODO' | null = null
+      let skipReason = ''
       const dirM = /^(.*?)\s+#\s*(SKIP|TODO)(?:\s+(.*))?$/i.exec(rawDesc)
       if (dirM) {
         rawDesc = dirM[1]!
         directive = dirM[2]!.toUpperCase() as 'SKIP' | 'TODO'
+        skipReason = (dirM[3] ?? '').replace(/\\#/g, '#').trim()
       }
       while (stack.length > depth + 1) stack.pop()
       const top = stack.length === depth + 1 ? stack.pop()! : null
@@ -335,7 +339,7 @@ export function parseTapOutput(tapText: string, repoRoot?: string): ParsedTapRes
       if (isSkippedBlock || !isContainerRollup) {
         const status: ParsedTapCase['status'] =
           directive === 'SKIP' ? 'skipped' : directive === 'TODO' ? 'todo' : ok ? 'pass' : 'fail'
-        cases.push({ name: fullName, status, type: type === 'suite' ? 'suite' : 'test', failureType, location, error })
+        cases.push({ name: fullName, status, type: type === 'suite' ? 'suite' : 'test', failureType, location, error, skipReason })
       }
       i += 1
       continue

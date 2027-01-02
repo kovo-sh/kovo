@@ -21,7 +21,7 @@
  * (`AttorneyBrief`), so handing the reviewer a reject code, a hint, a board post or a verifier's own commentary is a
  * `tsc` error, not a convention.
  */
-import { gatedCredentialOf } from './gated-credential.ts'
+import { unissuedGatedCredentialOf } from './gated-credential.ts'
 import { isLeadAdmitClass, type LeadAdmitClass, type StoredWitnessRef } from '../../../lead.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import type { DbEffectBearing } from '../../core/ports/sealed-effect-witness.ts'
@@ -36,7 +36,6 @@ import {
 import { isHighestRankedOnly } from './actor-standing.ts'
 import type { WithholdsPriorJudgment } from './blindness.ts'
 import { issuancesBehind } from './authority-gain.ts'
-import { conflictingDenialsOf } from './case-denial-lines.ts'
 import { disclosedMintSealOf } from './disclosure-root-cause.ts'
 import {
   defenseCaseDocOf,
@@ -50,7 +49,6 @@ import {
   type ObservedDenialFact,
   type ShownSiblings,
 } from './case-file.ts'
-import { acquittalObligationOf } from './escalated-effect.ts'
 import { objectOwnersOf } from './probed-object-owner.ts'
 import { personaProbeOf } from './sibling-facts.ts'
 import { besideGrants } from './beside-grants.ts'
@@ -61,7 +59,6 @@ import { wireReachabilityOf } from './probe-reachability.ts'
 import {
   canonicalSealedEffectKeyOf,
   claimsOfLeads,
-  sealedEffectAxisOf,
   storedSinkRouteOf,
   type EffectClaim,
   type StoredSinkRoute,
@@ -86,7 +83,6 @@ import {
 import {
   factScopeOf,
   settledQuestionOf,
-  type AcquittalObligation,
   type ReviewPremise,
   type ReviewQuestion,
 } from './verdict-facts-shared.ts'
@@ -140,7 +136,6 @@ export type ReviewIntake =
       readonly lead: StoredVerificationLead
       readonly route: CaseRoute
       readonly case: SealedEffectCase
-      readonly acquittalObligation: AcquittalObligation
       readonly storedSink: StoredSinkRoute | 'none'
       /** The question this review argues (the witness's own oracle): host routing, never shown to the reviewer. */
       readonly question: ReviewQuestion
@@ -171,7 +166,7 @@ export type ReviewIntake =
 /** What a review's acquittal key covers (`acquittal-cache.ts`). */
 export type SealedReviewRef = Pick<
   Extract<ReviewIntake, { readonly kind: 'review' }>,
-  'lead' | 'question' | 'shownDenials' | 'acquittalObligation' | 'storedSink'
+  'lead' | 'question' | 'shownDenials' | 'storedSink'
 >
 
 /** One `kovo-board lead` post, redacted at persistence. */
@@ -565,7 +560,6 @@ const reviewRefOf = (
 ): SealedReviewRef => ({
   ...{ lead, storedSink },
   question: settledQuestionOf(kisOracleIdentityOf(witness.snapshot)),
-  acquittalObligation: acquittalObligationOf(settled.effect),
   shownDenials: shownDenialKeysOf(
     { lead: witness.caseLead, snapshot: witness.snapshot, observedDenials },
     shown,
@@ -622,13 +616,7 @@ function decideLead(
       bearing: settled.bearing,
       premise: {
         operation: reviewedOperationOf(snapshot, settled),
-        effectPlane: sealedEffectAxisOf(effect),
-        acquittalObligation: review.acquittalObligation,
-        gatedCredential: gatedCredentialOf(snapshot, input.secrets)?.credential ?? 'none',
-        conflictingDenials: conflictingDenialsOf(
-          factScopeOf(kisOracleIdentityOf(snapshot)),
-          doc.observedDenials,
-        ),
+        gatedCredential: unissuedGatedCredentialOf(snapshot, input.secrets, effect),
       },
     },
   }

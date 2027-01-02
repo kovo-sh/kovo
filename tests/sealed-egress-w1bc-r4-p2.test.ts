@@ -29,6 +29,7 @@ import type { PersistedProveArtifact } from '../src/server/verify/coding-prove/p
 import { serveWriteLedger } from './helpers/chatty-login-app.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { SOURCE_REPO_DIR } from './helpers/source-repo.ts'
 
 const RUN = 'run-r4b'
 const IDS: Readonly<Record<string, string>> = {
@@ -95,7 +96,7 @@ async function openRun(t: TestContext) {
   const openHost = () => {
     const rounds = new Set<string>()
     const deps = gate6ProveRetestDeps({
-      ...{ runId: RUN, broker, grant, sanitizedRepoDir: null },
+      ...{ runId: RUN, broker, grant, sanitizedRepoDir: SOURCE_REPO_DIR },
       artifact: { targetOrigin: app.origin } as PersistedProveArtifact,
     })
     const host = createCodingProveHost({

@@ -53,9 +53,9 @@ test('the Root routes to the root head', () => {
 })
 
 test('the opening tail follows the session kind', () => {
-  assert.match(
+  assert.equal(
     SESSION_OPENING_TAIL[sessionKindOf(child)],
-    /settle its lead live, then the related open ones/,
+    'Act on your brief now: settle its lead live.',
   )
   assert.notEqual(SESSION_OPENING_TAIL.root, SESSION_OPENING_TAIL.child_prover)
   assert.match(

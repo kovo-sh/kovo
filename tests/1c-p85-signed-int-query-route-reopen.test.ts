@@ -162,7 +162,7 @@ describe('2. a declared route inside a query value', () => {
 })
 
 describe('3. a lead is reopened once', () => {
-  const CONVICTS = convicts('same_entity_read_restricted', READ, SCOPED_LIST)
+  const CONVICTS = convicts(READ, SCOPED_LIST)
   /** `held` was reviewed during the scan, on another probe than the one the pass argues. */
   const reviewedEarly =
     (answered: boolean) =>

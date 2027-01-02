@@ -53,7 +53,7 @@ function app() {
       adapter.recordHop(tappedHop({ ...sent, ...(location === undefined ? {} : { location }) }))
     },
     coverage: () => adapter.coverage(),
-    root: () => rootOpenWorkOf(adapter.tally(), []),
+    root: () => rootOpenWorkOf(adapter.tally(), [], []),
     /** The sibling cells of an operation's `kovo-board open` row. */
     board(op: string): string[] {
       const row = adapter

@@ -1,9 +1,11 @@
 /**
  * The one table of files that live beside a persona credential (`<credentialId><suffix>`, owner-only), and the only
- * code that removes or moves them as a set. Every deletion covers the whole table, so a new sidecar never outlives its
- * persona. `ENOENT` alone means "never written"; any other failure reaches the caller or the log.
+ * code that removes or moves them as a set. Every deletion covers all that is named after the credential, so neither a new
+ * sidecar nor the half of one that a killed Kovo was writing outlives its persona. `ENOENT` alone means "never written"; any
+ * other failure reaches the caller or the log.
  */
-import { readFileSync, unlinkSync } from 'node:fs'
+import { readFileSync, readdirSync, unlinkSync } from 'node:fs'
+import { basename, dirname } from 'node:path'
 import { writeFileDurable } from '../fs/durable-file.ts'
 
 export type PersonaSidecar =
@@ -42,19 +44,30 @@ const SPECS: readonly PersonaSidecarSpec[] = Object.values(PERSONA_SIDECARS)
 
 const isMissing = (err: unknown): boolean => (err as NodeJS.ErrnoException).code === 'ENOENT'
 
-/** Unlink the credential and every sidecar; one failure never stops the rest. */
+/** The credential itself, and every file beside it that has its name and a dot before the rest. */
+function filesOf(credentialPath: string): string[] {
+  const id = basename(credentialPath)
+  return readdirSync(dirname(credentialPath))
+    .filter(name => name === id || name.startsWith(`${id}.`))
+    .map(name => credentialPath + name.slice(id.length))
+}
+
+/** Unlink the credential and all its files; one failure never stops the rest. */
 function unlinkAll(credentialPath: string): { leftOnDisk: string[]; failures: Error[] } {
   const leftOnDisk: string[] = []
   const failures: Error[] = []
-  for (const suffix of ['', ...SPECS.map(spec => spec.suffix)]) {
+  const attempt = (path: string, work: () => void) => {
     try {
-      unlinkSync(credentialPath + suffix)
+      work()
     } catch (err) {
-      if (isMissing(err)) continue
-      leftOnDisk.push(credentialPath + suffix)
+      if (isMissing(err)) return
+      leftOnDisk.push(path)
       failures.push(err as Error)
     }
   }
+  attempt(credentialPath, () => {
+    for (const path of filesOf(credentialPath)) attempt(path, () => unlinkSync(path))
+  })
   return { leftOnDisk, failures }
 }
 

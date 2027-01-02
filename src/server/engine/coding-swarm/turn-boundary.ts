@@ -203,14 +203,14 @@ export function formatHostWireFeedbackTuples(
 }
 
 /**
- * A turn was served with the pushed batch in context. An empty glitch acknowledges nothing: its retries may end in a
- * fresh conversation, which must be given the batch again.
+ * A turn was served with the pushed batch in context. An empty glitch (no thinking either) acknowledges nothing: its
+ * retries may end in a fresh conversation, which must be given the batch again.
  */
 export function acknowledgeWorkerEvents(
   session: role.SwarmSessionRole,
-  res: Pick<SwarmLlmResponse, 'text' | 'toolCalls'>,
+  { text, thinking = '', toolCalls }: Pick<SwarmLlmResponse, 'text' | 'thinking' | 'toolCalls'>,
 ): void {
-  if (res.toolCalls.length === 0 && res.text.trim() === '') return
+  if (toolCalls.length === 0 && text.trim() === '' && thinking.trim() === '') return
   role.workerEventsOf(session)?.eventsRead()
 }
 

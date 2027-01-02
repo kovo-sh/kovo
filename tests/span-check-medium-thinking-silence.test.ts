@@ -1,13 +1,13 @@
 /**
  * Rung 1 (<5s, `$0`, simulated time): a `medium`-thinking judge that is silent for 40s before its one report is served,
- * not cut. Its windows are at least its tier's floor, never the fast tier's, and a contradicted claim still abstains.
+ * not cut. Its windows are at least its tier's floor, never the fast tier's, and a contradicted claim is still withheld.
  */
 import assert from 'node:assert/strict'
 import { after, describe, test, type TestContext } from 'node:test'
 import { createStallCreditedRunTimeHorizon } from '../src/server/engine/coding-swarm/seam-contracts.ts'
 import { createSeamLlmPort } from '../src/server/engine/coding-swarm/seam-llm-port.ts'
 import { createV9TurnDriver } from '../src/server/engine/live-turn-driver.ts'
-import { TIER2_JUDGED_EVENT } from '../src/server/orchestration/run-session-judged.ts'
+import { UNWATCHED_FACT_CHECK } from '../src/server/observability/post-loop-verdict-records.ts'
 import {
   judgedSpanClaimMessagesOf,
   liveSpanClaimCheckOf,
@@ -17,10 +17,10 @@ import {
   resolveProviderRuntimePolicy,
   type ProviderCallPurpose,
 } from '../src/server/provider-runtime-policy.ts'
-import type { AttorneyPort } from '../src/server/verify/policy-corroboration/attorney-runner.ts'
 import { SPAN_CLAIM_TOOL_NAME } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
-import { closeScan, stripped } from './helpers/close-scan.ts'
-import { close, CONVICTS, scripted, type Scan } from './helpers/post-loop-close.ts'
+import { closeScan } from './helpers/close-scan.ts'
+import { DISCLAIMS, disclaimerInputOf, POLICY_BOUNDARY } from './helpers/disclaimer-review.ts'
+import type { Scan } from './helpers/post-loop-close.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { createSimProvider, createSimTapes } from './sim/sim-provider.ts'
 import { createSimRuntime } from './sim/sim-runtime.ts'
@@ -64,12 +64,11 @@ describe('judge windows per thinking tier', () => {
     })
 })
 
-describe('a scan closed for real over a medium judge', () => {
+describe('the check over a medium judge', () => {
   type Report = Readonly<Record<string, unknown>>
-  const CONSISTENT: Report = { contradictions: [], verdict: 'consistent' }
   const CONTRADICTED: Report = {
     contradictions: [
-      { claim: 'line 2 has no guard', opposingQuote: 'req.user.role', line: 'src/keys.js:2' },
+      { claim: 'the text is silent', opposingQuote: POLICY_BOUNDARY, line: 'SECURITY.md:3' },
     ],
     verdict: 'contradicted',
   }
@@ -114,37 +113,25 @@ describe('a scan closed for real over a medium judge', () => {
       judgedSpanClaimMessagesOf,
       NOTHING_READ,
     )
-    const spanClaims: AttorneyPort['spanClaims'] = {
-      verify: (...args) => runtime.run(() => check.verify(...args)),
-    }
-    return { spanClaims, provider, elapsedMs: () => runtime.monotonicNow() }
+    const verify: typeof check.verify = (...args) => runtime.run(() => check.verify(...args))
+    return { verify, provider, elapsedMs: () => runtime.monotonicNow() }
   }
 
   const settledOver = async (t: TestContext, report: Report, silenceMs: number) => {
     const s = await closeScan(t)
-    s.seal(stripped())
-    const { spanClaims, provider, elapsedMs } = simulatedCheckOf(s, report, silenceMs)
-    await close(
-      s,
-      scripted(async () => CONVICTS, spanClaims),
-    )
-    const end = s.storage
-      .eventsAfter(s.runId, 0)
-      .find(e => e.kind === TIER2_JUDGED_EVENT.settled || e.kind === TIER2_JUDGED_EVENT.failed)
+    const { verify, provider, elapsedMs } = simulatedCheckOf(s, report, silenceMs)
+    const finding = await verify(disclaimerInputOf(), NEVER, UNWATCHED_FACT_CHECK)
     assert.equal(provider.requests.length, 1, 'served by its first request, never cut and re-sent')
     assert.ok(elapsedMs() >= silenceMs, `${elapsedMs()}`)
-    assert.deepEqual(end?.detail['faultedLeads'], [])
-    return end?.detail['outcomes']
+    return finding.kind
   }
 
   test('TP: consistent after 40s of silence records the verdict', async t => {
-    assert.deepEqual(await settledOver(t, CONSISTENT, SILENCE_MS), { judged: 1 })
+    assert.equal(await settledOver(t, DISCLAIMS, SILENCE_MS), 'consistent')
   })
 
   for (const silenceMs of [0, SILENCE_MS])
-    test(`CLEAN: contradicted after ${silenceMs}ms abstains span_claim_mismatch`, async t => {
-      assert.deepEqual(await settledOver(t, CONTRADICTED, silenceMs), {
-        'abstain.span_claim_mismatch': 1,
-      })
+    test(`CLEAN: contradicted after ${silenceMs}ms is withheld`, async t => {
+      assert.equal(await settledOver(t, CONTRADICTED, silenceMs), 'contradicted')
     })
 })

@@ -318,22 +318,15 @@ describe('the production close over a real store', () => {
     ...{ handle, roleLabel: privilege, privilege, tenantRef: 'org-a' },
     ...{ authKind: 'bearer', secret: `synthetic-credential-of-${handle}` },
   })
-  const cite = (line: number, role: string) => ({
+  const cite = (line: number) => ({
     ...{ path: 'src/keys.js', startLine: line, endLine: line },
-    role,
   })
   const CONVICTION: AttorneyInvocation = {
     kind: 'submitted',
     args: {
-      violationCase: 'The handler never checks the role.',
-      steelmanDefense: 'A guard may be mounted in front of it.',
-      platformGlobalAuthority: 'none',
-      executedBranchData: 'tenant_private_or_state_change',
-      executedBranchPolicy: 'restricted_or_bypassed',
-      restrictionBasis: 'same_entity_read_restricted',
-      requirementBasis: 'executable_production_code',
-      label: 'EXPLICIT_RESTRICTION_VIOLATED',
-      citations: [cite(1, 'unguarded_path'), cite(2, 'restriction')],
+      reasoning: 'The handler never checks the role.',
+      confidence: 'high',
+      citations: [cite(1), cite(2)],
     },
   }
   const CONFIG = '/api/billing/config'

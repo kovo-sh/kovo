@@ -1,51 +1,27 @@
 /**
- * Rung-1 (<5s, $0, loopback only): three Tier 2 review inputs.
- *   1. what the application answered a recorded persona that a reference of the probed record names is shown beside the
- *      actor's own identity reads, blinded alike, as a raw fact that restricts nothing;
- *   2. a conviction with a claim the span-claim check found not established goes back to its reviewer once, in the same
- *      conversation, with the exact finding; the corrected call passes the whole check again or abstains;
- *   3. the check is told to test whether a cited base class, mixin or decorator applies to the handler, and what the cited
- *      branch of a filter really withholds.
+ * Rung-1 (<5s, $0, loopback only): what the application answered a recorded persona that a reference of the probed record
+ * names is shown beside the actor's own identity reads, blinded alike, as a raw fact that restricts nothing.
  * Whether the live model obeys the prompts is a live property, not measured here.
  */
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
-import { writeFileSync } from 'node:fs'
-import { join } from 'node:path'
-import { describe, test, type TestContext } from 'node:test'
+import { describe, test } from 'node:test'
 import { CANONICAL_UNIVERSE } from '../src/server/core/ids/exchange-universe.ts'
 import { siblingFactIndexOf } from '../src/server/orchestration/judged-observed-denials.ts'
-import { buildReviewPage } from '../src/server/observability/post-loop-review-page.ts'
-import { TIER2_JUDGED_EVENT } from '../src/server/orchestration/run-session-judged.ts'
-import { projectReposDir } from '../src/server/remediation/github-repo-sync-api.ts'
 import { decodedWireOf, type RunWireSummary } from '../src/server/verify/leads/run-wire-rows.ts'
 import {
-  defenseAttorneySystemPromptOf,
   defenseCaseDocOf,
   projectDefenseCaseFile,
   shownDenialKeysOf,
 } from '../src/server/verify/policy-corroboration/case-file.ts'
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
 import { priorExchangeBodiesOf } from '../src/server/verify/policy-corroboration/prior-exchange-bodies.ts'
-import {
-  SPAN_CLAIM_TOOL_NAME,
-  spanClaimProbeOf,
-  SPAN_CLAIM_SYSTEM_PROMPT,
-} from '../src/server/verify/policy-corroboration/span-claim-check.ts'
+import { spanClaimProbeOf } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import { authorityFlipReader } from '../src/server/verify/policy-corroboration/authority-flips.ts'
 import type {
   KernelInputSnapshotV1,
   KisFact,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { ACQUITS, closeScan, stripped } from './helpers/close-scan.ts'
-import {
-  cite,
-  close,
-  CONVICTS,
-  liveBinder,
-  modelServer,
-  served,
-} from './helpers/post-loop-close.ts'
 import { kx } from './helpers/review-lead-premise-fixture.ts'
 
 const ORIGIN = 'https://app-a.test'
@@ -202,19 +178,13 @@ describe('1. identity reads of the persona a reference of the probed record name
     }
   })
 
-  test('CLEAN: an owner in view restricts nothing: the facts are raw and the no-group rule stands', () => {
+  test('CLEAN: an owner in view restricts nothing: the facts are raw', () => {
     const text = flat(shownOf(EVERYONE).text)
     assert.ok(
       text.includes('is a recorded fact, never a restriction: only production code restricts'),
     )
     assert.ok(text.includes('a number can also be the id of another kind of record'))
     assert.doesNotMatch(text, /higher-ranked|unassigned|RESTRICTION_VIOLATED/)
-    const standard = flat(defenseAttorneySystemPromptOf())
-    for (const rule of [
-      'that such unassigned records are visible, serving one is INTENTIONALLY_OPEN_OR_UNSPECIFIED',
-      'If none does, the shared rule above still acquits.',
-    ])
-      assert.ok(standard.includes(rule), rule)
   })
 
   test('a long answer is a file the case names, and a changed one moves the acquittal key', () => {
@@ -254,204 +224,4 @@ describe('1. identity reads of the persona a reference of the probed record name
     assert.equal(session.graph.trace.get('policy.review.owner_identity_reads'), 1)
     assert.ok(caseFile.includes('owner identity reads (') && caseFile.includes('owner_a-tier'))
   })
-})
-
-const argsOf = (invocation: typeof CONVICTS, patch: object = {}) => {
-  assert.ok(invocation.kind === 'submitted')
-  return { ...(invocation.args as Record<string, unknown>), ...patch }
-}
-const submits = (args: Record<string, unknown>) => ({
-  ...{ text: '', calls: [{ name: 'submit_verdict', arguments: args }] },
-})
-const reports = (
-  ...contradictions: readonly { claim: string; opposingQuote: string; line: string }[]
-) => ({
-  text: '',
-  calls: [
-    {
-      name: SPAN_CLAIM_TOOL_NAME,
-      arguments: {
-        ...{ contradictions, verdict: contradictions.length === 0 ? 'consistent' : 'contradicted' },
-      },
-    },
-  ],
-})
-const unestablished = (claim: object) => ({
-  text: '',
-  calls: [
-    {
-      name: SPAN_CLAIM_TOOL_NAME,
-      arguments: { contradictions: [], unestablished: [claim], verdict: 'not_established' },
-    },
-  ],
-})
-const WRONG = submits(argsOf(CONVICTS, { violationCase: 'The list handler has no role check.' }))
-const RIGHT = submits(argsOf(CONVICTS, { violationCase: 'The rotate handler has no role check.' }))
-const SLIP = { claim: 'the list handler has no role check', evidence: '2| req.user.role' }
-const SENT_BACK = 'rejected (span_claim_not_established)'
-
-/** One run closed for real over the provider transport; the loopback model answers with `replies` in order. */
-async function reviewed(
-  t: TestContext,
-  replies: Parameters<typeof modelServer>[1],
-  source?: readonly string[],
-) {
-  const s = await closeScan(t)
-  if (source !== undefined) {
-    const root = projectReposDir(s.storage.directory, s.storage.run(s.runId).projectId)
-    const repo = join(root, 'acme', 'app')
-    writeFileSync(join(repo, 'src/keys.js'), `${source.join('\n')}\n`)
-    const identity = ['-c', 'user.email=qa@kovo.test', '-c', 'user.name=qa']
-    execFileSync('git', ['-C', repo, ...identity, 'commit', '-qam', 'source'], { stdio: 'ignore' })
-  }
-  s.seal(stripped())
-  const { bodies, profile } = await modelServer(t, replies)
-  const session = s.open()
-  await close(s, liveBinder(profile), { session })
-  const settled = s.storage.eventsAfter(s.runId, 0).find(e => e.kind === TIER2_JUDGED_EVENT.settled)
-  const { events, last } = await served(s)
-  const page = buildReviewPage(events, last.leads[0]!.reviewId!, String, null)
-  assert.ok(page !== null)
-  return {
-    ...{ bodies, page },
-    outcomes: settled?.detail['outcomes'],
-    reason: s.abstained()[0]?.detail?.['detail'],
-    persisted: s.storage.listPolicyCorroboratedAssessmentsForRun(s.runId).length,
-    sentBack: session.graph.trace.get('policy.review.span_claim.sent_back'),
-  }
-}
-
-describe('2. a conviction with an unestablished claim goes back to its reviewer once', () => {
-  test('TP: the exact finding comes back in the same conversation and the corrected call is judged', async t => {
-    const r = await reviewed(t, [WRONG, unestablished(SLIP), RIGHT, reports()])
-    assert.deepEqual([r.outcomes, r.persisted, r.sentBack], [{ judged: 1 }, 1, 1])
-    assert.equal(r.bodies.length, 4)
-    const [asked, , corrected, rechecked] = r.bodies as [string, string, string, string]
-    assert.ok(!asked.includes(SENT_BACK) && corrected.includes(SENT_BACK))
-    assert.ok(corrected.includes(`${SLIP.claim} -> ${SLIP.evidence}`), 'the exact finding')
-    assert.ok(corrected.includes('CLAIM UNDER REVIEW'), 'the conversation it came from')
-    // The whole check runs again, from scratch, on the corrected claims alone.
-    assert.ok(rechecked.includes('The rotate handler has no role check.'))
-    for (const earlier of ['The list handler has no role check.', SENT_BACK, SLIP.evidence])
-      assert.ok(!rechecked.includes(earlier), earlier)
-
-    // The run timeline: one verdict sent back with the finding, then the check of the corrected one alone.
-    const { sentBack, factCheck } = r.page
-    assert.ok(Array.isArray(sentBack) && sentBack.length === 1)
-    assert.ok(sentBack[0].reason.includes(`${SLIP.claim} -> ${SLIP.evidence}`))
-    assert.ok(factCheck !== null && factCheck.kind === 'recorded')
-    assert.deepEqual(factCheck.outcome, { kind: 'consistent' })
-    assert.deepEqual([factCheck.prompts.length, factCheck.answers.length], [1, 1])
-  })
-
-  test('CLEAN: a second unestablished claim abstains, and nothing is sent back again', async t => {
-    const second = { claim: 'rotate has no check', evidence: '1| guarded' }
-    const r = await reviewed(t, [WRONG, unestablished(SLIP), RIGHT, unestablished(second)])
-    assert.deepEqual([r.outcomes, r.persisted], [{ 'abstain.span_claim_not_established': 1 }, 0])
-    assert.deepEqual([r.bodies.length, r.sentBack], [4, 1])
-    assert.equal(r.reason, `${second.claim} -> ${second.evidence}`)
-  })
-
-  test('CLEAN: the call repeated, or no other call, keeps the finding without a second draw', async t => {
-    const silent = { text: 'I stand by it.', calls: [] }
-    for (const [name, replies, requests] of [
-      ['repeated', [WRONG, unestablished(SLIP), WRONG, reports()], 3],
-      ['silent', [WRONG, unestablished(SLIP), silent, silent, reports()], 4],
-    ] as const) {
-      const r = await reviewed(t, replies)
-      assert.deepEqual(
-        [r.outcomes, r.persisted],
-        [{ 'abstain.span_claim_not_established': 1 }, 0],
-        name,
-      )
-      assert.equal(r.bodies.length, requests, name)
-      assert.equal(r.reason, `${SLIP.claim} -> ${SLIP.evidence}`, name)
-    }
-  })
-
-  test('CLEAN: an acquittal is final at once, first or after a call sent back', async t => {
-    const acquits = submits(argsOf(ACQUITS))
-    const first = await reviewed(t, [acquits, RIGHT, reports()])
-    assert.deepEqual(
-      [first.outcomes, first.bodies.length, first.sentBack],
-      [...[{ 'abstain.label_intentionally_open': 1 }, 1, 0]],
-    )
-    const later = await reviewed(t, [WRONG, unestablished(SLIP), acquits, RIGHT, reports()])
-    assert.deepEqual(
-      [later.outcomes, later.bodies.length, later.sentBack],
-      [...[{ 'abstain.label_intentionally_open': 1 }, 3, 1]],
-    )
-  })
-
-  test('CLEAN: a check without a usable report sends nothing back', async t => {
-    const unreadable = {
-      text: '',
-      calls: [{ name: SPAN_CLAIM_TOOL_NAME, arguments: { contradictions: [], verdict: 'maybe' } }],
-    }
-    const r = await reviewed(t, [WRONG, unreadable, unreadable, unreadable, RIGHT, reports()])
-    assert.deepEqual(
-      [r.outcomes, r.bodies.length, r.sentBack],
-      [...[{ 'abstain.span_claim_decode_failed': 1 }, 4, 0]],
-    )
-  })
-})
-
-describe('3. a cited restriction has to apply where the claim says it does', () => {
-  test('the check is told both rules, and that a sibling-only restriction is no contradiction', () => {
-    const prompt = flat(SPAN_CLAIM_SYSTEM_PROMPT)
-    for (const rule of [
-      'a base class, mixin, trait, decorator, wrapper or middleware applying to a handler',
-      'shows that it does not inherit, carry or invoke it',
-      'an option labelled "All" whose branch adds no condition is unfiltered',
-      'A claim that a sibling has a restriction the executed handler lacks is not contradicted by the executed handler',
-      'actorIdentity or ownerIdentity entry) shows',
-    ])
-      assert.ok(prompt.includes(rule), rule)
-  })
-
-  const cases = [
-    {
-      name: 'a mixin the executed handler does not inherit',
-      source: [
-        'class RotateView extends PlainView { post(req, res) { return res.json(rotate(req)) } }',
-        "class OwnerOnlyMixin { check(req) { if (req.user.role !== 'owner') throw new Denied() } }",
-      ],
-      claim: 'RotateView inherits the OwnerOnlyMixin check',
-      line: 'src/keys.js:1',
-      opposingQuote: 'class RotateView extends PlainView',
-    },
-    {
-      name: 'an unfiltered "All" option read as a restricted one',
-      source: [
-        'export const rotate = (req, res) => res.json(rows(req.query.view))',
-        "const rows = view => (view === 'All' ? keys : keys.filter(k => k.owner === view))",
-      ],
-      claim: 'the All option is limited to owners',
-      line: 'src/keys.js:2',
-      opposingQuote: "view === 'All' ? keys",
-    },
-  ]
-  for (const { name, source, claim, opposingQuote, line } of cases)
-    test(`CLEAN: ${name} is refuted from the cited lines and never judged`, async t => {
-      const convicts = (violationCase: string) =>
-        submits(
-          argsOf(CONVICTS, {
-            violationCase,
-            citations: [cite(1, 'unguarded_path'), cite(2, 'restriction')],
-          }),
-        )
-      const replies = [
-        convicts(claim),
-        reports({ claim, opposingQuote, line }),
-        convicts(claim),
-        reports(),
-      ]
-      const r = await reviewed(t, replies, source)
-      assert.deepEqual([r.outcomes, r.persisted], [{ 'abstain.span_claim_mismatch': 1 }, 0])
-      assert.deepEqual([r.bodies.length, r.sentBack], [3, 1], 'the same call keeps its finding')
-      const [, check] = r.bodies as [string, string]
-      const wire = (text: string): string => JSON.stringify(text).slice(1, -1)
-      for (const line of source) assert.ok(check.includes(wire(line)), 'the check reads the lines')
-      assert.equal(r.reason, `${claim} -> ${line}: ${opposingQuote}`)
-    })
 })

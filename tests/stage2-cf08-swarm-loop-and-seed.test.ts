@@ -236,7 +236,7 @@ describe('(f) a board post that woke the Root never strands finish_scan', () => 
           command: "kovo-board lead items --route 'GET /items' 'answers every persona'",
         }
         if (turn === 0) return reply('', 'bash', lead)
-        // A prover slot is free, so the lead wakes the Root; the fact alone would not.
+        // A lead always wakes the Root, free slot or not; the fact alone would not.
         if (turn === 1)
           return reply('', 'bash', {
             command: 'kovo-board fact --basis source_only items half read',

@@ -17,6 +17,7 @@ import {
   type FieldRestrictionTarget,
 } from '../src/server/verify/coding-prove/prove-field-restriction-premises.ts'
 import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
+import { TEST_SOURCE_REPO } from './helpers/source-repo.ts'
 
 const OPENAPI = {
   openapi: '3.0.3',
@@ -156,7 +157,7 @@ describe('field-restriction premise verifier', () => {
           text: JSON.stringify(OPENAPI),
         },
       },
-      source: { kind: 'unavailable', reason: 'no repo' },
+      source: TEST_SOURCE_REPO,
     })
     assert.ok(r.kind === 'resolved' && r.premise.kind === 'schema_read_only')
     assert.equal(r.premise.file, 'https://app.test/openapi.json')
@@ -284,7 +285,7 @@ describe('field-restriction premise: concrete request media type', () => {
           text: JSON.stringify({ openapi: '3.0.3', ...root, paths: { '/settings': { post: op } } }),
         },
       },
-      source: { kind: 'unavailable', reason: 'no repo' },
+      source: TEST_SOURCE_REPO,
     })
   const resolveContent = (content: Json, mediaType: string, fieldPath?: string[]) =>
     resolveOp({ requestBody: { content } }, mediaType, fieldPath)

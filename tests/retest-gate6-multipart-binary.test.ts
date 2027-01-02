@@ -31,6 +31,8 @@ import { withEnv } from './helpers/with-env.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 import { openPrimedStore } from './helpers/store-template.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
+import { SOURCE_REPO_DIR } from './helpers/source-repo.ts'
+import { projectReposDir } from '../src/server/remediation/github-connector.ts'
 
 /** Never valid UTF-8, with a NUL and a CRLF inside: any text round trip changes it. */
 const OCTETS = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x00, 0xff, 0xfe, 0xc3, 0x28, 0x0a])
@@ -174,7 +176,7 @@ const replayRetest: Run = async (origin, grant, artifact) => {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-retest-upload-bytes-'))
   const storage = openPrimedStore(join(dir, 'data'))
   try {
-    const { runId } = await setupApprovedRun(storage, {
+    const { runId, projectId } = await setupApprovedRun(storage, {
       seeds: [origin],
       environment: 'local-lab',
     })
@@ -188,6 +190,7 @@ const replayRetest: Run = async (origin, grant, artifact) => {
       storage,
       runId,
       findingId,
+      reposDir: projectReposDir(storage.directory, projectId),
     }
     const out = await retestPersistedProveArtifact(params)
     assert.ok(out, 'artifact loaded')
@@ -209,7 +212,7 @@ function gate6Deps(grant: Grant, artifact: PersistedProveArtifact, counters: str
     broker: new SealedRunBroker({ rejectUnauthorized: false }),
     grant,
     artifact,
-    sanitizedRepoDir: null,
+    sanitizedRepoDir: SOURCE_REPO_DIR,
     onCounter: name => void counters.push(name),
   })
 }

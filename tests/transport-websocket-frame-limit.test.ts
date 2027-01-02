@@ -10,6 +10,7 @@ import type { AddressInfo, Server, Socket } from 'node:net'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 
 import { WebSocketSession } from '../src/server/boundary/transport/transport.ts'
+import { assertFailure, valueOf } from './helpers/result-arms.ts'
 
 const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
 const FRAME_LIMIT = /exceeds the session cap/
@@ -120,11 +121,11 @@ describe('WebSocketSession oversized-frame containment', () => {
       const { session, serverSocketClosed } = await connect({
         after: [oversizedHeader(), follow, follow, oversizedHeader()],
       })
-      await assert.rejects(session.nextMessage(2_000), FRAME_LIMIT)
+      assertFailure(await session.nextMessage(2_000), 'frame_protocol', FRAME_LIMIT)
       await serverSocketClosed
       assert.equal(session.isOpen, false)
       // Later receives keep rejecting with the same structured failure; nothing re-throws globally.
-      await assert.rejects(session.nextFrame(50), FRAME_LIMIT)
+      assertFailure(await session.nextFrame(50), 'frame_protocol', FRAME_LIMIT)
       await new Promise(resolve => setTimeout(resolve, 60))
       assert.deepEqual(uncaught, [])
     },
@@ -139,7 +140,7 @@ describe('WebSocketSession oversized-frame containment', () => {
         after: [Buffer.from('trailing'), Buffer.from('trailing')],
       })
       assert.equal(session.isOpen, false)
-      await assert.rejects(session.nextMessage(500), FRAME_LIMIT)
+      assertFailure(await session.nextMessage(500), 'frame_protocol', FRAME_LIMIT)
       await serverSocketClosed
       await new Promise(resolve => setTimeout(resolve, 60))
       assert.deepEqual(uncaught, [])
@@ -153,9 +154,9 @@ describe('WebSocketSession oversized-frame containment', () => {
       const { session, serverSocketClosed } = await connect({
         after: [Buffer.concat([textFrame('first'), oversizedHeader()]), Buffer.from('more')],
       })
-      const first = await session.nextMessage(2_000)
+      const first = valueOf(await session.nextMessage(2_000))
       assert.equal(first?.text, 'first')
-      await assert.rejects(session.nextMessage(2_000), FRAME_LIMIT)
+      assertFailure(await session.nextMessage(2_000), 'frame_protocol', FRAME_LIMIT)
       await serverSocketClosed
       assert.deepEqual(uncaught, [])
     },
@@ -169,7 +170,7 @@ describe('WebSocketSession oversized-frame containment', () => {
     test(`${name}: received is ${received}, code is ${code}`, TEST_OPTS, async () => {
       const { session } = await connect({ after: [Buffer.from(bytes)] })
       assert.equal(session.closeFrameReceived, false, 'nothing arrived yet')
-      assert.equal(await session.nextMessage(2_000), null)
+      assert.equal(valueOf(await session.nextMessage(2_000)), null)
       assert.equal(session.isOpen, false)
       assert.equal(session.closeFrameReceived, received)
       assert.deepEqual(session.closeInfo, { code, reason: null })
@@ -177,10 +178,10 @@ describe('WebSocketSession oversized-frame containment', () => {
 
   test('a TCP hangup without a close frame: none was received', TEST_OPTS, async () => {
     const { session, serverSocketClosed } = await connect({ after: [textFrame('last')] })
-    assert.equal((await session.nextMessage(2_000))?.text, 'last')
+    assert.equal(valueOf(await session.nextMessage(2_000))?.text, 'last')
     for (const socket of serverSockets) socket.destroy()
     await serverSocketClosed
-    assert.equal(await session.nextMessage(2_000), null)
+    assert.equal(valueOf(await session.nextMessage(2_000)), null)
     assert.equal(session.isOpen, false)
     assert.equal(session.closeFrameReceived, false)
     assert.deepEqual(session.closeInfo, { code: null, reason: null })

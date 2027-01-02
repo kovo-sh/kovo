@@ -10,14 +10,11 @@
  *   LANES      a 25-lead burst never opens more than `lanes` conversations at once.
  */
 import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
-import { SCRIPTED_SPAN_CLAIMS } from '../scripts/lib/scripted-span-claims.mts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, describe, test, type TestContext } from 'node:test'
-import { NOTHING_OMITTED } from '../src/server/verify/policy-corroboration/omitted-exchange-tools.ts'
-import type { SpanClaimFinding } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import type { SealedDbEffectFact } from '../src/server/core/ports/sealed-effect-witness.ts'
 import { listenDisposable } from '../src/server/runtime/disposable-handles.ts'
 import type { StoredVerificationLead } from '../src/server/storage/repos/verification-leads.ts'
@@ -34,7 +31,6 @@ import type { DefenseCaseDoc } from '../src/server/verify/policy-corroboration/c
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration/lexical-liveness.ts'
 import type { PinnedRepo } from '../src/server/verify/policy-corroboration/span-attestor.ts'
-import { decodeSubmitVerdict } from '../src/server/verify/policy-corroboration/submit-verdict.ts'
 import {
   thinWireEffectOf,
   type SealedEffectSource,
@@ -44,13 +40,8 @@ import {
   type SealedEffectCase,
 } from '../src/server/verify/policy-corroboration/unified-intake.ts'
 import {
-  basisConvicts,
-  RESTRICTION_BASES,
-} from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
-import { createVerdictSubmissions } from '../src/server/verify/policy-corroboration/verdict-submissions.ts'
-import {
-  DEFENSE_ATTORNEY_LABELS,
-  type LabelPermutation,
+  VERDICT_CONFIDENCES,
+  type ConfidenceOrder,
 } from '../src/server/verify/policy-corroboration/verdict.ts'
 import {
   readKernelInputSnapshot,
@@ -66,13 +57,7 @@ import {
   loadG4WriteDecoys,
   stageAppRepo,
 } from './fixtures/c111-open-by-design/g4-corpus.mts'
-import {
-  bothRoles,
-  offerOf,
-  SENSOR_SAW_MUTATION,
-  WIRE_ONLY,
-  NO_SOURCE_FACTS,
-} from './helpers/review-offer.ts'
+import { SENSOR_SAW_MUTATION, WIRE_ONLY, NO_SOURCE_FACTS } from './helpers/review-offer.ts'
 import {
   createSeamScanRuntimeOnHost,
   createSeamScanSharedHost,
@@ -83,7 +68,7 @@ import { withPeerRefusal } from './helpers/witnessed-read.ts'
 import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 import { leadWitness, leadWitnessesOf } from './helpers/lead-witness.ts'
 
-const LABELS: LabelPermutation = [...DEFENSE_ATTORNEY_LABELS]
+const LABELS: ConfidenceOrder = [...VERDICT_CONFIDENCES]
 const OWNER = 'owner-token-7c1e90ab42'
 const MEMBER = 'member-token-3f5d28c6e1'
 
@@ -402,7 +387,7 @@ function caseOf(lead: StoredVerificationLead, snapshot: KernelInputSnapshotV1): 
 }
 
 test('blindness: a sentinel in every withheld lead and capsule field leaves prompt, case and schema byte-identical', () => {
-  const call = { leadId: 'lead', labels: LABELS } as const
+  const call = { leadId: 'lead', confidenceOrder: LABELS } as const
   let compared = 0
   for (const c of [...loadG4Cases(), ...loadG4WriteDecoys()]) {
     const sealed = g4SnapshotOf(c)
@@ -532,7 +517,7 @@ test('blindness: a case carrying any prior judgment does not typecheck', () => {
   const acquittal: SealedEffectCase = { ...blind, verifierAcquittal: 'x' }
   const brief = briefOfCase(blind, {
     leadId: c.id,
-    labels: DEFENSE_ATTORNEY_LABELS,
+    confidenceOrder: VERDICT_CONFIDENCES,
   })
   // @ts-expect-error and the brief built from the case is closed the same way
   const briefed: AttorneyBrief = { ...brief, verifierSummary: 'x' }
@@ -546,115 +531,11 @@ test('blindness: a case carrying any prior judgment does not typecheck', () => {
 // ------------------------------------------------------------------------------------------------
 
 const conviction = (over: Record<string, unknown> = {}) => ({
-  violationCase: 'The update requires an admin; this delete of the whole record checks nothing.',
-  steelmanDefense: 'Members may be meant to delete items.',
-  platformGlobalAuthority: 'none',
-  executedBranchData: 'tenant_private_or_state_change',
-  executedBranchPolicy: 'restricted_or_bypassed',
-  restrictionBasis: 'same_entity_same_operation_restricted',
-  requirementBasis: 'executable_production_code',
-  label: 'EXPLICIT_RESTRICTION_VIOLATED',
-  citations: bothRoles({ path: 'src/items.js', startLine: 1, endLine: 2 }),
+  reasoning: 'The update requires an admin; this delete of the whole record checks nothing.',
+  confidence: 'high',
+  citations: [{ path: 'src/items.js', startLine: 1, endLine: 2 }],
   ...over,
 })
-
-describe('write-side guard basis', () => {
-  const WRITE = offerOf(LABELS)
-  const READ = offerOf(LABELS, {
-    operation: { kind: 'decoded', effect: 'read' },
-    effectPlane: 'state',
-    gatedCredential: 'none',
-    acquittalObligation: 'operation_grant',
-    conflictingDenials: [],
-  })
-  const reasonOf = (args: object, offer = WRITE): string => {
-    const r = decodeSubmitVerdict(args, offer)
-    return r.kind === 'parsed' ? 'parsed' : r.reason
-  }
-
-  test('the host truth table: a write restriction convicts a write, never a read the host decoded', () => {
-    const convicting = (effect: 'read' | 'write') =>
-      RESTRICTION_BASES.filter(b =>
-        basisConvicts(b, {
-          operation: { kind: 'decoded', effect },
-          effectPlane: 'state',
-          gatedCredential: 'none',
-        }),
-      )
-    assert.deepEqual(convicting('read'), [
-      'same_entity_read_restricted',
-      'cross_principal_auth_material',
-    ])
-    assert.deepEqual(convicting('write'), [
-      'same_entity_read_restricted',
-      'same_entity_same_operation_restricted',
-      'cross_principal_auth_material',
-      'self_privilege_elevation',
-    ])
-    assert.equal(reasonOf(conviction()), 'parsed')
-    assert.equal(reasonOf(conviction(), READ), 'restriction_basis_not_offered')
-    for (const basis of RESTRICTION_BASES.filter(
-      b =>
-        !basisConvicts(b, {
-          operation: { kind: 'decoded', effect: 'write' },
-          effectPlane: 'state',
-          gatedCredential: 'none',
-        }),
-    ))
-      assert.equal(
-        reasonOf(conviction({ restrictionBasis: basis })),
-        basis === 'unescaped_stored_sink' || basis === 'shipped_source_credential'
-          ? 'restriction_basis_not_offered'
-          : 'restriction_contradicts_restriction_basis',
-        basis,
-      )
-  })
-
-  test('a conviction cites both sides, on executable code; no fact offers not_applicable', () => {
-    const [unguarded, restriction] = conviction().citations
-    for (const citations of [[unguarded], [restriction]])
-      assert.equal(reasonOf(conviction({ citations })), 'missing_citation_role')
-    assert.equal(
-      reasonOf(conviction({ requirementBasis: 'non_executable_text_only' })),
-      'restriction_contradicts_requirement_basis',
-    )
-    for (const [key, reason] of [
-      ['platformGlobalAuthority', 'platform_global_authority_not_offered'],
-      ['executedBranchData', 'executed_branch_data_not_offered'],
-      ['executedBranchPolicy', 'executed_branch_policy_not_offered'],
-      ['restrictionBasis', 'restriction_basis_not_offered'],
-      ['requirementBasis', 'requirement_basis_not_offered'],
-    ] as const)
-      assert.equal(reasonOf(conviction({ [key]: 'not_applicable' })), reason, key)
-  })
-
-  test('a decoy trap is sticky: once admitted, the same conviction never passes under another basis', () => {
-    const brief: AttorneyBrief = {
-      leadId: 'lead',
-      system: '',
-      caseFile: '',
-      priorBodies: [],
-      ...NOTHING_OMITTED,
-      verdictTool: { name: 'submit_verdict', description: '', parameters: {} },
-      ...WRITE,
-    }
-    // The admission settles the conversation before any citation is read, so no repository is ever opened.
-    const source = { repo: {} as PinnedRepo, liveness: LEXICAL_SPAN_LIVENESS }
-    for (const trap of ['narrower_dedicated_surface', 'other_operation_kind_only']) {
-      const submissions = createVerdictSubmissions(brief, source)
-      const first = submissions.submit(1, JSON.stringify(conviction({ restrictionBasis: trap })))
-      assert.ok(first.kind === 'rejected', trap)
-      assert.match(first.toolResult, /That fact stands for this review/)
-      const second = submissions.submit(1, JSON.stringify(conviction()))
-      assert.ok(second.kind === 'accepted' && second.invocation.kind === 'no_verdict', trap)
-      assert.match(second.invocation.detail, /^sticky_contradiction: /)
-    }
-  })
-})
-
-// ------------------------------------------------------------------------------------------------
-// The production pass: routing, span-claim reasons, lanes
-// ------------------------------------------------------------------------------------------------
 
 const scratch = mkdtempSync(join(tmpdir(), 'kovo-c1-w1-'))
 after(() => rmSync(scratch, { recursive: true, force: true }))
@@ -695,18 +576,17 @@ test('the pass: a served-only write is never argued; a sensor-attested one settl
   const snapshot = g4SnapshotOf(violation)
   const lead = leadOf(violation.id, snapshot)
   const repo = await stageAppRepo(violation.app, scratch)
-  const citations = violation.truthCitations.flatMap(bothRoles)
-  const attorney = (finding: SpanClaimFinding['kind']): AttorneyPort => ({
+  const citations = violation.truthCitations
+  const attorney: AttorneyPort = {
     argue: async () => ({ kind: 'submitted', args: conviction({ citations }) }),
-    spanClaims: { verify: async () => ({ kind: finding, detail: 'why' }) },
-  })
-  const served = await passOver(repo, [lead], snapshot, attorney('consistent'))
+  }
+  const served = await passOver(repo, [lead], snapshot, attorney)
   assert.equal(served.summary.argued, 0)
   assert.deepEqual([served.summary.judged, served.recorded], [0, []])
   assert.deepEqual(served.summary.outcomes, { 'source_excluded.unwitnessed_source_only': 1 })
 
   const effects = SENSOR_SAW_MUTATION
-  const attested = await passOver(repo, [lead], snapshot, attorney('consistent'), { effects })
+  const attested = await passOver(repo, [lead], snapshot, attorney, { effects })
   assert.deepEqual(attested.recorded, [lead.id])
   assert.deepEqual(attested.summary.effects, {
     state_delta: 1,
@@ -720,18 +600,6 @@ test('the pass: a served-only write is never argued; a sensor-attested one settl
     opaque_bytes: 0,
     sealed_delivery: 0,
   })
-
-  for (const [finding, reason] of [
-    ['contradicted', 'span_claim_mismatch'],
-    ['not_established', 'span_claim_not_established'],
-    ['decode_failed', 'span_claim_decode_failed'],
-  ] as const) {
-    const { summary, recorded } = await passOver(repo, [lead], snapshot, attorney(finding), {
-      effects,
-    })
-    assert.equal(summary.abstentions[0]?.assessment.reason, reason)
-    assert.deepEqual(recorded, [])
-  }
 })
 
 test('lanes: 25 live-effect leads never open more than 4 conversations, all are argued, and the wall leaves the rest', async () => {
@@ -754,12 +622,10 @@ test('lanes: 25 live-effect leads never open more than 4 conversations, all are 
         return {
           kind: 'submitted',
           args: conviction({
-            restrictionBasis: 'narrower_dedicated_surface',
-            label: 'INTENTIONALLY_OPEN_OR_UNSPECIFIED',
+            confidence: 'open',
           }),
         }
       },
-      spanClaims: SCRIPTED_SPAN_CLAIMS,
     }
   }
   const effects = SENSOR_SAW_MUTATION

@@ -3,6 +3,7 @@
  * (503, 429) costs the pass its backoff, never the review. Only stalls and broken streams spend the bounded re-sends
  * (`p64-5-tier2-fact-check-timeouts.test.ts` pins the stall bound itself).
  */
+import { checkLive, DISCLAIMED, DISCLAIMS } from './helpers/disclaimer-review.ts'
 import assert from 'node:assert/strict'
 import { rmSync } from 'node:fs'
 import { after, describe, test, type TestContext } from 'node:test'
@@ -14,8 +15,8 @@ import { TIER2_JUDGED_EVENT } from '../src/server/orchestration/run-session-judg
 import { disposeRunScope } from '../src/server/run-disposers.ts'
 import { defaultMaxTransportRetries } from '../src/server/runtime/llm/provider-core-options.ts'
 import { SPAN_CLAIM_TOOL_NAME } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
-import { closeScan, stripped } from './helpers/close-scan.ts'
-import { close, CONVICTS, liveBinder, modelServer, SHELL } from './helpers/post-loop-close.ts'
+import { ACQUITS, closeScan, stripped } from './helpers/close-scan.ts'
+import { close, liveBinder, modelServer, SHELL } from './helpers/post-loop-close.ts'
 import { storeScratchDir } from './helpers/store-scratch-root.ts'
 import { openPrimedStore } from './helpers/store-template.ts'
 import { withEnv } from './helpers/with-env.ts'
@@ -36,16 +37,11 @@ after(() => env[Symbol.dispose]())
 const REFUSALS = defaultMaxTransportRetries + 3
 
 describe('the live reviewer over a lone profile with a short outage', () => {
-  const { args } = CONVICTS as { args: Record<string, unknown> }
+  assert.ok(ACQUITS.kind === 'submitted')
+  const args = ACQUITS.args as Record<string, unknown>
   const REPLIES = [
     { text: '', calls: [SHELL] },
     { text: '', calls: [{ name: 'submit_verdict', arguments: args }] },
-    {
-      text: '',
-      calls: [
-        { name: SPAN_CLAIM_TOOL_NAME, arguments: { contradictions: [], verdict: 'consistent' } },
-      ],
-    },
   ]
   /** The backoff between re-sends, at a hundredth of its length. */
   const runtime: HostRuntime = {
@@ -53,27 +49,33 @@ describe('the live reviewer over a lone profile with a short outage', () => {
     sleep: (ms, signal) => liveHostRuntime.sleep(ms / 100, signal),
   }
 
-  for (const [name, status, from] of [
-    ['503s in the middle of the conversation', 503, 1],
-    ['429s without Retry-After at the span-claim check', 429, 2],
-  ] as const)
-    test(`${name}: the lead is still judged`, async t => {
-      const { bodies, profile } = await modelServer(t, REPLIES, request =>
-        request >= from && request < from + REFUSALS ? status : null,
-      )
-      const s = await closeScan(t)
-      s.seal(stripped())
-      const opened = s.open()
-      const session = Object.create(opened, {
-        graph: { value: Object.create(opened.graph, { runtime: { value: runtime } }) },
-      }) as typeof opened
-      await close(s, liveBinder(profile), { session })
-      const end = s.storage
-        .eventsAfter(s.runId, 0)
-        .find(e => e.kind === TIER2_JUDGED_EVENT.settled || e.kind === TIER2_JUDGED_EVENT.failed)
-      assert.deepEqual(end?.detail['outcomes'], { judged: 1 })
-      assert.equal(bodies.length, REPLIES.length + REFUSALS)
-    })
+  test('503s in the middle of the conversation: the lead is still reviewed', async t => {
+    const { bodies, profile } = await modelServer(t, REPLIES, request =>
+      request >= 1 && request < 1 + REFUSALS ? 503 : null,
+    )
+    const s = await closeScan(t)
+    s.seal(stripped())
+    const opened = s.open()
+    const session = Object.create(opened, {
+      graph: { value: Object.create(opened.graph, { runtime: { value: runtime } }) },
+    }) as typeof opened
+    await close(s, liveBinder(profile), { session })
+    const end = s.storage
+      .eventsAfter(s.runId, 0)
+      .find(e => e.kind === TIER2_JUDGED_EVENT.settled || e.kind === TIER2_JUDGED_EVENT.failed)
+    assert.deepEqual(end?.detail['outcomes'], { 'abstain.label_intentionally_open': 1 })
+    assert.equal(bodies.length, REPLIES.length + REFUSALS)
+  })
+
+  test('429s without Retry-After at the span-claim check: the claim is still checked', async t => {
+    const report = { text: '', calls: [{ name: SPAN_CLAIM_TOOL_NAME, arguments: DISCLAIMS }] }
+    const { bodies, profile } = await modelServer(t, [report], request =>
+      request < REFUSALS ? 429 : null,
+    )
+    const s = await closeScan(t)
+    assert.deepEqual(await checkLive(s, profile, { runtime }), DISCLAIMED)
+    assert.equal(bodies.length, 1 + REFUSALS)
+  })
 })
 
 describe('what spends the bounded re-sends of a lone profile', () => {

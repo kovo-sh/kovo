@@ -1032,7 +1032,7 @@ function scanServer(
     runData: () => {
       polls += 1
       if (!scoped) {
-        if (polls === 1) return { ...runPayload({ status: 'running', phase: 'discovery' }), subdomainDiscoveryPending: true }
+        if (polls === 1) return runPayload({ status: 'running', phase: 'discovery' })
         const p = runPayload({ status: 'waiting', phase: 'review' })
         p.run.candidates = [
           { id: ASSET_ID, origin: 'http://target-web:3000', thirdParty: false },

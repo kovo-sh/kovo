@@ -226,7 +226,7 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       'graphqlRefusedPersonas?, actedBasis: {kind}, redirectLocations, ' +
       'proveAttempts, proberOwnerPairs: [{prober, attestedOwner}], ' +
       "servedOwners: [{prober, owner: {kind: 'attested', persona} | {kind: 'unattested'}}], outstandingProofFamilies, untriedProofFamilies, " +
-      "accessOpen?: [{persona, reason: 'unjudged'|'refusal_recorded'|'anonymous_untested'}], " +
+      "accessOpen?: [{persona, reason: 'unjudged'|'refusal_recorded'|'anonymous_untested'}], handlers: ['path:line'], guardNotes, " +
       "params: {kind: 'undeclared'} | {kind: 'declared', unsent: {names: [{plane, name, sources}], unreadRequests}, " +
       'exploredOnly: [{plane, name, sources}], tested: [{plane, name, sources, testedBy: [oracle]}]}}], ' +
       'anchoredDirs, unvisitedDirs, declared_spec_ops, ' +

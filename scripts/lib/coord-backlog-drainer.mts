@@ -40,6 +40,8 @@ import {
 } from './coord-backlog-drainer-capacity.mts'
 import type { PoolTarget, ProbedNode } from './coord-backlog-drainer-capacity.mts'
 import { activeP0Streams, p0YieldSkip, type ActiveP0 } from './coord-backlog-drainer-p0-yield.mts'
+import { liveTicketStreams } from './coord-backlog-drainer-p0-yield.mts'
+import { qaInFlight, qaSerialSkip } from './coord-backlog-drainer-qa-serial.mts'
 import {
   readRecallSprintLock,
   sprintLockSkip,
@@ -115,6 +117,8 @@ interface FleetState {
   pool: LeaseSnapshot
   /** Unlanded P0 streams that p1/p2/p3 rows yield to (coord-backlog-drainer-p0-yield.mts). */
   p0Streams: readonly ActiveP0[]
+  /** QA-room tickets in work or waiting to land (coord-backlog-drainer-qa-serial.mts). */
+  qaInFlight: readonly string[]
   /** `<state>/recall-sprint-lock.json`: while active only P0 / recall / sprint-stream rows are pulled. */
   sprintLock: RecallSprintLock
   /** Shared cross-bot subsystem locks and this drainer's holder identity in them. */
@@ -244,6 +248,7 @@ export function readDrainerFleet(
   env: Env,
   waves: readonly StartingWave[] = [],
   repoDir: string,
+  startedThisTick: ReadonlySet<string> = new Set(),
 ): FleetState {
   if (shouldRelayDispatchToHost(env))
     throw new Error('run the backlog drainer on the dispatcher host')
@@ -268,7 +273,7 @@ export function readDrainerFleet(
   // The typed ticket surface omits the claim fields; merge-queue-daemon `--status` feeds the same raw rows.
   const held = heldBranches(queueDoc)
   const { stalled, reasons } = collectTrainStall(repoDir, tickets.map(stallEntry), held)
-  const liveStreams = new Set([...busyJobs, ...starting].flatMap(job => job.stream ?? []))
+  const liveOrStartingStreams = new Set([...busyJobs, ...starting].flatMap(job => job.stream ?? []))
   return {
     red,
     trainStall: { stalled, reasons },
@@ -277,7 +282,12 @@ export function readDrainerFleet(
     starting,
     unleased: starting.filter(job => !leased.has(key(job))),
     pool,
-    p0Streams: activeP0Streams(backlog, tickets, liveStreams),
+    p0Streams: activeP0Streams(backlog, tickets, liveOrStartingStreams),
+    qaInFlight: qaInFlight(
+      backlog,
+      new Set([...liveOrStartingStreams, ...startedThisTick]),
+      liveTicketStreams(tickets),
+    ),
     sprintLock: readRecallSprintLock(paths.stateDir),
     subsystemLocks: drainerLocks(env, CLAIMED_BY),
   }
@@ -406,6 +416,11 @@ export async function planWave(
     if (skip) skippedBriefLint.push(skip)
     return skip === null
   }
+  const qaClear = (item: BacklogItem) => {
+    const skip = qaSerialSkip(item, fleet.qaInFlight)
+    if (skip) skippedBriefLint.push(skip)
+    return skip === null
+  }
   const sprintClear = (item: BacklogItem) => {
     const skip = sprintLockSkip(item, fleet.sprintLock)
     if (skip) skippedBriefLint.push(skip)
@@ -456,6 +471,7 @@ export async function planWave(
       waves.has(item.id) ||
       !sprintClear(item) ||
       !free(item) ||
+      !qaClear(item) ||
       !p0Clear(item) ||
       !subsystemClear(item) ||
       !patchClear(item) ||

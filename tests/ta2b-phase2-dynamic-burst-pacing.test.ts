@@ -15,7 +15,6 @@ import { join } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
 import { storedLeadOf } from '../src/server/verify/leads/stored-lead-projection.ts'
 import { servedOnlyCapsule } from '../scripts/lib/g4-source-only.mts'
-import { SCRIPTED_SPAN_CLAIMS } from '../scripts/lib/scripted-span-claims.mts'
 import { prepareCalls, serverResponseSink, writeSseReply } from '../scripts/lib/synth-llm/wire.ts'
 import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
 import { TIER2_JUDGED_EVENT } from '../src/server/orchestration/run-session-judged.ts'
@@ -219,7 +218,6 @@ async function runPass(
     effects: WIRE_ONLY,
     source: NO_SOURCE_FACTS,
     attorney: {
-      spanClaims: SCRIPTED_SPAN_CLAIMS,
       argue: async ({ leadId }) => {
         events.push(`open ${leadId}`)
         try {

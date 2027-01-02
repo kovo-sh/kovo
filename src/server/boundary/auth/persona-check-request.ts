@@ -7,7 +7,7 @@ import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type { PersonaCheckRequest } from '../custody/persona-sign-in-check.ts'
 import type { BrokerExchangeResult } from '../transport/broker.ts'
 import type { CapturedResponseBody } from '../transport/broker-response-custody.ts'
-import { namedValues, readRecord } from '../transport/persona-self-principal.ts'
+import { namedValues, namesRecord, readRecord } from '../transport/persona-self-principal.ts'
 import { normalizeVerifyPath } from './session-liveness.ts'
 
 /** What the caller named: a path to open, or a request to send; `undefined` when it named neither. */
@@ -80,7 +80,7 @@ export function accountKeysOf(
   const asked = request.method === 'GET' ? page : `POST ${page}\0${request.body}`
   return [
     ...(credential !== undefined && credential !== 'anon' ? [`credential:${credential}`] : []),
-    ...(record !== null && !named.has(record.id)
+    ...(record !== null && !namesRecord(named, record)
       ? [`user:${createHash('sha256').update(`${asked}\0${record.id}`).digest('hex')}`]
       : []),
   ]

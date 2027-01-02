@@ -1,7 +1,7 @@
 /**
  * Signed-URL handler witness custody: the white-box handler witness (`handlerFile`, `handlerSymbol`,
  * `missingSizeBoundInSource`, `allowedBuckets`) is host-attested over the mounted repo, never relayed from script args.
- * A fabricated handler, script-chosen buckets, or a black-box run (no repo) never confirms; a real handler in the
+ * A fabricated handler or script-chosen buckets never confirm; a real handler in the
  * mounted repo still confirms (clean twin, 0 FN). Runs through `createSeamScanRuntime` -> prove host -> kernel.
  */
 import assert from 'node:assert/strict'
@@ -17,6 +17,7 @@ import {
   createSignedUrlHandlerRepo,
   SIGNED_URL_HANDLER_REF,
 } from './helpers/signed-url-handler-repo.ts'
+import { SOURCE_REPO_DIR } from './helpers/source-repo.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -130,7 +131,7 @@ describe('signed_url_upload_policy: handler witness is host-attested', () => {
 })
 
 describe('signed_url_upload_policy: Gate-6 zero-LLM retest attests over the lab workspace (mode parity)', () => {
-  const retestWith = async (t: TestContext, sanitizedRepoDir: string | null) => {
+  const retestWith = async (t: TestContext, sanitizedRepoDir: string) => {
     const origin = await startMintServer('uploads-bucket')
     const artifact = buildPersistedProveArtifact({
       proof: {
@@ -169,10 +170,10 @@ describe('signed_url_upload_policy: Gate-6 zero-LLM retest attests over the lab 
     assert.equal(res.verdict, 'reproduced', JSON.stringify(res))
   })
 
-  it('no lab workspace fails closed (inconclusive, never a false fixed)', async t => {
-    const res = await retestWith(t, null)
+  it('a lab workspace without the handler fails closed (inconclusive, never a false fixed)', async t => {
+    const res = await retestWith(t, SOURCE_REPO_DIR)
     assert.equal(res.verdict, 'inconclusive', JSON.stringify(res))
     assert.equal(res.settled?.failedStage, 'signed_url_handler_unattested')
-    assert.match(res.settled?.hint ?? '', /no_source_repo:gate6_lab_no_sanitized_repo/)
+    assert.match(res.settled?.hint ?? '', /handler_file_unreadable/)
   })
 })

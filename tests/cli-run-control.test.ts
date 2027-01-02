@@ -1,13 +1,12 @@
 /**
  * Controlling a run from the CLI (hermetic: loopback fake Web-RPC server, temp dirs):
- *   - `kovo scan` stops waiting with `needs_human` (exit 3) the moment the run holds on a step approval or a spent
- *     budget, relaying the approval text (the user decides it in the dashboard) and naming the exact next commands;
+ *   - `kovo scan` stops waiting with `needs_human` (exit 3) the moment the run holds on a spent budget, naming
+ *     the exact next commands, and leaves the held run waiting;
  *   - `kovo scan` answers at its next look about a run that was stopped, failed or paused before its scope was approved;
  *   - `kovo runs stop|pause|resume|budget` drive the lifecycle and `raise_budget` commands;
  *   - the first scan of a project names its budget: an agent that gives none gets a question, and nothing starts;
  *   - every answer about a scan at work says that only `kovo runs stop` ends it, also the one of a wait that is cut off;
- *   - `kovo runs inspect` reports the hold, the pending approvals, the requests Kovo approved itself and the next
- *     commands.
+ *   - `kovo runs inspect` reports the hold, the requests Kovo approved itself and the next commands.
  */
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -44,12 +43,10 @@ const approval = (id: string, extra: Record<string, unknown> = {}) => ({
   origin: ORIGIN,
   method: 'DELETE',
   pathAndQuery: '/api/items/7',
-  rationale: 'Check that user A cannot delete user B item 7.',
-  requestPreview: 'DELETE /api/items/7\nAuthorization: Bearer benignCanaryBearer123456',
   riskLevel: 'high',
   personaHandle: 'user-a',
-  status: 'pending',
-  expiresAt: NOW + 600_000,
+  status: 'approved',
+  decidedBy: 'auto-review:judge',
   ...extra,
 })
 
@@ -333,47 +330,11 @@ test('kovo runs stop ends the spending, and says so with what was found until th
   assert.ok(data.message.endsWith(link), data.message)
 })
 
-test('kovo scan stops at a pending approval with needs_human, the approval text and the exact commands', async t => {
-  const { repo, home } = labHome(t)
-  const fake = await fakeKovo(t, {
-    run: { phase: 'investigation', status: 'running' },
-    approvals: [approval(APPROVAL_A), approval(APPROVAL_B, { method: 'POST', status: 'approved' })],
-  })
-  const r = await cli(
-    [...SCAN, '--budget', 'standard', '--dir', home, '--url', fake.url, '--token', TOKEN, '--json'],
-    repo,
-  )
-  assert.equal(r.code, 3, r.stderr)
-  const env = JSON.parse(r.stdout)
-  assert.equal(env.command, 'scan')
-  assert.equal(env.status, 'needs_human')
-  assert.equal(env.data.hold.kind, 'awaiting_approval')
-  assert.deepEqual(
-    env.data.pendingApprovals.map((a: { id: string }) => a.id),
-    [APPROVAL_A],
-    'only pending rows count',
-  )
-  assert.match(env.data.message, /DELETE http:\/\/app\.test\/api\/items\/7 \(risk high\)/)
-  assert.match(
-    env.data.message,
-    /ask them to approve or deny it on the page of this run in the Kovo dashboard/,
-  )
-  assert.ok(!r.stdout.includes('benignCanaryBearer123456'), 'the request preview is redacted')
-  assert.deepEqual(commandsOf(env), [
-    `kovo wait ${RUN_ID} --json`,
-    `kovo runs stop ${RUN_ID} --json`,
-  ])
-  assert.ok(
-    !fake.commands().some(c => c.action === 'stop'),
-    'a held run is left waiting, never stopped',
-  )
-})
-
 test('kovo scan ends a budget-paused run with needs_human naming kovo runs budget --resume', async t => {
   const { repo, home } = labHome(t)
   const fake = await fakeKovo(t, {
     run: { phase: 'investigation', status: 'budget_paused', spentUsd: 25 },
-    approvals: [approval(APPROVAL_A)],
+    approvals: [],
   })
   const r = await cli(
     [...SCAN, '--budget', 'standard', '--dir', home, '--url', fake.url, '--token', TOKEN, '--json'],
@@ -387,6 +348,10 @@ test('kovo scan ends a budget-paused run with needs_human naming kovo runs budge
     `kovo runs budget ${RUN_ID} --budget-usd 50 --resume --json`,
     `kovo runs stop ${RUN_ID} --json`,
   ])
+  assert.ok(
+    !fake.commands().some(c => c.action === 'stop'),
+    'a held run is left waiting, never stopped',
+  )
 })
 
 test('kovo scan answers at its next look about a run that ended or was paused before its scope was approved', async t => {
@@ -452,22 +417,30 @@ test('kovo runs resume on a spent budget points at kovo runs budget instead of c
   assert.deepEqual(fake.commands(), [])
 })
 
-test('kovo runs inspect reports the hold, pending approvals and next commands', async t => {
-  const { call } = await runs(t, {
-    run: { phase: 'investigation', status: 'running' },
-    approvals: [approval(APPROVAL_A)],
-  })
+test('kovo runs inspect reports the hold and next commands', async t => {
+  const state: State = { run: { phase: 'investigation', status: 'paused' }, approvals: [] }
+  const { call } = await runs(t, state)
   const held = await call('inspect', RUN_ID)
   assert.equal(held.code, 0)
-  assert.equal(held.env.data.hold.kind, 'awaiting_approval')
-  assert.equal(held.env.data.pendingApprovals[0].id, APPROVAL_A)
+  assert.deepEqual(held.env.data.hold, { kind: 'paused' })
   assert.deepEqual(
     held.env.data.nextCommands.map((c: { command: string }) => c.command),
-    [`kovo wait ${RUN_ID}`, `kovo runs stop ${RUN_ID}`],
+    [`kovo runs resume ${RUN_ID}`, `kovo runs stop ${RUN_ID}`],
   )
   assert.deepEqual(held.env.data.autoApproved, [])
-  assert.ok(!('dashboardLink' in held.env.data), 'a run still at work gets no link')
+  assert.ok(!('dashboardLink' in held.env.data), 'a paused run gets no link')
   assert.doesNotMatch(held.env.data.message, /Open the full results|kovo login/)
+
+  state.run = { phase: 'investigation', status: 'running' }
+  const working = await call('inspect', RUN_ID)
+  assert.equal(working.code, 0)
+  assert.deepEqual(working.env.data.hold, { kind: 'none' })
+  assert.deepEqual(
+    working.env.data.nextCommands.map((c: { command: string }) => c.command),
+    [`kovo wait ${RUN_ID}`, `kovo runs stop ${RUN_ID}`],
+  )
+  assert.ok(!('dashboardLink' in working.env.data), 'a run still at work gets no link')
+  assert.doesNotMatch(working.env.data.message, /Open the full results|kovo login/)
 })
 
 test('kovo runs inspect lists the requests Kovo approved itself with decidedBy and risk', async t => {

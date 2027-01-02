@@ -44,7 +44,8 @@ export { neutralizeSecurityBriefText }
 /**
  * An open item kept out of every wave because its brief fails the dispatcher's brief lint (or, for an approved
  * wave-ledger job, because its lease touches kernel files its plan did not approve: reason `wave_plan: …`; for a
- * p1/p2/p3 row yielding to an unlanded P0 stream: reason `p0_yield: …`, left open for a later tick).
+ * p1/p2/p3 row yielding to an unlanded P0 stream: reason `p0_yield: …`, left open for a later tick; for a
+ * QA-room row whose turn has not come: reason `qa_hygiene_in_flight: …`, left open too).
  * Repeat-patch skips are reported apart from these (`RepeatPatchSkipped`).
  */
 export interface BriefLintSkip {

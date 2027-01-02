@@ -242,3 +242,29 @@ test('an oversized IndexedDB snapshot is refused and leaves the stored session a
   assert.equal(warnings()[0]?.type, 'custody.snapshot.budget_exceeded')
   assert.deepEqual(readPersonaCapture(path).capture, small)
 })
+
+test('a capture keeps a page fingerprint whatever its first digit is, and refuses one that is not hex', () => {
+  const capture = (authenticatedBodyFp: string) =>
+    decodeCapture({
+      ...{ v: 1, kind: 'browser_session', targetOrigin: APP },
+      storageState: { cookies: [cookie('sid', 'abc')], origins: [] },
+      livenessCalibration: {
+        ...{ url: `${APP}/me`, expectedStatus: 200, anonymousStatus: 401 },
+        authenticatedBodyFp,
+      },
+    }).livenessCalibration?.authenticatedBodyFp
+  const rest = '0123456789abcdef0123456789abcde'
+  const fingerprints = [...'0123456789abcdef'].map(first => first + rest)
+  assert.deepEqual(
+    fingerprints.filter(fp => {
+      try {
+        return capture(fp) !== fp
+      } catch {
+        return true
+      }
+    }),
+    [],
+  )
+  for (const notHex of [`a${'z'.repeat(31)}`, `F${rest}`])
+    assert.throws(() => capture(notHex), /Invalid browser session liveness calibration/)
+})

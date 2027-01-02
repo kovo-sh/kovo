@@ -358,16 +358,22 @@ function Result({ review: { result, advisoryFlaw, second } }: { review: ReviewOu
   )
 }
 
-function VerdictBody({
-  verdict: { label, violationCase, steelmanDefense, facts, citations },
-}: {
-  verdict: Verdict
-}) {
+function VerdictBody({ verdict }: { verdict: Verdict }) {
+  const { citations } = verdict
   return (
     <>
-      <p className="m-0">{words(label).toLowerCase()}</p>
-      <Labelled label="The argument" text={violationCase} />
-      <Labelled label="The best defence" text={steelmanDefense} />
+      {'confidence' in verdict ? (
+        <>
+          <p className="m-0">confidence: {verdict.confidence}</p>
+          <Labelled label="The argument" text={verdict.reasoning} />
+        </>
+      ) : (
+        <>
+          <p className="m-0">{words(verdict.label).toLowerCase()}</p>
+          <Labelled label="The argument" text={verdict.violationCase} />
+          <Labelled label="The best defence" text={verdict.steelmanDefense} />
+        </>
+      )}
       <span className="text-[11.5px] font-medium text-fg-subtle">Source lines it cites</span>
       <ul className="m-0 flex list-none flex-col gap-1 p-0">
         {citations.map(({ check, ...lines }, index) => (
@@ -380,10 +386,10 @@ function VerdictBody({
         ))}
         {!citations.length && <li>none</li>}
       </ul>
-      {Object.keys(facts).length > 0 && (
+      {'facts' in verdict && Object.keys(verdict.facts).length > 0 && (
         <Folded
           title="Its other answers"
-          text={Object.entries(facts)
+          text={Object.entries(verdict.facts)
             .map(([name, value]) => `${name}: ${value}`)
             .join('\n')}
         />
@@ -395,7 +401,7 @@ function VerdictBody({
 function CitedLines({
   lines: { path, startLine, endLine, role },
 }: {
-  lines: FactCheck['citations'][number]
+  lines: Omit<FactCheck['citations'][number], 'role'> & { readonly role?: string }
 }) {
   const range = startLine === endLine ? `${startLine}` : `${startLine}-${endLine}`
   return (
@@ -403,7 +409,7 @@ function CitedLines({
       <code className="font-mono text-[12px]">
         {path}:{range}
       </code>{' '}
-      <span className="text-fg-muted">{words(role)}</span>
+      {role !== undefined && <span className="text-fg-muted">{words(role)}</span>}
     </>
   )
 }
