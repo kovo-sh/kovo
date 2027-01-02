@@ -50,7 +50,6 @@ import {
   TREE_CLI_EXITS,
 } from './pre-enqueue-tree-result.mts'
 import type { BlockingStep } from './pool-lease-hold.mts'
-import type { ExtraFiles } from './pre-enqueue-extra-tests.mts'
 import { startUnplacedFanout, tryPreEnqueueFanout } from './pre-enqueue-sharded.mts'
 import {
   needsDockerWorker,
@@ -90,6 +89,7 @@ import {
 import { resolveMergeTrainQueueDir } from './kovo-state-dir.mts'
 import { preEnqueueMergedCommit, trainNormalizedCommit } from './pre-enqueue-merged-commit.mts'
 import { findStaleReverts, formatStaleRevert } from './stale-revert-guard.mts'
+import { forcedFullPrefix } from './forced-full-gate.mts'
 import { laneExecCmd } from './gate-priority-lane.mts'
 import { preEnqueueCpuLane } from './pool-scheduler-priority.mts'
 import { preEnqueueRefail } from './pre-enqueue-refail.mts'
@@ -144,8 +144,6 @@ export interface PreEnqueueStats {
   /** Selector mode + reason, or the skip reason. */
   selection: string
   sharded?: number
-  /** Matched guard suites the selection added (pre-enqueue-matched-guards.mts). */
-  matchedGuards?: number
   /** Per-phase wall ms (pre-enqueue-phase-ms.mts); absent on a skip, a deferral, or a pre-check refusal. */
   phasesMs?: PreEnqueuePhaseMs | SettledPhaseMs
   /**
@@ -172,8 +170,6 @@ export interface PreEnqueueStats {
   linuxLeaseMs?: number
   /** It got a Linux worker; absent as `linuxLeaseMs` is. */
   neededWorker?: boolean
-  /** The files over its budget that tests-only machines ran (pre-enqueue-extra-tests.mts); absent: no open gate failure. */
-  extraFiles?: ExtraFiles
 }
 export type PreEnqueueResult =
   /** `ran`: the fast suites the runner passed (the fan-out's exact-cover check; absent / [] = none). */
@@ -271,8 +267,8 @@ interface Prepared {
   main: string
   tip: string
   changedFiles: string[]
-  /** Files main changed since the branch's fork point (matched-guard selection). */
-  mainChangedFiles: string[]
+  /** The branch's fork point from main, which `changedFiles` were diffed against. */
+  forkBase: string
   merged: string
 }
 type Stats = (selected: number, deferredBuild: number, selection: string) => PreEnqueueStats
@@ -362,7 +358,7 @@ function runPrepared(
   const normalized = trainNormalizedCommit({ ...mergeRefs, merged: merged.sha }, env)
   if (normalized.kind === 'unnormalized') return deferToMergeGate('setup', normalized.line, stats)
   const prep = { main: main.stdout, tip: tip.stdout, changedFiles, merged: normalized.sha }
-  const prepared = { ...prep, mainChangedFiles: fork.mainChanged }
+  const prepared = { ...prep, forkBase: fork.base }
   setup.lap('merge')
   const checked = checkPrepared(prepared, stats, setup)
   const elapsedMs = now() - started
@@ -389,7 +385,7 @@ function checkInScratch(
     { repoRoot, sha: prep.merged, env, git, prefix: 'kovo-pre-enqueue-' },
     (wt, runEnv) => {
       setup.lap('checkout')
-      const diff = { changed: prep.changedFiles, mainChanged: prep.mainChangedFiles }
+      const diff = { changed: prep.changedFiles, base: prep.forkBase }
       const checked = planTimed(
         () => {
           const tree = { wt, diff, gateFailures: OWN_STATE }
@@ -521,7 +517,7 @@ export function runPlacedPreEnqueueCheck(
         })
       if (sharded) return settle(sharded)
       const clean = env.KOVO_NO_TSC_CACHE === '1' || env.KOVO_TSC_INCREMENTAL === '0'
-      const prefix = `${clean ? 'KOVO_NO_TSC_CACHE=1 ' : ''}${PRE_ENQUEUE_RUN_TESTS_ENV}=${fanout ? 1 : 0} `
+      const prefix = `${forcedFullPrefix(env)}${clean ? 'KOVO_NO_TSC_CACHE=1 ' : ''}${PRE_ENQUEUE_RUN_TESTS_ENV}=${fanout ? 1 : 0} `
       const mode = pinned ? ' --pinned' : ''
       const files = pinned ? ` --files ${shellQuote(JSON.stringify(pinned))}` : ''
       const sent = gateFailures ? gateFailureShellArgs(gateFailures) : ''
@@ -664,17 +660,14 @@ export function runPreEnqueueTreeCli(
 /** One summary line: `PRE_ENQUEUE_CHECK <who> ok=1 selected=<n> elapsed_ms=<ms> ...` or `PRE_ENQUEUE_FAIL ...`. */
 export function formatPreEnqueueLine(who: string, r: PreEnqueueResult): string {
   const counts = `selected=${r.selected} elapsed_ms=${r.elapsedMs}${formatPhaseFields(r.phasesMs)}`
-  const guards = r.matchedGuards ? ` matched_guards=${r.matchedGuards}` : ''
   const early = r.testsBeforePrimaryMs
   const before = early === undefined ? '' : ` tests_before_primary_ms=${early}`
   const os = r.checksNodeOs === undefined ? '' : ` checks_node_os=${r.checksNodeOs}`
   const macWait = r.macWaitMs === undefined ? '' : ` mac_wait_ms=${r.macWaitMs}`
   const lease = r.linuxLeaseMs === undefined ? '' : ` linux_lease_ms=${r.linuxLeaseMs}`
   const worker = r.neededWorker === undefined ? '' : ` needed_worker=${r.neededWorker ? 1 : 0}`
-  const more = r.extraFiles
-  const extras = more ? ` extra_files=${more.ran}/${more.of} extra_why=open_gate_failure` : ''
-  const pool = `${before}${os}${macWait}${lease}${worker}${extras}`
-  const runner = `${r.sharded === undefined ? '' : ` sharded=${r.sharded}`}${guards}${pool}`
+  const pool = `${before}${os}${macWait}${lease}${worker}`
+  const runner = `${r.sharded === undefined ? '' : ` sharded=${r.sharded}`}${pool}`
   if (!r.ok)
     return `${PRE_ENQUEUE_LINE_TAG.fail} ${who} reason=${r.reason} ${counts}${failureFields(r)}${runner}`
   const diagnostic = preEnqueueDeferral(r)

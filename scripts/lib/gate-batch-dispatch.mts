@@ -733,7 +733,7 @@ function judgeReport(
 export { PRE_ENQUEUE_REMOTE_TIMEOUT_MS } from './pre-enqueue-remote-budget.mts'
 /**
  * A pre-enqueue selection of at least this many test files shards (`canShardPreEnqueue`; the perf digest reads it): a
- * 1-file edit carrying ~50 matched-guard suites already pays a multi-minute single-node run.
+ * 1-file edit carrying ~50 guard suites already pays a multi-minute single-node run.
  */
 export const PRE_ENQUEUE_SHARD_THRESHOLD = 40
 function isShardTestPath(file: unknown): file is string {

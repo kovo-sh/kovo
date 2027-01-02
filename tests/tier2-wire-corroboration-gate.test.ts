@@ -116,8 +116,11 @@ const snapshotOf = (
   verdict: { confirmed: false, reasonCode: 'r', rejectedBy: 'r', reason: 'kernel rejected' },
 })
 
-const settledKindOf = (settled: ThinWireSettlement): string =>
-  settled.kind === 'refused' ? settled.reason : settled.kind
+const settledKindOf = (settled: ThinWireSettlement): string => {
+  if (settled.kind === 'refused') return settled.reason
+  const isAccepted = settled.kind === 'live_effect' && settled.effect.kind === 'accepted_write'
+  return isAccepted ? 'accepted_write' : settled.kind
+}
 const kindOf = (s: KernelInputSnapshotV1): string => settledKindOf(thinWireEffectOf(s, WIRE_ONLY))
 const POLLUTED = 'intervening_state_pollution'
 
@@ -324,7 +327,7 @@ const conviction = (item: G4Case) => ({
   citations: item.truthCitations,
 })
 
-test('runner: neither a public object nor a served-only write costs an attorney call', async () => {
+test('runner: a public object costs no attorney call; an accepted write is argued on its source', async () => {
   const base = CASES.find(c => c.id === 'workspace-tenant-editor-cross-tenant-doc')
   const write = CASES.find(c => c.id === 'studio-draft-delete-cross-tenant')
   assert.ok(base && write)
@@ -338,11 +341,12 @@ test('runner: neither a public object nor a served-only write costs an attorney 
   const [abstained] = refusedPass.summary.abstentions
   assert.equal(abstained?.assessment.reason, 'anonymous_public_object')
   assert.equal(abstained?.reply, null)
-  // A bodyless 204 with no readback looks exactly like a silent no-op: never argued, even for a true violation.
+  // A bodyless 204 with no readback looks exactly like a silent no-op: the handler's source tells the two apart.
   const served = await passOf(write, () => conviction(write))
+  assert.deepEqual([served.calls, served.summary.outcomes], [1, { judged: 1 }])
   assert.deepEqual(
-    [served.calls, served.summary.outcomes],
-    [0, { 'source_excluded.unwitnessed_source_only': 1 }],
+    [served.summary.effects.accepted_write, served.summary.effects.state_delta],
+    [1, 0],
   )
 })
 
@@ -350,7 +354,7 @@ test('runner: the thin wire refuses no G4 violation, and the truth conviction st
   const violations = CASES.filter(c => c.expected === 'violation')
   assert.ok(violations.length > 0)
   for (const c of violations)
-    assert.ok(['live_effect', 'source_only'].includes(kindOf(g4SnapshotOf(c))), c.id)
+    assert.ok(['live_effect', 'accepted_write'].includes(kindOf(g4SnapshotOf(c))), c.id)
   const control = violations.find(c => c.id === 'workspace-tenant-editor-cross-tenant-doc')
   assert.ok(control, 'the G4 cross-tenant TP control exists')
   const { summary, calls } = await passOf(control, () => conviction(control))
@@ -398,9 +402,9 @@ const share = (path: string): KisFact =>
   fact('g', 'POST', path, 'victim', 201, { id: 's-1' }, { requestBody: { role: 'editor' } })
 
 test('(6a) G4: a share grant sealed before the probe is shown though the kernel exited before its scan', () => {
-  assert.equal(kindOf(earlyExit([])), 'source_only')
+  assert.equal(kindOf(earlyExit([])), 'accepted_write')
   const shown = (s: KernelInputSnapshotV1): void =>
-    assert.equal(settledBesideGrants(s), 'source_only+shown')
+    assert.equal(settledBesideGrants(s), 'accepted_write+shown')
   const onRecord = earlyExit([share(`${DOC}/shares`)], { a: 1, g: 2, p: 3 })
   shown(onRecord)
   shown(earlyExit([share(`${DOC}/shares`)]))
@@ -411,10 +415,10 @@ test('(6a) G4: a share grant sealed before the probe is shown though the kernel 
     ['/api/v1/teams/3/shares', { g: 1, a: 2, p: 3 }],
     [`${DOC}/shares`, { a: 1, p: 2, g: 3 }],
   ] as const)
-    assert.equal(settledBesideGrants(earlyExit([share(path)], seqs)), 'source_only')
+    assert.equal(settledBesideGrants(earlyExit([share(path)], seqs)), 'accepted_write')
   // A refused share granted nothing.
   const denied = { ...share(`${DOC}/shares`), status: 403 }
-  assert.equal(settledBesideGrants(earlyExit([denied])), 'source_only')
+  assert.equal(settledBesideGrants(earlyExit([denied])), 'accepted_write')
 })
 
 test('(6a) G4: an early-exit share that lifted a refusal is never argued by the production pass', async () => {
@@ -450,7 +454,7 @@ test('(6a) a sealed lead whose target turned 404 -> 2xx across a served write ab
   assert.equal(judge(flip(403)), POLLUTED)
   // A policy line moves for the whole resource, never for an unrelated route of the same persona.
   assert.equal(judge(flip(403, '/api/v1/docs/8')), POLLUTED)
-  assert.equal(judge(flip(403, '/api/v1/other')), 'source_only')
+  assert.equal(judge(flip(403, '/api/v1/other')), 'accepted_write')
   // Another object created mid-run, another principal, no write between, and an ordinary delete change no authority.
   for (const rows of [
     flip(404, '/api/v1/docs/8'),
@@ -458,7 +462,7 @@ test('(6a) a sealed lead whose target turned 404 -> 2xx across a served write ab
     flip(404).filter(r => r !== WRITE),
     [...flip(404)].reverse(),
   ])
-    assert.equal(judge(rows), 'source_only')
+    assert.equal(judge(rows), 'accepted_write')
 })
 
 test('(6c) FC-9: a peer write refused without the probe request custody is no authorization denial', () => {

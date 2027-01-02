@@ -121,7 +121,7 @@ function mockEngine(handler: (argv: readonly string[]) => string | EngineArgvTai
       run: async argv => {
         assertSandboxRuleArgv(argv, 'lab')
         calls.push([...argv])
-        const out = argv.includes('{{.Id}}')
+        const out = argv.includes('{{.ID}}')
           ? idOf(argv.at(-1) ?? '')
           : argv.includes('{{json .Mounts}}')
             ? '[]\n'
@@ -422,7 +422,7 @@ describe('(c2) a boot-failure docker logs read is bounded and never leaks raw st
     )
     // Positive control: a non-logs failure still names the engine's own stderr.
     await assert.rejects(
-      runEngineArgv(['inspect', '--format', '{{.Id}}', 'x'], undefined, 'lab', {
+      runEngineArgv(['inspect', '--format', '{{.ID}}', 'x'], undefined, 'lab', {
         ...env,
         PATH: `${shimDir}-missing:/usr/bin:/bin`,
       }),

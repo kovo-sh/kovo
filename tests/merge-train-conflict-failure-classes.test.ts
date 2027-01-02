@@ -4,6 +4,7 @@
  * the message. Runs the real sweep and backlog on a temp state dir, with the train's own message builders.
  */
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -18,12 +19,44 @@ import {
   recheckConflictMessage,
 } from '../scripts/lib/merge-conflict-message.mts'
 import { fileRepeatFailureClasses } from '../scripts/lib/merge-train-failure-classes.mts'
+import {
+  preEnqueueStanding,
+  recordPreEnqueueVerdict,
+} from '../scripts/lib/pre-enqueue-deferral.mts'
+import { conflictFailure } from '../scripts/lib/pre-enqueue-merged-commit.mts'
 
 const STATUS = 'CONFLICT_DEFERRED'
 const HOT = 'src/hot.ts'
 const sha = (n: number): string => n.toString(16).repeat(12)
 const recheck = (n: number, files: readonly string[]): string =>
   `queued recheck after landing ${sha(n)}: ${recheckConflictMessage(sha(n), files)}`
+
+/** The reason a queued ticket gets when its pre-enqueue check conflicts on `files`: the real ledger's refusal line. */
+function refusal(t: TestContext, files: readonly string[]): string {
+  const queueDir = mkdtempSync(join(tmpdir(), 'kovo-conflict-refusal-'))
+  t.after(() => rmSync(queueDir, { recursive: true, force: true }))
+  const git = (...args: string[]) =>
+    execFileSync(
+      'git',
+      ['-C', queueDir, '-c', 'user.name=t', '-c', 'user.email=t@example.test', ...args],
+      { encoding: 'utf8', env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null' } },
+    ).trim()
+  git('init', '-q', '-b', 'main')
+  git('commit', '-q', '--allow-empty', '-m', 'main')
+  const head = { branch: 'agents/app-a', sha: 'a'.repeat(40) }
+  const result = {
+    ok: false as const,
+    ...conflictFailure(git('rev-parse', 'HEAD'), files, null),
+    elapsedMs: 1,
+    selected: 0,
+    deferredBuild: 0,
+    selection: 'none',
+  }
+  recordPreEnqueueVerdict(queueDir, { ...head, result })
+  const standing = preEnqueueStanding(queueDir, head.branch, head.sha)
+  assert.ok(standing.kind === 'refused')
+  return standing.line
+}
 
 /** Sweeps one failed ticket per reason; returns the filed backlog items and the recorded observations. */
 function sweep(t: TestContext, reasons: readonly string[]) {
@@ -81,6 +114,33 @@ test('three branches conflicting on one file file that file, across wordings and
     [[HOT]],
   )
   assert.match(items[0]!.summary, /hit 3 branches in 24h \(.*conflict="src\/hot\.ts"\)$/)
+})
+
+test('pre-enqueue conflict refusals are classed by their files, never by the refusal wording', t => {
+  const apart = sweep(
+    t,
+    [['src/a.ts', 'src/b.ts'], ['scripts/c.mts'], ['tests/d.test.ts']].map(f => refusal(t, f)),
+  )
+  assert.deepEqual(apart.items, [])
+  assert.deepEqual(
+    apart.observations.map((o: { classes: { files: string[] }[] }) =>
+      o.classes.flatMap(c => c.files),
+    ),
+    [['src/a.ts', 'src/b.ts'], ['scripts/c.mts'], ['tests/d.test.ts']],
+  )
+  const shared = sweep(t, [refusal(t, [HOT, 'src/a.ts']), refusal(t, [HOT]), recheck(3, [HOT])])
+  assert.deepEqual(
+    shared.items.map(i => i.files),
+    [[HOT]],
+  )
+})
+
+test('a deferred conflict in no known wording files nothing', t => {
+  const { items } = sweep(
+    t,
+    [1, 2, 3].map(n => `refused branch=agents/app-${n} reason=conflict main=${sha(n)}`),
+  )
+  assert.deepEqual(items, [])
 })
 
 test('conflict messages that name no file are recorded but never filed', t => {

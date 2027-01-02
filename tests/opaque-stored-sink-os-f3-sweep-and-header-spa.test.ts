@@ -252,7 +252,7 @@ describe('prewriteTwinForProbe: which render of two stands for the clean page', 
       } as unknown as RecordedProveExchange)
     const renderOf = (persona: string, url: string, calls: number): SweptRender => ({
       ...{ persona, url, startedAtMs: 1, endedAtMs: 2, attestationNonce: mint.nonce },
-      ...{ finalPageUrl: url, priorExchangeCount: exchanges.length },
+      ...{ finalPageUrl: url, priorExchangeCount: exchanges.length, subresources: null },
       documentLoad: { finalUrl: url, status: 200 },
       attestation: {
         ...{ hydration: QUIESCED_HYDRATION, renderedMarkupCarriesNonce: false },
@@ -275,7 +275,7 @@ describe('prewriteTwinForProbe: which render of two stands for the clean page', 
             const { documentLoad, attestation, startedAtMs, endedAtMs } = r
             return {
               ...{ kind: 'loaded', documentLoad, attestation, startedAtMs, endedAtMs },
-              ...{ wire: [], finalUrl: url, hydration: QUIESCED_HYDRATION },
+              ...{ wire: [], finalUrl: url, hydration: QUIESCED_HYDRATION, subresources: null },
             }
           },
         },

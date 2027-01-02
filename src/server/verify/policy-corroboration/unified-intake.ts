@@ -4,7 +4,8 @@
  * (`thin-wire-effect.ts`), which settles Tier 2.
  *
  * Whatever has no host-sealed effect is excluded before a brief is built (`unwitnessed_source_only`): a sealed lead that
- * was only `served`, one of a class the wire could never settle (`safety_blocked_destructive`, `unseedable_custody`), and
+ * was only `served` (a write answered `2xx` is an `accepted_write`, and is argued), one of
+ * a class the wire could never settle (`safety_blocked_destructive`, `unseedable_custody`), and
  * a sink claim whose probe reached its handler and was answered without a `2xx` (`wireReachabilityOf`). A
  * `kovo-board lead` post is no candidate: it stays on the worker board and gets no decision.
  * A witness whose run changed a grant, a role or the state under test proves nothing, nor does one
@@ -35,7 +36,8 @@ import {
 } from '../replay/kernel-input-snapshot.ts'
 import { isHighestRankedOnly } from './actor-standing.ts'
 import type { WithholdsPriorJudgment } from './blindness.ts'
-import { issuancesBehind } from './authority-gain.ts'
+import { isWitnessedEffect } from './accepted-write.ts'
+import { caseAccessFactsOf } from './case-access-facts.ts'
 import { disclosedMintSealOf } from './disclosure-root-cause.ts'
 import {
   defenseCaseDocOf,
@@ -246,16 +248,16 @@ type SettledWitness = LeadWitness &
   }
 
 /** How much a settlement gives a review to argue (lower first). */
-function precedenceOf({ kind }: ThinWireSettlement): number {
-  switch (kind) {
+function precedenceOf(wire: ThinWireSettlement): number {
+  switch (wire.kind) {
     case 'live_effect':
-      return 0
+      return isWitnessedEffect(wire.effect) ? 0 : 1
     case 'source_only':
-      return 1
-    case 'refused':
       return 2
+    case 'refused':
+      return 3
     default:
-      return assertNever(kind, 'ThinWireSettlement')
+      return assertNever(wire, 'ThinWireSettlement')
   }
 }
 
@@ -277,8 +279,9 @@ function isArguedBefore(w: SettledWitness, best: SettledWitness): boolean {
 }
 
 /**
- * The ONE witness a lead is argued on, picked by host facts alone: a live effect, then a served-only one, then a refused
- * one; within each, one with no suspected grant first, then an object the actor was refused elsewhere, then one whose owner outranks the actor, then
+ * The ONE witness a lead is argued on, picked by host facts alone: a witnessed effect, then an accepted write, then a
+ * served-only one, then a refused one; within each, one with no suspected grant first, then an object the actor was
+ * refused elsewhere, then one whose owner outranks the actor, then
  * witness order (of two tries of one same request a lead keeps the earliest served one alone, `selectWireLeads`).
  */
 const argumentWitnessOf = (
@@ -578,16 +581,6 @@ function decideLead(
   const suspectedGrantIds = suspectedGrants.map(f => f.exchangeId)
   const { effect } = settled
   const review = reviewRefOf(lead, choice)
-  const authorityGain = effect.kind === 'authority_gain' ? effect : 'none'
-  const presentedValueSources =
-    effect.kind === 'disclosure' ||
-    effect.kind === 'state_delta' ||
-    effect.kind === 'minted_credential_reach' ||
-    effect.kind === 'authority_gain'
-      ? issuancesBehind(snapshot, effect.probeExchangeId, input.authority.declaredRoute).map(
-          f => f.exchangeId,
-        )
-      : []
   const doc = defenseCaseDocOf(
     {
       ...{ lead: caseLead, secrets: input.secrets, draw, observedDenials },
@@ -601,7 +594,7 @@ function decideLead(
     effect.kind === 'credential_takeover' || effect.kind === 'minted_credential_reach'
       ? effect
       : 'none',
-    { authorityGain, presentedValueSources },
+    caseAccessFactsOf(snapshot, effect, input.authority.declaredRoute),
   )
   return {
     kind: 'review',

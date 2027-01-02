@@ -180,7 +180,7 @@ export interface LiveRoleDenialWitness {
   readonly factLogSeq: number
   readonly exchangeId: string
   readonly res: BrokerExchangeResult
-  readonly sent: Pick<BrokerHttpRequest, 'headers' | 'pathAndQuery'>
+  readonly sent: Pick<BrokerHttpRequest, 'pathAndQuery'>
   readonly actorPersona: string | null
   readonly actorTenant: string | null
   readonly loginUrl: string | null
@@ -233,7 +233,8 @@ export function recordLiveRoleDenialWitness(
     credKey: actorPersona,
     tenant: w.actorTenant,
     dispatchedAfter: w.dispatchedAfter,
-    requestHeaders: sent.headers ?? {},
+    // The headers on the wire: the broker adds the anti-forgery carrier after the caller's own.
+    requestHeaders: res.reqHeaders,
     requestBody: w.requestBody,
     responseHeaders: w.responseHeaders,
     responseBody: w.responseBody,

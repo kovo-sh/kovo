@@ -237,13 +237,17 @@ describe('clean twins keep their vetoes', () => {
       settle('tenancy_canary', { method: 'POST' }, SENSOR_SAW_NOOP),
       'db_sensor_confirmed_noop',
     )
-    assert.equal(settle('tenancy_canary', { method: 'POST' }, WIRE_ONLY), 'source_only')
+    assert.equal(settle('tenancy_canary', { method: 'POST' }, WIRE_ONLY), 'accepted_write')
   })
 
-  for (const oracle of ['temporal_revocation', 'mixed_op_race', 'serial_twin_race'])
+  for (const [oracle, unseen] of [
+    ['temporal_revocation', 'accepted_write'], // argued as an access-control claim (`factScopeOf`)
+    ['mixed_op_race', 'source_only'],
+    ['serial_twin_race', 'source_only'],
+  ] as const)
     test(`${oracle}: a state-plane non-authz POST is refused on a no-op`, () => {
       assert.equal(settle(oracle, { method: 'POST' }, SENSOR_SAW_NOOP), 'db_sensor_confirmed_noop')
-      assert.equal(settle(oracle, { method: 'POST' }, WIRE_ONLY), 'source_only')
+      assert.equal(settle(oracle, { method: 'POST' }, WIRE_ONLY), unseen)
     })
 })
 

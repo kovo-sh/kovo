@@ -24,6 +24,7 @@ import { planLabImageBuild } from './lab-build-executor.ts'
 import { labDataVolumeName } from './lab-proxy-container-args.ts'
 import { LAB_LABELS, LabBootError, assertSafeLabImageReference } from './lab-proxy-spec.ts'
 import type { LabPrimaryVolume } from './lab-runner-base.ts'
+import type { LabRunId } from './lab-run-id.ts'
 import type { DockerRunner, LabConfig, LabServiceSpec } from './lab-proxy-spec.ts'
 import { safeResolveUnderRoot } from './lab-runner-repo-sandbox.ts'
 import {
@@ -254,7 +255,7 @@ export async function reapLabLaunchContainers(
 export async function cloneLabPrimaryVolume(
   deps: { readonly docker: DockerRunner; readonly supervisor: ContainerSupervisor },
   input: {
-    readonly runId: string
+    readonly runId: LabRunId
     readonly data: LabPrimaryVolume
     readonly fromVolume: string
     readonly imageName: string

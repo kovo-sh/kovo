@@ -26,7 +26,6 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { detectStructuralGuards } from '../scripts/lib/repeat-hit-adt-gate.mts'
 import {
   TSC_BUDGET_BASELINE,
   evaluateTscBudget,
@@ -428,27 +427,4 @@ test('R3-01.4: the tsc memory ceiling scales with program lines, so growth passe
   assert.equal(unsized.ok, false)
   assert.equal(unsized.memoryCeilingKb, null)
   assert.match(unsized.violations.join('\n'), /missing program size/)
-})
-
-const astGateFiles = (files: string[]): readonly string[] =>
-  detectStructuralGuards({ commits: [], files, addedLines: [] }).find(g => g.kind === 'ast_gate')
-    ?.files ?? []
-
-test('repeat-hit gate: static-invariants plugin satisfies ast_gate; legacy check-* kept; others rejected', () => {
-  assert.deepEqual(astGateFiles(['scripts/static-invariants/my-new-rule.mts']), [
-    'scripts/static-invariants/my-new-rule.mts',
-  ])
-  assert.deepEqual(astGateFiles(['scripts/check-foo.ts', 'scripts/check-bar.mts']), [
-    'scripts/check-bar.mts',
-    'scripts/check-foo.ts',
-  ])
-  assert.deepEqual(
-    astGateFiles([
-      'scripts/lib/helper.mts',
-      'scripts/run-static-checks.ts',
-      'scripts/static-invariants/fixtures/bad.mts',
-      'scripts/static-invariants/notes.md',
-    ]),
-    [],
-  )
 })

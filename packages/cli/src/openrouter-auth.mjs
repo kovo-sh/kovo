@@ -26,13 +26,12 @@ import {
   aKey,
   isOpenRouter,
   keyName,
-  modelProfile,
   OPENROUTER_PLACE,
   placeArgs,
   placeRecord,
   providerAt,
 } from './model-providers.mjs'
-import { keptLimits } from './model-region.mjs'
+import { keptLimits, profileForKey } from './model-region.mjs'
 import { outsideRequest } from './outside-request.mjs'
 import { RpcError, RpcServerError, rpcCall } from './rpc.mjs'
 import { userKovoCommand } from './user-command.mjs'
@@ -665,7 +664,7 @@ async function checkOtherKey(ctx, { key, source, answer }, place) {
 export async function saveOpenRouter(ctx, conn, prepared, { state, say }) {
   const { key, source, credit, place = OPENROUTER_PLACE } = prepared
   const { name } = providerAt(place)
-  /** @type {(ReturnType<typeof modelProfile> & ReturnType<typeof keptLimits>['limits']) | undefined} */
+  /** @type {(ReturnType<typeof profileForKey> & ReturnType<typeof keptLimits>['limits']) | undefined} */
   let profile
   /** @type {string | null} */
   let lifted = null
@@ -674,7 +673,7 @@ export async function saveOpenRouter(ctx, conn, prepared, { state, say }) {
     const models = await rpcCall(ctx, conn, 'listModels', undefined)
     if (!Array.isArray(models)) throw new CliError('The server does not say which AI models it has.')
     const next = keptLimits(models, place, state)
-    profile = { ...modelProfile(place), ...next.limits }
+    profile = { ...profileForKey(models, place, state), ...next.limits }
     next.said.forEach(say)
     lifted = next.lifted
     saved = await rpcCall(ctx, conn, 'saveModel', { ...profile, key, enabled: true })

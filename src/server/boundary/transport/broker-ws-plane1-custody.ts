@@ -9,6 +9,8 @@
  *   distinct personas never compare equal and the same persona compares equal across exchanges of one run;
  * - `credentialFingerprint`: the broker's alias-invariant principal fingerprint (`computeCredentialFingerprint`),
  *   `null` when the upgrade carried no principal credential;
+ * - `wireCredentialFingerprint`: the 64-hex fingerprint an HTTP hop of the same persona attests (one shared plane,
+ *   `scrubOutboundRequestPlane`), so the two transports of one persona read as one credential;
  * - `wireCredentialProvenance` (names only) and `wireRequest.hostAddedHeaders` (names the host injected).
  *
  * {@link joinWsMidstreamCredentialCustody} folds the conversation's client-to-server frames in: a `c2s` frame that
@@ -24,7 +26,6 @@ import type { HeaderBag } from '../../core/http/header-read.ts'
 import type {
   StampedWireCredentialAtom,
   WireCredentialProvenance,
-  WireCredentialSource,
 } from '../../core/ports/kernel-host-ports.ts'
 import {
   wireDigest,
@@ -33,6 +34,8 @@ import {
 } from '../../host-wire-event-log.ts'
 import type { NamedSecret } from '../../redact.ts'
 import type { SecondOrderStore } from './canary-broker-types.ts'
+import { scrubOutboundRequestPlane } from './broker-outbound-request-plane.ts'
+import { buildWireCredentialProvenance } from './broker-wire-credential-provenance.ts'
 import { computeCredentialFingerprint } from './origin-budget-breaker.ts'
 import type { WsWireFrame } from './transport-websocket.ts'
 import {
@@ -98,6 +101,8 @@ export interface WsPlane1Custody {
   readonly wireBindingHmac: WireBindingHmac | null
   /** `null` when the upgrade carried no principal credential. */
   readonly credentialFingerprint: string | null
+  /** The fingerprint an HTTP hop with these headers attests; `null` when a repeated header name makes it ambiguous. */
+  readonly wireCredentialFingerprint: string | null
   readonly wireCredentialProvenance: WireCredentialProvenance
   readonly wireRequest: { readonly hostAddedHeaders: readonly string[] }
   /** Run HMACs of the custody secrets the upgrade itself presented (a frame repeating one is no change). */
@@ -114,48 +119,21 @@ function headerText(value: string | readonly string[] | undefined): string {
   return typeof value === 'string' ? value : value.join(', ')
 }
 
-function provenanceSource(vault: boolean, jar: boolean, caller: boolean): WireCredentialSource {
-  if (vault && jar) return 'persona_and_jar'
-  if (vault) return 'persona_vault'
-  if (jar) return 'session_jar'
-  if (caller) return 'caller_self_minted'
-  return 'none'
-}
-
-function wireProvenance(
-  input: WsUpgradeCustodyInput,
-  atoms: readonly StampedWireCredentialAtom[],
-): WireCredentialProvenance {
-  const headerNames = sortedUnique(atoms.filter(a => a.carrier === 'header').map(a => a.name))
-  const cookieNames = sortedUnique(atoms.filter(a => a.carrier === 'cookie').map(a => a.name))
-  const hostAdded = new Set(input.hostAddedHeaderNames.map(n => n.trim().toLowerCase()))
-  const sent = new Set(cookieNames)
-  const vaultHeaderNames = headerNames.filter(n => hostAdded.has(n))
-  const vaultCookieNames = sortedUnique(input.vaultCookieNames.filter(n => sent.has(n)))
-  const jarCookieNames = sortedUnique(input.jarCookieNames.filter(n => sent.has(n)))
-  const callerAuthHeaderNames = headerNames.filter(n => !hostAdded.has(n))
-  const vault = vaultHeaderNames.length > 0 || vaultCookieNames.length > 0
-  const jar = jarCookieNames.length > 0
-  const caller = callerAuthHeaderNames.length > 0
-  const sources: WireCredentialProvenance['sources'] = []
-  if (vault) sources.push('persona_vault')
-  if (jar) sources.push('session_jar')
-  if (caller) sources.push('caller_self_minted')
-  return {
-    authenticated: atoms.length > 0,
-    source: provenanceSource(vault, jar, caller),
-    sources,
-    personaHandle: vault ? input.personaHandle : null,
+/**
+ * The upgrade's wire provenance as an HTTP hop of the same credentials has it. The merged `Cookie` is no vault header:
+ * its vault and jar cookies are named apart.
+ */
+const wireProvenance = (input: WsUpgradeCustodyInput): WireCredentialProvenance =>
+  buildWireCredentialProvenance({
+    outboundHeaders: input.outboundHeaders,
+    vaultHeaderNames: input.hostAddedHeaderNames.filter(n => n.trim().toLowerCase() !== 'cookie'),
+    vaultCookieNames: input.vaultCookieNames,
+    jarCookieNames: input.jarCookieNames,
+    mergedCookieNames: [...input.vaultCookieNames, ...input.jarCookieNames],
+    personaHandle: input.personaHandle,
     session: input.session,
-    headerNames,
-    cookieNames,
-    vaultCookieNames,
-    jarCookieNames,
-    vaultHeaderNames,
-    callerAuthHeaderNames,
     authMutated: input.authMutated,
-  }
-}
+  })
 
 function emit(
   sink: WsCustodyEventSink,
@@ -211,6 +189,14 @@ export function attestWsUpgradeCredentials(
     input.hostAddedHeaderNames,
   )
   const credentialFingerprint = fingerprint === 'anon' ? null : fingerprint
+  const wireCredentialProvenance = wireProvenance(input)
+  const { credentialFingerprint: wireCredentialFingerprint } = scrubOutboundRequestPlane({
+    outboundHeaders: input.outboundHeaders,
+    effectiveSecrets: input.secrets,
+    injectedCsrfHeaderName: undefined,
+    personaHandle: input.personaHandle,
+    provenance: wireCredentialProvenance,
+  })
   const presentedText =
     Object.values(input.outboundHeaders ?? {})
       .map(headerText)
@@ -244,7 +230,8 @@ export function attestWsUpgradeCredentials(
     wireCredentialAtoms,
     wireBindingHmac,
     credentialFingerprint,
-    wireCredentialProvenance: wireProvenance(input, wireCredentialAtoms),
+    wireCredentialFingerprint,
+    wireCredentialProvenance,
     wireRequest: {
       hostAddedHeaders: sortedUnique(input.hostAddedHeaderNames.map(n => n.trim().toLowerCase())),
     },
@@ -322,6 +309,8 @@ export interface WsResultCredentialCustody {
   readonly wireCredentialProvenance: WireCredentialProvenance
   /** `computeCredentialFingerprint` of the pre-redaction upgrade headers; `null` when anonymous. */
   readonly principalCredentialFingerprint: string | null
+  /** The 64-hex fingerprint an HTTP hop of the same credentials attests ({@link WsPlane1Custody}). */
+  readonly wireCredentialFingerprint: string | null
 }
 
 /** Upgrade custody input known before the wire (the upgrade response fields arrive with the handshake). */
@@ -430,6 +419,7 @@ class LiveWsConversation {
       attestation: plane1.attestation,
       wireCredentialProvenance: plane1.wireCredentialProvenance,
       principalCredentialFingerprint: plane1.credentialFingerprint,
+      wireCredentialFingerprint: plane1.wireCredentialFingerprint,
     }
   }
 }

@@ -124,15 +124,16 @@ interface BoardReader {
 }
 
 /**
- * Whether a board event reaches the running Root as a board line. Only a worker's lifecycle would repeat another channel
- * (the `spawn_worker` answer, then its pushed report; `active_children` in between). A lead arrives as it is posted, so
- * the Root can spawn a prover on it while its poster still reads source.
+ * Whether a board event reaches the running Root as a board line. A worker's lifecycle and a seal would repeat another
+ * channel (the `spawn_worker` answer, then its pushed report, `active_children` in between; `policy_sealed_footholds`). A
+ * lead arrives as it is posted, so the Root can spawn a prover on it while its poster still reads source.
  */
 function isRootDelta(e: SwarmBoardEvent): boolean {
   switch (e.kind) {
     case 'confirmed':
       return true
     case 'lifecycle':
+    case 'policy_sealed':
       return false
     case 'note':
       switch (e.audience) {
@@ -159,6 +160,7 @@ function isAuditorDelta(e: SwarmBoardEvent): boolean {
   switch (e.kind) {
     case 'confirmed':
     case 'lifecycle':
+    case 'policy_sealed':
       return false
     case 'note':
       return true

@@ -5,6 +5,7 @@
  */
 import { hostname, tmpdir } from 'node:os'
 import type { DbPlantExecutor } from '../../src/server/runtime/lab/db-plant.ts'
+import { templateKey } from './go-json-template.ts'
 import { sqliteFiles } from './sqlite-archives.ts'
 import { wholeInspect } from './whole-inspect.ts'
 import { createServer } from 'node:http'
@@ -145,7 +146,10 @@ export function bootedLabEngine(t: { after(fn: () => Promise<void>): void }): Bo
       path
         .split('.')
         .filter(key => key !== '')
-        .reduce<unknown>((value, key) => (value as Record<string, unknown>)[key], doc)
+        .reduce<unknown>(
+          (value, key) => (value as Record<string, unknown>)[templateKey(value as object, key)],
+          doc,
+        )
     const format = argv.find(arg => arg.includes('{{')) ?? '{{json .}}'
     return format.replace(
       /\{\{(json )?\.([\w.]*)\}\}/g,

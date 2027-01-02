@@ -233,6 +233,9 @@ function* streamSnapshotRows(
 const PRE_KERNEL_STAGES: Readonly<Record<PreKernelStage, true>> = {
   oracle_unroutable: true,
   seam_fact_log_absent: true,
+  script_error: true,
+  transport_error: true,
+  timeout_aborted_inflight: true,
 }
 const UNCAPTURED_REASONS: Readonly<Record<KisUncapturedReason, true>> = {
   no_decisive_probe: true,

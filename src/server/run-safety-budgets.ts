@@ -655,6 +655,9 @@ export const LAB_CONTAINER_RM_BUSY_RETRY_BACKOFF_MS = 250
  */
 // kovo-cap: physical:LAB_VM_HOSTFWD_BIND (a host with no bindable loopback port ends the start instead of spinning)
 export const HOSTFWD_BIND_MAX_ATTEMPTS = 5
+/** What is kept of a running QEMU's stderr, for the error that says why it ended; the error says how much was dropped. */
+// kovo-cap: physical:LAB_VM_QEMU_STDERR (a QEMU that keeps complaining must not grow the server's memory)
+export const QEMU_STDERR_TAIL_BYTES = 65_536
 
 /**
  * Wall-clock bound on entering rootless Podman's network namespace: reading its bridge once per run, and starting a

@@ -104,4 +104,20 @@ export const SENSOR_SAW_MUTATION: SealedEffectSource = {
   },
 }
 
+/** SYNTHETIC: a DB sensor that bracketed every write probe cleanly and saw it change no row. */
+export const SENSOR_SAW_NOOP: SealedEffectSource = {
+  runId: 'run',
+  port: {
+    kind: 'bound',
+    effectForProbe: (_runId, probeExchangeId) => ({
+      kind: 'db_row_noop',
+      probeExchangeId,
+      plane: 'db_row',
+      custody: 'bracketed_clean',
+      captureIntegrity: 'complete',
+      attestationSha256: 'd'.repeat(64),
+    }),
+  },
+}
+
 export { NO_SOURCE_FACTS } from '../fixtures/c111-open-by-design/no-source-facts.ts'

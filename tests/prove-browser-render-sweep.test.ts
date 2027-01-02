@@ -92,7 +92,7 @@ function fakePort(
     async visit({ persona, url, timeoutMs, guard }): Promise<RenderSweepVisit> {
       visits.push({ persona, url, timeoutMs })
       const s = scripts(persona, url)
-      if (s.failed) return { kind: 'failed', reason: 'navigation_error' }
+      if (s.failed) return { kind: 'failed', cause: 'browser_error', reason: 'navigation_error' }
       const startedAtMs = (clock.now += 10)
       const wire: RenderSweepWireEvent[] = [{ method: 'GET', url }, ...(s.wire ?? [])]
       for (const event of wire) {
@@ -102,6 +102,7 @@ function fakePort(
       return {
         kind: 'loaded',
         hydration: QUIESCED_HYDRATION,
+        subresources: null,
         documentLoad: { finalUrl: s.finalUrl ?? url, status: 200 },
         startedAtMs,
         endedAtMs: (clock.now += 5),
@@ -289,6 +290,7 @@ describe('cross-principal render sweep', () => {
         return {
           kind: 'loaded',
           hydration: QUIESCED_HYDRATION,
+          subresources: null,
           documentLoad: { finalUrl: url, status: 200 },
           startedAtMs: 10,
           endedAtMs: 20,
@@ -347,7 +349,10 @@ describe('cross-principal render sweep', () => {
       assert.ok(counters.every(c => c.startsWith(name)))
       return { kept: twins?.of('bob').size, reasons: counters.map(c => c.slice(name.length)) }
     }
-    assert.deepEqual(await dropped(), { kept: 1, reasons: ['wire_unsafe_method', 'visit_failed'] })
+    assert.deepEqual(await dropped(), {
+      kept: 1,
+      reasons: ['wire_unsafe_method', 'visit_failed.browser_error'],
+    })
     assert.deepEqual(await dropped(() => 0), { kept: 0, reasons: ['budget_exhausted'] })
     assert.deepEqual(await dropped(() => null), { kept: 0, reasons: ['round_clock_unarmed'] })
   })
@@ -375,7 +380,7 @@ describe('cross-principal render sweep', () => {
     assert.ok(leftMs < 2 * longestMs, `left ${leftMs}ms, one visit took ${longestMs}ms`)
     assert.equal(twins?.of('bob').size, visits.length)
     assert.equal(counters.length, 40 - visits.length)
-    assert.ok(counters.every(c => c.endsWith('.prewrite_twin_dropped.left_to_write')))
+    assert.ok(counters.every(c => c.endsWith('.prewrite_twin_dropped.left_to_write.likely')))
   })
 
   it('(c) twins captured after the write reached the ledger never pair', async () => {

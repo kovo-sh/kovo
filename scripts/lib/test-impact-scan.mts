@@ -349,8 +349,9 @@ export function scanSource(src: string, isTestSide: boolean, pathHint: RegExp = 
     unknownCalls.push({ literals: literalRuns(arg, true).map(r => r.spec), index: m.index })
   }
   // Repo path literals (subprocess spawns, source-text readers, asset paths), incl. segment runs.
-  // Prefilter: skip the literal pass when no literal starts like a repo path (`'./`, `'src/`, `'docs'` …).
-  if (pathHint.test(src))
+  // Prefilter: skip the literal pass when no literal starts like a repo path (`'./`, `'src/`, `'docs'` …). A test may name
+  // a program without its folder, so its literals are always read.
+  if (isTestSide || pathHint.test(src))
     for (const r of literalRuns(src, isTestSide, typeOnlySpecs))
       deps.push({ spec: r.spec, kind: 'path', index: r.index, lazy: false, at: r.at })
   return {

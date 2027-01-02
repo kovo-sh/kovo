@@ -15,9 +15,7 @@
  *   waves      `<state>/wave-ledger.json` when present: an array, `{ waves | entries: [...] }` of `{ id, status }`, or
  *              an object map `{ <id>: { status } }` (also under `waves` / `entries`; `{}` = 0 waves; scalar values
  *              such as `schema` / `updatedAt` are metadata, not waves)
- *   backlog    `<state>/coord-backlog.jsonl` via parseBacklogJsonl + summarizeBacklog (coord-backlog.mts); absent = empty;
- *              open rows the repeat-patch tripwire holds back (count + P0 ids; unreadable git history is reported in
- *              the section, never as a snapshot error)
+ *   backlog    `<state>/coord-backlog.jsonl` via parseBacklogJsonl + summarizeBacklog (coord-backlog.mts); absent = empty
  *   radar      queue-wait / idle-core / shard-skew alerts (fanin-contention.mts) over the kovo-dispatch logs
  *              (`<state>/worker-logs/kovo-dispatch-*.log`, where kovo-dispatch.mjs writes them; `$KOVO_DISPATCH_LOG_DIR`
  *              without --state-dir; plus a legacy `<state>/dispatch-logs/`) and `<gate>/merge-logs` (absent dirs = no
@@ -50,12 +48,6 @@ import { CAPACITY_PROBE_WINDOW_MS, readClusterCapacity } from './lib/cluster-cap
 import type { ClusterCapacity } from './lib/cluster-capacity.mts'
 import { defaultBacklogPath, parseBacklogJsonl, summarizeBacklog } from './lib/coord-backlog.mts'
 import type { BacklogItem, BacklogSummary } from './lib/coord-backlog.mts'
-import {
-  formatRepeatPatchSkipped,
-  repeatPatchSkipOf,
-  summarizeRepeatPatchSkips,
-} from './lib/coord-backlog-drainer-brief.mts'
-import type { RepeatPatchSkipped } from './lib/coord-backlog-drainer-brief.mts'
 import { ownerAlive } from './lib/boot-safe-lock.mts'
 import { readDagRuns } from './lib/dag-run-dir-reap.mts'
 import { resolveKovoStateDir, resolveKovoStatePath, suiteStateEnv } from './lib/kovo-state-dir.mts'
@@ -159,13 +151,9 @@ export interface TrainSection {
 export type WavesSection =
   | { present: false; path: string }
   | { present: true; path: string; total: number; statusCounts: Counts; ready: string[] }
-type RepeatPatchSection =
-  | ({ kind: 'read' } & RepeatPatchSkipped)
-  | { kind: 'unreadable'; message: string }
 export type BacklogSection = {
   present: boolean
   path: string
-  repeatPatchSkipped: RepeatPatchSection
 } & BacklogSummary
 export interface FleetSnapshot {
   schema: typeof FLEET_SNAPSHOT_SCHEMA
@@ -431,23 +419,11 @@ function collectWaves(file: string, readFile: ReadFile): WavesSection {
   return { present: true, path: file, total: list.length, statusCounts, ready }
 }
 
-/** The open rows the drainer's repeat-patch tripwire holds back, judged live; unreadable history fails open. */
-function collectRepeatPatch(items: readonly BacklogItem[], repoDir: string): RepeatPatchSection {
-  const skipOf = repeatPatchSkipOf(repoDir)
-  try {
-    const skips = items.filter(i => i.status === 'open').flatMap(i => skipOf(i) ?? [])
-    return { kind: 'read', ...summarizeRepeatPatchSkips(skips) }
-  } catch (err) {
-    return { kind: 'unreadable', message: errText(err) }
-  }
-}
-
-function collectBacklog(file: string, readFile: ReadFile, repoDir: string): BacklogSection {
+function collectBacklog(file: string, readFile: ReadFile): BacklogSection {
   const section = (present: boolean, items: readonly BacklogItem[]): BacklogSection => ({
     present,
     path: file,
     ...summarizeBacklog(items),
-    repeatPatchSkipped: collectRepeatPatch(items, repoDir),
   })
   let text: string
   try {
@@ -520,7 +496,7 @@ export function collectFleetSnapshot({
     }
   }
   const pool = section('pool', () => collectPool(paths, readFile, now, errors))
-  const backlog = section('backlog', () => collectBacklog(paths.backlog, readFile, repoDir))
+  const backlog = section('backlog', () => collectBacklog(paths.backlog, readFile))
   return {
     schema: FLEET_SNAPSHOT_SCHEMA,
     generatedAt: new Date(now).toISOString(),
@@ -636,10 +612,6 @@ export function formatFleetSnapshot(s: FleetSnapshot): string {
       `backlog   open=${b.open}${tracks.length ? ` (${tracks.join(', ')})` : ''}` +
         (b.claimed ? ` · claimed=${b.claimed}` : ''),
     )
-    const patch = b.repeatPatchSkipped
-    if (patch.kind === 'unreadable')
-      lines.push(`  repeat-patch unavailable (${patch.message.split('\n')[0]})`)
-    else if (patch.count) lines.push(`  repeat-patch ${formatRepeatPatchSkipped(patch)}`)
   }
 
   const radarFailed = s.errors.some(e => e.section === 'radar')

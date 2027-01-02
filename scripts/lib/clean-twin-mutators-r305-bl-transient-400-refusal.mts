@@ -16,13 +16,15 @@
  * Every mutant must reject: the state admitted the same request later, so no state limit explains the refusal.
  *
  * c60-ceee0200ea adds `heldSerialThrottle`: a throttle still closed when the serial twin ends has no later success to
- * disprove it, only its own `Retry-After` (RFC 9110 §10.2.3). The mutant keeps the order of a confirming over-admission
- * round and answers every refused serial write with a refusal that carries the header (any name case, or an empty value).
+ * disprove it. The mutant keeps the order of a confirming over-admission round and answers every refused serial write
+ * with a refusal that carries `Retry-After` (any name case, or an empty value), or with a bare `429` (c60-62b22ce358).
+ * A bare `429` leaves a lost update real, so that variant applies only where the burst moved the leaf further.
  */
 import type { CategoriesOf, ParameterizedMutatorFamily } from './clean-twin-mutator-registry.mts'
 import {
   done,
   isRec,
+  parseObject,
   skip,
   type FuzzSubject,
   type MutationResult,
@@ -39,7 +41,14 @@ export const R305_BL_VARIANTS = {
     'invalid_422',
     'throttled_429',
   ],
-  heldSerialThrottle: ['delay_429', 'name_case_429', 'empty_value_429', 'delay_409', 'delay_400'],
+  heldSerialThrottle: [
+    'bare_429',
+    'delay_429',
+    'name_case_429',
+    'empty_value_429',
+    'delay_409',
+    'delay_400',
+  ],
 } as const
 export type R305BlMutatorName = keyof typeof R305_BL_VARIANTS
 type V = (typeof R305_BL_VARIANTS)['faultBeforeIdenticalSuccess'][number]
@@ -60,18 +69,32 @@ const FAULTS: { readonly [K in V]: { readonly status: number; readonly responseB
   throttled_429: { status: 429, responseBody: BARE },
 }
 const THROTTLES: {
-  readonly [K in ThrottleV]: { readonly status: number; readonly header: readonly [string, string] }
+  readonly [K in ThrottleV]: {
+    readonly status: number
+    readonly headers: Readonly<Record<string, string>>
+  }
 } = {
-  delay_429: { status: 429, header: ['retry-after', '30'] },
-  name_case_429: { status: 429, header: ['Retry-After', '30'] },
-  empty_value_429: { status: 429, header: ['retry-after', ''] },
-  delay_409: { status: 409, header: ['retry-after', '1'] },
-  delay_400: { status: 400, header: ['retry-after', '1'] },
+  bare_429: { status: 429, headers: {} },
+  delay_429: { status: 429, headers: { 'retry-after': '30' } },
+  name_case_429: { status: 429, headers: { 'Retry-After': '30' } },
+  empty_value_429: { status: 429, headers: { 'retry-after': '' } },
+  delay_409: { status: 409, headers: { 'retry-after': '1' } },
+  delay_400: { status: 400, headers: { 'retry-after': '1' } },
 }
 const sent = (m: Rec): string =>
   JSON.stringify([m.origin, m.method, m.path, m.principal, m.requestHeaders, m.requestBody])
 const settledCount = (ms: readonly unknown[]): number =>
   ms.filter(m => isRec(m) && m.status === 200).length
+/** How far a twin moved its `json:$.a.b` leaf; `NaN` when either read has no such number. */
+const moved = (twin: Rec, leafPath: unknown): number => {
+  const keys = typeof leafPath === 'string' ? leafPath.split('.').slice(1) : []
+  const [before, after] = [twin.before, twin.after].map(read => {
+    const body: unknown = isRec(read) ? parseObject(read.responseBody) : null
+    const leaf = keys.reduce<unknown>((v, k) => (isRec(v) ? v[k] : null), body)
+    return typeof leaf === 'number' ? leaf : NaN
+  })
+  return Math.abs(after! - before!)
+}
 const answer = ({ status, responseHeaders, responseBody }: Rec): Rec => ({
   status,
   responseHeaders,
@@ -116,7 +139,12 @@ const heldSerialThrottle =
       return skip('no concurrent burst')
     if (settledCount(concurrentBurst.mutations) <= settledCount(serialTwin.mutations))
       return skip('no over-admission claim rests on the serial refusal')
-    const { status, header } = THROTTLES[v]
+    const { leafPath } = s.input
+    if (v === 'bare_429' && !(moved(concurrentBurst, leafPath) > moved(serialTwin, leafPath)))
+      return skip(
+        'the burst moved no more than the serial twin: a lost update stays real beside a 429',
+      )
+    const { status, headers } = THROTTLES[v]
     const mutations = serialTwin.mutations.map((m: unknown) =>
       isRec(m) && m.status !== 200
         ? {
@@ -124,7 +152,7 @@ const heldSerialThrottle =
             status,
             responseHeaders: {
               ...(isRec(m.responseHeaders) ? m.responseHeaders : {}),
-              [header[0]]: header[1],
+              ...headers,
             },
             responseBody: BARE,
           }

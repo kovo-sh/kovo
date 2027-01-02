@@ -450,7 +450,8 @@ function scorecardOf(
       numberOf(effects, 'authority_gain') +
       numberOf(effects, 'credential_takeover') +
       numberOf(effects, 'minted_credential_reach') +
-      numberOf(effects, 'stored_sink_execution'),
+      numberOf(effects, 'stored_sink_execution') +
+      numberOf(effects, 'accepted_write'),
     sourceOnly: numberOf(end, 'sourceOnly'),
     refusedByReason: refusedByReasonOf(outcomes),
     tier2Confirmed: numberOf(end, 'judged'),

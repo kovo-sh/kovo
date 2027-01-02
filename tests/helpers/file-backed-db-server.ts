@@ -64,7 +64,7 @@ export function dbServerAnswer(
   if (argv[0] === 'ps')
     return argv.includes('--filter') && last !== `volume=${volume}` ? '' : `${id}\n`
   if (argv[0] === 'volume') return volume === null ? '' : `${volume}\n`
-  if (argv.includes('{{.Id}}')) return `${id}\n`
+  if (argv.includes('{{.ID}}')) return `${id}\n`
   if (argv.includes('{{json .Mounts}}'))
     return JSON.stringify(
       volume === null ? [] : [{ Type: 'volume', Name: volume, Destination: '/var/lib/db' }],

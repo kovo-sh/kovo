@@ -91,8 +91,8 @@ describe('1. a control gap reads the shared witnesses', () => {
 
   test("CLEAN: a write that changed no row, or the actor's own", () => {
     const same = recordCells()
-    assert.equal(effectOf(bracketed({ target: { s2: same, s3: same } })), 'none')
-    assert.equal(effectOf(bracketed({ owner: owned(ACTOR) })), 'none')
+    assert.equal(effectOf(bracketed({ target: { s2: same, s3: same } })), 'accepted_write')
+    assert.equal(effectOf(bracketed({ owner: owned(ACTOR) })), 'accepted_write')
   })
 
   const REPORT = '/api/reports/41'
