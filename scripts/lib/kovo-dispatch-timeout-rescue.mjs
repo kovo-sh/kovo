@@ -183,7 +183,7 @@ export function remoteJobExitCode(code, signal, unreachableCode) {
   return code === 0 ? 0 : unreachableCode
 }
 
-/** run-batch SIGTERM->SIGKILL grace for a timed-out job: room for the remote rescue or a local checkpoint. */
+/** run-batch SIGTERM->SIGKILL grace for a timed-out or cancelled job: room for the remote rescue or a local checkpoint. */
 export function timeoutKillGraceMs(job, killGraceMs) {
   if (job?.remoteBundleDispatch)
     return Math.max(killGraceMs, REMOTE_RESCUE_GRACE_MS + REMOTE_RESCUE_PULL_MARGIN_MS)
