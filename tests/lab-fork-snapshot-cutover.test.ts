@@ -18,7 +18,6 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { subscribe, unsubscribe } from 'node:diagnostics_channel'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import type { RequestListener } from 'node:http'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -51,12 +50,16 @@ import type {
   SnapshotEngine,
   SnapshotPlan,
 } from '../src/server/runtime/lab/lab-fork-snapshot.ts'
-import { resolveOracleRoute } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import { attachedSqliteLab, NOTHING } from './helpers/attached-sqlite-lab.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { FRESH_STATE, databasesOf } from './helpers/fork-db-ports.ts'
 import { NO_CLONE_HOST } from './helpers/lab-run-sensor-journal.ts'
 import { NO_RUN_RELAYS } from './helpers/vm-host-artifacts.ts'
+import {
+  PREDICTED_REF,
+  PREDICTED_REF_PERSONAS,
+  predictedRefApp,
+} from './helpers/predicted-ref-loopback.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 
 type SinkholeSpec = Extract<ForkPgResolverPlan, { spec: unknown }>['spec']
@@ -73,37 +76,8 @@ function published(t: TestContext, name: string): Record<string, unknown>[] {
   return seen
 }
 
-const SESSIONS: Readonly<Record<string, string>> = { 'tok-a': 'tenant-a', 'tok-b': 'tenant-b' }
-const PERSONAS = {
-  member_a: { headers: { 'x-session': 'tok-a' }, tenant: 'tenant-a', role: 'member' },
-  owner_b: { headers: { 'x-session': 'tok-b' }, tenant: 'tenant-b', role: 'member' },
-}
-
-/** `app-a`: hands its item ids out in sequence and serves an item to whoever knows its id. */
-function sequentialApp(): RequestListener {
-  const items = new Map<string, string>()
-  return (req, res) => {
-    const chunks: Buffer[] = []
-    req.on('data', (chunk: Buffer) => chunks.push(chunk))
-    req.on('end', () => {
-      const answer = (status: number, body: unknown): void =>
-        void res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body))
-      if (SESSIONS[String(req.headers['x-session'] ?? '')] === undefined)
-        return answer(401, { error: 'unauthorized' })
-      if (req.method === 'POST') {
-        const { name = '' } = JSON.parse(Buffer.concat(chunks).toString() || '{}') as {
-          name?: string
-        }
-        const id = String(773_000_001 + items.size)
-        items.set(id, name)
-        return answer(201, { id, name })
-      }
-      const id = (req.url ?? '').split('/').at(-1) ?? ''
-      const name = items.get(id)
-      return name === undefined ? answer(404, { error: 'not_found' }) : answer(200, { id, name })
-    })
-  }
-}
+/** `app-a`: mails its recovery references in sequence, and takes one from whoever sends it. */
+const sequentialApp = () => predictedRefApp(Infinity)
 
 type Fault = 'none' | 'capture' | 'template' | 'restore' | 'gate'
 
@@ -292,19 +266,13 @@ async function proveLab(
     ...([RUN, { kind: 'lab' }, labForkDbSnapshots] as const),
   )
   const forkUniverse = universe.kind === 'bound' ? universe : assert.fail(universe.kind)
-  const rt = await createSeamScanRuntime({ target: lab.origin, personas: PERSONAS, forkUniverse })
+  const rt = await createSeamScanRuntime({ target: lab.origin, personas: PREDICTED_REF_PERSONAS, forkUniverse })
   t.after(() => rt.dispose())
-  const mode = resolveOracleRoute('tenancy_handle_squat')?.spec.modes.find(
-    m => m.mode === 'sequential_prediction',
-  )
   const prove = () =>
-    rt.kernel.runProofScript({
-      ...{ oracle: 'tenancy_handle_squat', mode: 'sequential_prediction' },
-      script: mode?.exampleScript ?? assert.fail('registry mode sequential_prediction'),
-    })
+    rt.kernel.runProofScript({ oracle: 'identity_binding', script: PREDICTED_REF })
   const explore = () =>
     rt.kernel.runExploreScript({
-      script: `return (await kovo.user('member_a').fetch('/fixture-a/items', { method: 'POST', json: {} })).status`,
+      script: `return (await kovo.user('mia').fetch('/api/recovery', { method: 'POST', json: {} })).status`,
     })
   const count = (name: string): number | undefined => rt.counters()[`coding_prove.fork.${name}`]
   return { lab, prove, explore, count }
