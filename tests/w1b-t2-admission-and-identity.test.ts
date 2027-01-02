@@ -8,6 +8,7 @@
  *   5. the answer that signed the actor in is shown as who it is, its secrets left out;
  *   6. a defect of the attempt itself never hides a sealed effect.
  */
+import { statedAs } from './helpers/stated-verdict.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { storedLeadOf } from '../src/server/verify/leads/stored-lead-projection.ts'
@@ -217,11 +218,11 @@ describe('2. a stored script in the browser of a principal its writer does not o
     const EDITOR = {
       reasoning: 'The page renders the stored markup as it was sent.',
       citations: [span],
-      confidence: 'open',
+      ...statedAs('open'),
     }
     const offer = offerOf(VERDICT_CONFIDENCES as ConfidenceOrder, intake.case.premise)
     assert.equal(decodeSubmitVerdict(EDITOR, offer).kind, 'parsed')
-    const convicted = { ...EDITOR, confidence: 'high' }
+    const convicted = { ...EDITOR, ...statedAs('high') }
     assert.equal(decodeSubmitVerdict(convicted, offer).kind, 'parsed')
   })
 })

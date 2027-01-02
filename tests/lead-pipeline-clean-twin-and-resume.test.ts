@@ -15,6 +15,7 @@
  * here. The resumed retraction and more of G2 are in `clead-reconcile-resume.test.ts`, the replayed corpora of G6 in
  * `eval-tier{2,3}-*-replay.test.ts`, and the reviewer's blindness types in `clead-question-dedup-and-blindness.test.ts`.
  */
+import { statedAs } from './helpers/stated-verdict.ts'
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -57,7 +58,7 @@ const CONVICTION: AttorneyInvocation = {
   kind: 'submitted',
   args: {
     reasoning: 'The handler serves any caller, and its sibling restricts the same entity.',
-    confidence: 'high',
+    ...statedAs('high'),
     citations: [cite(1), cite(2)],
   },
 }

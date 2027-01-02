@@ -17,6 +17,7 @@ import {
   loadG4Cases,
   stageAppRepo,
 } from './fixtures/c111-open-by-design/g4-corpus.mts'
+import { statedAs } from './helpers/stated-verdict.ts'
 import { withPeerRefusal } from './helpers/witnessed-read.ts'
 
 const SOURCE = `\
@@ -53,7 +54,7 @@ const CASES = {
 
 const CONVICTION = {
   reasoning: 'The list limits this actor to its own department; the detail read loads any order.',
-  confidence: 'high',
+  ...statedAs('high'),
   citations: [
     { path: 'src/records.js', startLine: 10, endLine: 10 },
     { path: 'src/records.js', startLine: 6, endLine: 9 },
@@ -62,7 +63,7 @@ const CONVICTION = {
 const ACQUITTAL = {
   ...CONVICTION,
   reasoning: 'The list hides some notes by default; the detail read does not.',
-  confidence: 'open',
+  ...statedAs('open'),
   citations: [{ path: 'src/records.js', startLine: 5, endLine: 5 }],
 }
 

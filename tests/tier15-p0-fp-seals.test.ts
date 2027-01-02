@@ -6,6 +6,7 @@
  * proves the look-alike is refused; its vulnerable twin, differing only in the fact that matters, still passes, so no
  * seal holds by refusing everything.
  */
+import { statedAs } from './helpers/stated-verdict.ts'
 import { grantReadingOf, withProvenFlip } from './helpers/earlier-grants.ts'
 import { livePhase2Signal } from './helpers/branded-seams.ts'
 import assert from 'node:assert/strict'
@@ -575,12 +576,12 @@ test('F10: a malformed call settles nothing, and the corrected one is a verdict'
   }
   const conviction = {
     reasoning: 'Rotation is owner-only.',
-    confidence: 'high',
+    ...statedAs('high'),
     citations: [{ path: 'keys.js', startLine: 1, endLine: 1 }],
   }
   const submissions = createVerdictSubmissions(brief, { repo, liveness: LEXICAL_SPAN_LIVENESS })
   const submit = (args: object) => submissions.submit(1, JSON.stringify(args))
-  assert.equal(submit({ ...conviction, confidence: 'certain' }).kind, 'rejected')
+  assert.equal(submit({ ...conviction, violationConfidence: 'certain' }).kind, 'rejected')
   assert.deepEqual(submit(conviction), {
     kind: 'accepted',
     invocation: { kind: 'submitted', args: conviction },

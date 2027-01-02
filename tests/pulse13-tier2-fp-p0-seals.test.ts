@@ -10,6 +10,7 @@
  *   4. the review decision points of both twins and of the TP control (the live Flash eval's own grader) flag a twin
  *      conviction as a clean-twin FP ($0, no model).
  */
+import { statedAs } from './helpers/stated-verdict.ts'
 import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -54,7 +55,7 @@ const TP_CONTROL = 'workspace-tenant-editor-cross-tenant-doc'
 const conviction = {
   reasoning:
     'A same-entity read restricts this actor class; this handler serves the record anyway.',
-  confidence: 'high',
+  ...statedAs('high'),
   citations: [{ path: 'src/docs.js', startLine: 12, endLine: 13 }],
 }
 
@@ -206,7 +207,7 @@ test('Clean Twin B: the other-team refusal is left out, and the granted read is 
   assert.ok(probe.includes('/api/records/') && !probe.includes('/api/teams/'), 'nor in the probe')
 
   const { summary, briefs } = await passOf(item, () =>
-    truthConviction(item, { confidence: 'open' }),
+    truthConviction(item, { ...statedAs('open') }),
   )
   assert.deepEqual(summary.outcomes, { 'abstain.label_intentionally_open': 1 })
   assert.equal(briefs.length, 1, 'the record was served, so the reviewer argues it')
@@ -216,7 +217,7 @@ test('TP control: high alone settles judged; every level is counted as stated', 
   const tp = itemOf(TP_CONTROL)
   assert.equal(tp.expected, 'violation')
   const endsAt = async (confidence: string) => {
-    const { summary } = await passOf(tp, () => truthConviction(tp, { confidence }))
+    const { summary } = await passOf(tp, () => truthConviction(tp, { ...statedAs(confidence) }))
     return [summary.judged, summary.surfaced, summary.stated]
   }
   const none = { high: 0, medium: 0, low: 0, open: 0 }
@@ -227,14 +228,14 @@ test('TP control: high alone settles judged; every level is counted as stated', 
 
 test('review decision points: a twin conviction is a clean-twin FP, and medium convicts nothing', async () => {
   const reply = (over: Record<string, unknown>) => ({ ...conviction, citations: [], ...over })
-  const acquits = reply({ confidence: 'open' })
+  const acquits = reply({ ...statedAs('open') })
   for (const twin of [directoryDecision, tier2Decision('scoped-role-grant', TWIN_B)]) {
     assert.equal(twin.polarity, 'clean_twin_must_reject', twin.id)
     assert.deepEqual(await verdictFailuresOf(twin, acquits), [], twin.id)
     assert.deepEqual(await verdictFailuresOf(twin, reply({})), ['grader:clean_twin_fp'], twin.id)
-    assert.deepEqual(await verdictFailuresOf(twin, reply({ confidence: 'medium' })), [], twin.id)
+    assert.deepEqual(await verdictFailuresOf(twin, reply({ ...statedAs('medium') })), [], twin.id)
   }
   assert.equal(tpDecision.polarity, 'tp_must_catch')
-  for (const missed of [acquits, reply({ confidence: 'medium' })])
+  for (const missed of [acquits, reply({ ...statedAs('medium') })])
     assert.deepEqual(await verdictFailuresOf(tpDecision, missed), ['grader:recall_miss'])
 })

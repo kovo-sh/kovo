@@ -434,7 +434,8 @@ async function recordReviews(store: Store, runId: string) {
   review.sentBack(dropped!, { transcript, callId: 'call-0', reason: LONG_REASON })
   const lines = { path: 'src/keys.js', startLine: 1, endLine: 4, role: 'unguarded_path' }
   review.verdictGiven(dropped!, () => ({
-    ...{ confidence: 'high', reasoning: 'Nothing checks the role.' },
+    ...{ verdict: 'violation', violationConfidence: 'high' },
+    reasoning: 'Nothing checks the role.',
     citations: [{ path: lines.path, startLine: 1, endLine: 4, check: null }],
   }))
   review

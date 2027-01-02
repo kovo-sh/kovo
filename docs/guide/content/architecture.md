@@ -247,7 +247,8 @@ observed denials (same origin, sibling routes):
     <kovo-example title-html="Example: Reviewer verdict &amp; citation check" tag="Verdict JSON" caption="If any cited line is a comment, doc, or contradicts the code, Kovo skips the finding.">
 <pre><code class="language-json">{
   "reasoning": "Bob approved a loan of another office. OfficePolicy.ts checks the office on sibling loan routes and has no exemption for approvals; this handler never calls it.",
-  "confidence": "high",
+  "verdict": "violation",
+  "violationConfidence": "high",
   "citations": [
     { "path": "src/routes/loans.ts",           "lines": "41-54" },
     { "path": "src/policies/office-policy.ts", "lines": "12-21" }

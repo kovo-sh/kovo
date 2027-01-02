@@ -2,6 +2,7 @@
  * The real review pass over leads of one recorded effect, each on a route and with a scripted reviewer of its own. Real case
  * files, capsules and git intake; only the attorney model is scripted.
  */
+import { statedAs } from './stated-verdict.ts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -47,7 +48,7 @@ const answer = (confidence: VerdictConfidence, cites: readonly Cite[]): Attorney
   kind: 'submitted',
   args: {
     reasoning: 'A sibling handler limits the record this one serves.',
-    confidence,
+    ...statedAs(confidence),
     citations: cites.map(([path, startLine, endLine]) => ({ path, startLine, endLine })),
   },
 })

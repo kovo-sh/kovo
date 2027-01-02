@@ -9,6 +9,7 @@
  *   GUARD      a write restriction convicts a write only; each decoy basis is a sticky acquittal;
  *   LANES      a 25-lead burst never opens more than `lanes` conversations at once.
  */
+import { statedAs } from './helpers/stated-verdict.ts'
 import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -541,7 +542,7 @@ test('blindness: a case carrying any prior judgment does not typecheck', () => {
 
 const conviction = (over: Record<string, unknown> = {}) => ({
   reasoning: 'The update requires an admin; this delete of the whole record checks nothing.',
-  confidence: 'high',
+  ...statedAs('high'),
   citations: [{ path: 'src/items.js', startLine: 1, endLine: 2 }],
   ...over,
 })
@@ -640,7 +641,7 @@ test('lanes: 25 live-effect leads never open more than 4 conversations, all are 
         return {
           kind: 'submitted',
           args: conviction({
-            confidence: 'open',
+            ...statedAs('open'),
           }),
         }
       },

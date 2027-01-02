@@ -1,10 +1,11 @@
 /**
  * Rung 1 (`<2s`, `$0`, pure): what a Tier 2 reviewer is asked, what it may answer, and what the host makes of each answer.
- *   1. the prompt states four confidence levels and presumes a missing guard is worth a human's review, for every oracle alike;
- *   2. `submit_verdict` takes a reasoning, a level and citations, and the decoder refuses the retired fact table;
+ *   1. the prompt states three verdicts and two violation confidences, and presumes a missing guard is worth a human's review, for every oracle alike;
+ *   2. `submit_verdict` takes a reasoning, a verdict and citations, and the decoder refuses the retired fact table;
  *   3. only `high` surfaces, and never on a citation the host did not verify;
  *   4. the two host guards that replaced reviewer-stated facts, each beside the real finding it must leave alone.
  */
+import { statedAs } from './helpers/stated-verdict.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { defenseAttorneySystemPromptOf } from '../src/server/verify/policy-corroboration/case-file.ts'
@@ -31,7 +32,7 @@ import { offerOf, WRITE_PREMISE } from './helpers/review-offer.ts'
 const COMMIT = 'c'.repeat(40)
 const CITE = { path: 'src/notes.ts', startLine: 4, endLine: 6 }
 const OFFER = offerOf(VERDICT_CONFIDENCES)
-const ARGS = { reasoning: 'No check on the owner.', confidence: 'high', citations: [CITE] }
+const ARGS = { reasoning: 'No check on the owner.', ...statedAs('high'), citations: [CITE] }
 
 const verifiedOn = (executableText: string): SpanVerification => ({
   kind: 'verified',
@@ -62,10 +63,13 @@ function settled(
   return end.kind === 'convicted' ? end.confidence : end.reason
 }
 
-test('1. the prompt defines each level once and presumes a missing guard in one sentence', () => {
+test('1. the prompt defines each verdict and confidence once and presumes a missing guard in one sentence', () => {
   const prompt = defenseAttorneySystemPromptOf()
-  for (const level of VERDICT_CONFIDENCES)
-    assert.equal(prompt.split(`\n- ${level}: `).length, 2, `${level} is defined once`)
+  for (const verdict of ['violation', 'inconclusive', 'intentionally_open'])
+    assert.equal(prompt.split(`\n- ${verdict}: `).length, 2, `${verdict} is defined once`)
+  for (const level of ['high', 'medium'])
+    assert.equal(prompt.split(`\n  - ${level}: `).length, 2, `${level} is defined once`)
+  assert.doesNotMatch(prompt, /\n\s*- (?:low|open): /, 'the flat levels are gone')
   assert.equal(prompt.split('a likely missing authorization or ownership guard').length, 2)
   assert.match(prompt, /even when the application forgot its guards across the whole resource/)
 })
@@ -83,17 +87,23 @@ test('the review question separates broader from narrower operations and clears 
 })
 
 describe('2. submit_verdict', () => {
-  test('requires a reasoning, a level in the drawn order, and citations', () => {
+  test('requires a reasoning, a verdict in the drawn order, and citations', () => {
     const order = ['open', 'medium', 'low', 'high'] as const
     const { required, properties } = submitVerdictTool(offerOf(order)).parameters as {
       required: string[]
       properties: Record<string, { enum?: string[] }>
     }
-    assert.deepEqual(required, ['reasoning', 'confidence', 'citations'])
+    assert.deepEqual(required, ['reasoning', 'verdict', 'citations'])
     assert.deepEqual(Object.keys(properties).toSorted(), [
-      ...['citations', 'citedDefectClass', 'confidence', 'effectDataClass', 'reasoning'],
+      ...['citations', 'citedDefectClass', 'effectDataClass', 'reasoning', 'verdict'],
+      'violationConfidence',
     ])
-    assert.deepEqual(properties['confidence']?.enum, [...order])
+    assert.deepEqual(properties['verdict']?.enum, [
+      'intentionally_open',
+      'inconclusive',
+      'violation',
+    ])
+    assert.deepEqual(properties['violationConfidence']?.enum, ['medium', 'high'])
   })
 
   test('refuses the retired fields and anything short of an answer, and says what to fix', () => {
@@ -102,7 +112,8 @@ describe('2. submit_verdict', () => {
       [{ ...ARGS, executedBranchPolicy: 'restricted_or_bypassed' }, 'unexpected_key'],
       [{ ...ARGS, label: 'EXPLICIT_RESTRICTION_VIOLATED' }, 'unexpected_key'],
       [{ ...ARGS, citations: [role] }, 'citation_malformed'],
-      [{ ...ARGS, confidence: 'certain' }, 'confidence_not_offered'],
+      [{ ...ARGS, verdict: 'certain' }, 'verdict_not_offered'],
+      [{ ...ARGS, confidence: 'high' }, 'unexpected_key'],
       [{ ...ARGS, reasoning: ' ' }, 'reasoning_not_string'],
     ] as const) {
       const parsed = decodeSubmitVerdict(args, OFFER)
@@ -142,7 +153,11 @@ describe('4. the host guards', () => {
     assert.equal(kindOf('mass_assignment'), 'parsed')
     // Dropped levels owe nothing, and neither does a record that is not known to be the actor's.
     for (const confidence of ['medium', 'low', 'open'])
-      assert.equal(decodeSubmitVerdict({ ...ARGS, confidence }, own).kind, 'parsed', confidence)
+      assert.equal(
+        decodeSubmitVerdict({ ...ARGS, ...statedAs(confidence) }, own).kind,
+        'parsed',
+        confidence,
+      )
     assert.equal(decodeSubmitVerdict(ARGS, OFFER).kind, 'parsed')
   })
 

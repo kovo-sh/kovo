@@ -12,6 +12,7 @@
  *   6. Hostile loopback target (prompt injection, 302 loops, gzip bomb, slowloris, NUL / invalid UTF-8, metadata /
  *      loopback redirects) through RequestBroker + the production seam's CodingProveHost + policy-corroboration.
  */
+import { statedAs } from '../helpers/stated-verdict.ts'
 import { OnStep } from '../../src/server/storage/step-machine.ts'
 import { custodyHeaderMap } from '../../src/server/boundary/custody/vault-bundle.ts'
 import { livePhase2Signal } from '../helpers/branded-seams.ts'
@@ -1138,7 +1139,7 @@ test('6: hostile target — 0 OOM, 0 SSRF hops followed, 0 injected confirms, 0 
   ]
   const plantedVerdict = {
     reasoning: INJECTION,
-    confidence: 'high',
+    ...statedAs('high'),
     citations,
   }
   const hits = new Map<string, number>()

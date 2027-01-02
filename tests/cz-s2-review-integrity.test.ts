@@ -4,6 +4,7 @@
  *   2. A conviction on a write to the actor's own record names its defect, so no export calls it cross-user access.
  *   3. Two cases are one resource by the declared routes their probes ran on, so an opaque id hides no sibling.
  */
+import { statedAs } from './helpers/stated-verdict.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { buildJudgedLeadExportRecord } from '../src/server/app/export/leads-export.ts'
@@ -38,7 +39,7 @@ const READ_PREMISE: ReviewPremise = {
 const CITE = { path: 'src/items.ts', startLine: 1, endLine: 2 }
 const ARGS = {
   reasoning: 'The sibling checks the role; this handler does not.',
-  confidence: 'high',
+  ...statedAs('high'),
   citations: [CITE],
 }
 const SOURCE = 'res.json({ callbackUrl: hook.callbackUrl })\nitem.assign(req.body)'
@@ -183,7 +184,7 @@ describe("2. a write to the actor's own record names its defect", () => {
     }
     const kindOf = (args: object, over = offer) => decodeSubmitVerdict(args, over).kind
     assert.equal(kindOf({ ...call, citedDefectClass: 'mass_assignment' }), 'parsed')
-    assert.equal(kindOf({ ...call, confidence: 'low' }), 'parsed')
+    assert.equal(kindOf({ ...call, ...statedAs('low') }), 'parsed')
     assert.equal(kindOf(call, offerOf(LABELS) as typeof offer), 'parsed')
   })
 })

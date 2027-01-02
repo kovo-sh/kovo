@@ -7,6 +7,7 @@
  *   3. a CSRF `403` is no peer denial (FC-9);
  *   4. a rejection the wire cannot carry further keeps its ordinary `REJECTED` verdict, hint and recipe.
  */
+import { statedAs } from './helpers/stated-verdict.ts'
 import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
 import { settledBesideGrants, withProvenFlip } from './helpers/earlier-grants.ts'
 import { repoPath } from './helpers/branded-seams.ts'
@@ -322,7 +323,7 @@ async function passOf(
 
 const conviction = (item: G4Case) => ({
   reasoning: 'A same-entity read restricts this actor class; the handler serves it anyway.',
-  confidence: 'high',
+  ...statedAs('high'),
   citations: item.truthCitations,
 })
 

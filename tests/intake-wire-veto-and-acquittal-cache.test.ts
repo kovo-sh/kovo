@@ -5,6 +5,7 @@
  *      under any host draw, while new evidence, a new commit or an operator re-verify earns a fresh review.
  * Store, selector, intake, runner and git intake are the real ones; only the model behind `AttorneyPort` is scripted.
  */
+import { statedAs } from './helpers/stated-verdict.ts'
 import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
@@ -63,7 +64,7 @@ const RBAC = 'intra_tenant_rbac'
 
 const verdictArgs = (label: string) => ({
   reasoning: 'The handler runs with no check.',
-  confidence: label,
+  ...statedAs(label),
   // Both committed sources of this file hold an executable first line there.
   citations: [{ path: 'src/docs.js', startLine: 1, endLine: 1 }],
 })

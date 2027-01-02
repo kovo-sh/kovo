@@ -10,18 +10,41 @@ import { shippedCredentialGapOf } from './shipped-credential-literal.ts'
 import type { CitedSpan, SpanCitation, SpanVerification } from './span-attestor.ts'
 import type { GatedCredential, ReviewPremise } from './verdict-facts-shared.ts'
 
-/** How sure a reviewer is that the operation crossed a boundary (offered in a per-call host-drawn order). */
+/** The level a decoded verdict is stored under (`statedVerdictOf` says how the tool states each). */
 export const VERDICT_CONFIDENCES = ['high', 'medium', 'low', 'open'] as const
 export type VerdictConfidence = (typeof VERDICT_CONFIDENCES)[number]
 /** The one level that surfaces as a finding. `medium`, `low` and `open` are dropped, and counted (`attorney-runner.ts`). */
 export type SurfacedConfidence = Extract<VerdictConfidence, 'high'>
-/** One permutation of the four levels: exactly the order the `submit_verdict` schema offered them in. */
+/** One host-drawn permutation of the four levels: both enums of the `submit_verdict` schema are offered in its order. */
 export type ConfidenceOrder = readonly [
   VerdictConfidence,
   VerdictConfidence,
   VerdictConfidence,
   VerdictConfidence,
 ]
+
+/** What a reviewer can conclude, and how sure it can be of a violation: the two enums `submit_verdict` offers. */
+export type ReviewPolarity = 'violation' | 'intentionally_open' | 'inconclusive'
+export type ViolationConfidence = Extract<VerdictConfidence, 'high' | 'medium'>
+/** A verdict as `submit_verdict` states it: only a violation carries a confidence. */
+export type ReviewerStatement =
+  | { readonly verdict: 'violation'; readonly violationConfidence: ViolationConfidence }
+  | { readonly verdict: Exclude<ReviewPolarity, 'violation'> }
+
+/** How `submit_verdict` states each stored level. Its decoder is the inverse of this map (`submit-verdict.ts`). */
+export function statedVerdictOf(confidence: VerdictConfidence): ReviewerStatement {
+  switch (confidence) {
+    case 'high':
+    case 'medium':
+      return { verdict: 'violation', violationConfidence: confidence }
+    case 'low':
+      return { verdict: 'inconclusive' }
+    case 'open':
+      return { verdict: 'intentionally_open' }
+    default:
+      return assertNever(confidence, 'VerdictConfidence')
+  }
+}
 
 /** The level a finding carries (`null`: the verdict is no finding). */
 export function surfacedConfidenceOf(confidence: VerdictConfidence): SurfacedConfidence | null {
@@ -68,7 +91,11 @@ export type MalformedReplyReason =
   | 'not_an_object'
   | 'unexpected_key'
   | 'reasoning_not_string'
-  | 'confidence_not_offered'
+  | 'verdict_not_offered'
+  /** A violation whose `violationConfidence` is missing or not one of the two offered. */
+  | 'violation_confidence_not_offered'
+  /** A `violationConfidence` beside a verdict that is no violation. */
+  | 'violation_confidence_without_violation'
   | 'effect_data_class_not_offered'
   | 'presented_value_not_offered'
   | 'citations_not_array'

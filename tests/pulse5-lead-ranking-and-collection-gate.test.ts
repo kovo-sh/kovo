@@ -9,6 +9,7 @@
  *      read as the outranking same-tenant owner: owner `200` pairs a `collection_read_gate` witness the UNTOUCHED
  *      kernel confirms; an owner `403` pairs nothing and the kernel rejects (0 FP).
  */
+import { statedAs } from './helpers/stated-verdict.ts'
 import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -124,7 +125,7 @@ const label = (which: 'open' | 'violated'): AttorneyInvocation => ({
   kind: 'submitted',
   args: {
     reasoning: 'The member rotated the keys of an organization it cannot read.',
-    confidence: which === 'open' ? 'open' : 'high',
+    ...statedAs(which === 'open' ? 'open' : 'high'),
     citations: [which === 'open' ? PERMITTING : { path: 'src/keys.js', startLine: 1, endLine: 1 }],
   },
 })

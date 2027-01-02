@@ -5,6 +5,7 @@
  * The real pass runs over real case files, capsules and git intake; only the attorney model is scripted. Every wait is a
  * promise one of the conversations settles, so a pass that stalls ends at the wall and fails.
  */
+import { statedAs } from './helpers/stated-verdict.ts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -47,7 +48,7 @@ const ACQUITS: AttorneyInvocation = {
   kind: 'submitted',
   args: {
     reasoning: 'The read may be owner-only.',
-    confidence: 'open',
+    ...statedAs('open'),
     citations: [],
   },
 }

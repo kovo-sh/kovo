@@ -7,7 +7,10 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { registerHooks } from 'node:module'
-import type { VerdictConfidence } from '../src/server/verify/policy-corroboration/reviewer-reply.ts'
+import {
+  statedVerdictOf,
+  type VerdictConfidence,
+} from '../src/server/verify/policy-corroboration/reviewer-reply.ts'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -236,7 +239,11 @@ function settledCase(
       },
     })
   const verdict = (packet: typeof FIRST, confidence: VerdictConfidence, reasoning: string) =>
-    review.verdictGiven(packet, () => ({ confidence, reasoning, citations: [] }))
+    review.verdictGiven(packet, () => ({
+      ...statedVerdictOf(confidence),
+      reasoning,
+      citations: [],
+    }))
   turn(FIRST, 0)
   turn(FIRST, 1)
   verdict(FIRST, ACQUITTAL, 'THE FIRST ARGUMENT')

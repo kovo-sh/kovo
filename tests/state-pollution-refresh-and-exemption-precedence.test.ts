@@ -17,6 +17,7 @@
  *   TP     with no exemption, one that covers another inbox, or one the caller picks by itself, the conviction stands.
  * The replies are scripted: whether the live model applies the wording is measured by the live Tier 2 evals, not here.
  */
+import { statedAs } from './helpers/stated-verdict.ts'
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
@@ -573,13 +574,13 @@ describe('an explicit exemption before the cited restriction', () => {
   })
   const CONVICTION = {
     reasoning: 'The handler merges the contact without the signature its own guard demands.',
-    confidence: 'high',
+    ...statedAs('high'),
     citations: [span(3), span(4)],
   }
   const ACQUITTAL = {
     ...CONVICTION,
     reasoning: 'The guard below demands a signature that this request did not carry.',
-    confidence: 'open',
+    ...statedAs('open'),
     citations: [span(3)],
   }
 

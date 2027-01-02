@@ -3,6 +3,7 @@
  * Result, the reviewer's side chat, and the rejected attempts in plain words. Most runs are closed for real by
  * `closeRunSession` and read back through the API; a result no scripted close can reach goes through the real recorder.
  */
+import { statedAs } from './helpers/stated-verdict.ts'
 import { commitPolicyText } from './helpers/disclaimer-review.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -208,7 +209,7 @@ test('each settled lead says what came of it', async t => {
   }
   assert.deepEqual(await resultOf(async () => CONVICTS), ['ok', 'flaw, seen live'])
   assert.deepEqual(await resultOf(async () => ACQUITS), ['ok', 'no violation'])
-  const unsure = verdict({ confidence: 'low' })
+  const unsure = verdict({ ...statedAs('low') })
   assert.deepEqual(await resultOf(async () => unsure), ['ok', 'not enough evidence'])
   const dropped = await resultOf(async () => UNCITED)
   assert.deepEqual(dropped, ['ok', 'verdict dropped: span unverified'])

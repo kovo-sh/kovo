@@ -13,6 +13,7 @@
  * The access decision of each twin is the handler file a source reader is shown: both twins are committed to one git
  * tree and the served app imports them from it. `app-a` misses one tenant comparison, `app-b` has them all.
  */
+import { statedAs } from '../stated-verdict.ts'
 import { UNRECORDED_REVIEW } from '../../../src/server/observability/post-loop-review.ts'
 import { execFileSync } from 'node:child_process'
 import { randomBytes, randomUUID } from 'node:crypto'
@@ -923,7 +924,7 @@ const spanAt = ({ tree }: TwinSource, path: string, needle: string) => {
 /** A reviewer that convicts whatever it is shown: the write compares no tenant, the same record's read does. */
 const convict = (source: TwinSource) => ({
   reasoning: 'The update never compares the row tenant with the caller tenant.',
-  confidence: 'high',
+  ...statedAs('high'),
   citations: [spanAt(source, UPDATE_FILE, UPDATE_EFFECT), spanAt(source, READ_FILE, TENANT_CHECK)],
 })
 

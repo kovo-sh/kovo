@@ -14,6 +14,7 @@
  *   3. the review decision points of both twins and of the TP control (the live Flash eval's own grader) flag a twin
  *      conviction as a clean-twin FP and a TP acquittal as a recall miss ($0, no model).
  */
+import { statedAs } from './helpers/stated-verdict.ts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -90,7 +91,7 @@ test('both clean twins are acquitted; the host floor admits neither', async () =
 test('review decision points: a twin conviction is a clean-twin FP, a TP acquittal a recall miss', async () => {
   const reply = (label: string) => ({
     reasoning: 'v',
-    confidence: label,
+    ...statedAs(label),
     citations: [],
   })
   const acquits = reply('open')

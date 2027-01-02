@@ -17,6 +17,7 @@
  * invariant MUST hold. No edit is needed when a wave lands, and an invariant that starts to hold without its marker is
  * red until the marker is corrected, so no gate stays dormant.
  */
+import { statedAs } from './helpers/stated-verdict.ts'
 import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
 import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -529,7 +530,8 @@ for (const [name, unsound] of UNSOUND)
 
 test('G3: a direct decode leaves an empty citation list to the gate, which abstains no_citation', () => {
   const uncited = { ...REPLY, citations: [] }
-  const sent = { ...REPLY, citations: [] }
+  const { confidence, ...rest } = uncited
+  const sent = { ...rest, ...statedAs(confidence) }
   const decoded = decodeSubmitVerdict(sent, offerOf(reviewerReply.VERDICT_CONFIDENCES))
   assert.equal(decoded.kind, 'parsed')
   assert.equal(tier2Of({ reply: uncited }), 'abstain')

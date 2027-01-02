@@ -117,7 +117,7 @@ const notSoleCall = (turnToolCalls: number): SubmitVerdictCall => ({
 })
 
 const UNCITED_FINDING =
-  `${SUBMIT_VERDICT_TOOL_NAME} rejected (no_citation): high and medium cite the executable production lines they rest on, the ` +
+  `${SUBMIT_VERDICT_TOOL_NAME} rejected (no_citation): a violation cites the executable production lines it rests on, the ` +
   `handler first. Fix it and call ${SUBMIT_VERDICT_TOOL_NAME} again.`
 
 export function createVerdictSubmissions(
@@ -152,7 +152,7 @@ export function createVerdictSubmissions(
     if (fault === null) return checked
     asked.add(kind)
     return rejected(
-      `${SUBMIT_VERDICT_TOOL_NAME} ${fault}\nCall ${SUBMIT_VERDICT_TOOL_NAME} again with the confidence the source ` +
+      `${SUBMIT_VERDICT_TOOL_NAME} ${fault}\nCall ${SUBMIT_VERDICT_TOOL_NAME} again with the verdict the source ` +
         'supports. This is asked once: your next valid verdict is final.',
     )
   }

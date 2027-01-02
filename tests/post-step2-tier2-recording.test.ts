@@ -4,6 +4,7 @@
  * reviewer cases run the real live binder (turn driver, provider transport, transcript writer) against a loopback
  * `/v1/responses` server: only the model and the container exec boundary are stand-ins.
  */
+import { statedAs } from './helpers/stated-verdict.ts'
 import assert from 'node:assert/strict'
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
@@ -180,9 +181,33 @@ test('each settled review keeps its own result, its time and what was prepared f
   assert.ok(judged)
   assert.equal(file?.packetSha256, live.row.packetSha256)
 
-  assert.equal((await resultOf(async () => ACQUITS)).row.result.kind, 'no_violation')
-  const unsure = verdict({ confidence: 'low' })
-  assert.equal((await resultOf(async () => unsure)).row.result.kind, 'not_enough_evidence')
+  /** The verdict keys the real close wrote, read back from the run's timeline. */
+  const statedIn = (events: typeof live.events) =>
+    events
+      .map(event => (event.detail as { body?: Record<string, unknown> }).body)
+      .filter(body => body?.['kind'] === 'verdict_given')
+      .map(body => {
+        const {
+          reasoning: _,
+          citations: __,
+          ...stated
+        } = body!['verdict'] as Record<string, unknown>
+        return stated
+      })
+  assert.deepEqual(statedIn(live.events), [{ verdict: 'violation', violationConfidence: 'high' }])
+  const acquitted = await resultOf(async () => ACQUITS)
+  assert.equal(acquitted.row.result.kind, 'no_violation')
+  assert.deepEqual(statedIn(acquitted.events), [{ verdict: 'intentionally_open' }])
+  const likely = await resultOf(async () =>
+    verdict({ ...statedAs('medium'), citations: [cite(1), cite(2)] }),
+  )
+  assert.equal(likely.row.result.kind, 'not_enough_evidence')
+  assert.deepEqual(statedIn(likely.events), [
+    { verdict: 'violation', violationConfidence: 'medium' },
+  ])
+  const unsure = await resultOf(async () => verdict({ ...statedAs('low') }))
+  assert.equal(unsure.row.result.kind, 'not_enough_evidence')
+  assert.deepEqual(statedIn(unsure.events), [{ verdict: 'inconclusive' }])
   const dropped = await resultOf(async () => UNCITED)
   assert.deepEqual(dropped.row.result, {
     ...{
