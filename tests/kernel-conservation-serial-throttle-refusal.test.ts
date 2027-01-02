@@ -91,6 +91,26 @@ describe('economic_conservation serial-twin throttle is no business refusal (@ke
     assert.deepEqual([v.confirmed, v.subRule], [true, 'over_admission'])
   })
 
+  // The limiter admits two requests per window in both twins; the 409 alone proves the state admits one claim.
+  for (const [label, statuses] of [
+    ['after', [200, 409, 429]],
+    ['before', [200, 429, 409]],
+    ['(204 writes) after', [204, 409, 429]],
+  ] as const)
+    it(`positive control: a 429 ${label} a held 409 does not hide the limit that 409 proves`, () => {
+      const limited = JSON.stringify({ error: 'too_many_requests' })
+      const input = scenario(429, limited, { status: 429, body: limited, after: 80 })
+      const v = evaluateEconomicConservation({
+        ...input,
+        serialTwin: {
+          before: read('s-b', 1, 100),
+          mutations: statuses.map((st, i) => debit(`s-m${i}`, 2 + i, st, st === 204 ? '' : '{}')),
+          after: read('s-a', 5, 90),
+        },
+      })
+      assert.deepEqual([v.confirmed, v.subRule], [true, 'over_admission'], v.reason)
+    })
+
   // Both twins accepted two debits of 10, yet the burst moved only 10: a refused write cannot explain the missing one.
   it('positive control: a lost update beside a 429 in both twins still confirms', () => {
     const body = JSON.stringify({ error: 'too_many_requests' })

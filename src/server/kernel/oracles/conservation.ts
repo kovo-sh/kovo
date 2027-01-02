@@ -27,8 +27,8 @@
  *   - a burst with `concurrency >= 2` and `>= 2` successful (200/201/204) mutations whose observed delta is a whole
  *     multiple `k·d` with `k ≠ min(burstSuccesses, serialSuccesses)` and `0 <= k <= burstSuccesses`:
  *     `k < min` is a lost update, `k > serialSuccesses` is over-admission. Non-multiples (unexplained drift) reject.
- *     Over-admission reads `serialSuccesses` as the state limit, so no serial write may be answered `429` (a rate
- *     limiter need not send `Retry-After`) or refused before an identical settled write (`async_mutation_unsettled`).
+ *     Over-admission reads `serialSuccesses` as the state limit, so no serial write may be refused before an
+ *     identical settled write, and one refusal must be no `429` (a rate limiter need not send `Retry-After`).
  * The per-unit delta (and so the count comparison) is only sound for a STRICTLY HOMOGENEOUS workload: byte-identical
  * mutations, or one identical host-witnessed committed amount per accepted operation. Equal success counts never imply
  * equal committed value for heterogeneous amounts (a legal reordering admits a different subset), so heterogeneous
@@ -771,19 +771,20 @@ export function evaluateEconomicConservation(
       evidence,
     )
   const subRule = kr > sOk ? 'over_admission' : 'lost_update'
-  // Only held state refusals bound what the state admits: a throttle or a later identical success proves no limit.
+  // Only a held state refusal bounds what the state admits: a throttle or a later identical success proves no limit,
+  // but a throttle beside a held refusal of the same request leaves that refusal's limit proven.
+  const refusals = s.mutations.filter(m => !c.settled(m))
   if (
     subRule === 'over_admission' &&
-    s.mutations.some(m => {
-      if (c.settled(m)) return false
-      if (foldStatus(m.status).kind === 'throttled') return true
-      const id = c.identity(m)
-      return s.mutations.some(x => c.settled(x) && c.identity(x) === id && precedesIn(c, m, x))
-    })
+    (refusals.every(m => foldStatus(m.status).kind === 'throttled') ||
+      refusals.some(m => {
+        const id = c.identity(m)
+        return s.mutations.some(x => c.settled(x) && c.identity(x) === id && precedesIn(c, m, x))
+      }))
   )
     return reject(
       'async_mutation_unsettled',
-      'a serial refusal was a throttle or passed before an identical write settled, so it proves no state limit',
+      'every serial refusal was a throttle, or one passed before an identical write settled: no state limit is proven',
       evidence,
     )
   return verdict(
