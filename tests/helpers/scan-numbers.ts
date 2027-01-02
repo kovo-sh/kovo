@@ -16,7 +16,7 @@ import { sessionSeamRunFields } from '../../src/server/orchestration/run-session
 import { openRunSession } from '../../src/server/orchestration/run-session.ts'
 import { realGrant } from './real-grant.ts'
 import { soloModelProfile } from './solo-model-profile.ts'
-import { mountSourceRepo } from './source-repo.ts'
+import { mountSourceRepo, sourceDirOf } from './source-repo.ts'
 import { withEnv } from './with-env.ts'
 import { simWorkerBackend } from '../sim/sim-engine-exec.ts'
 import { startHttpFixture } from '../v4-tier-helpers.ts'
@@ -116,6 +116,7 @@ export async function scanOf(
     },
     store.run(seeded.id),
     { kind: 'null', worker: { title: 'Scan', objective: 'Scan the target' } },
+    sourceDirOf(store, seeded.id),
   )
   const { run } = session
   const seam = {
