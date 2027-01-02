@@ -157,7 +157,7 @@ export class Engine {
   }
 
   get(path: readonly string[], query?: Query): Promise<Result<unknown, EngineFault>> {
-    return this.#call({ method: 'GET', path, query })
+    return this.#call({ method: 'GET', path, ...(query !== undefined ? { query } : {}) })
   }
 
   post(
@@ -165,7 +165,7 @@ export class Engine {
     json?: unknown,
     query?: Query,
   ): Promise<Result<unknown, EngineFault>> {
-    return this.#call({ method: 'POST', path, query, json })
+    return this.#call({ method: 'POST', path, ...(query !== undefined ? { query } : {}), json })
   }
 
   /** The files of a container, without its mounts and without pausing it, as the image `repo`. */
@@ -187,7 +187,7 @@ export class Engine {
 
   /** Removes one thing; one that is not there is removed already. */
   async remove(path: readonly string[], query?: Query): Promise<Result<unknown, EngineFault>> {
-    return ifThere(await this.#call({ method: 'DELETE', path, query }))
+    return ifThere(await this.#call({ method: 'DELETE', path, ...(query !== undefined ? { query } : {}) }))
   }
 
   /** The tar of `path` in a container, running, paused or never started. Its first entry is named after `path`'s end. */
