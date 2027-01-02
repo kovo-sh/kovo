@@ -6,8 +6,8 @@ import { createHash } from 'node:crypto'
 import { mkdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { forceTreeSync } from '../core/fs/durable-file.ts'
+import { err, ok, unwrapOrThrow, type Result } from '../core/fx/result.ts'
 import { parseBlobRef } from '../core/ids/custody-ids.ts'
-import { brandAcrossModuleCopies } from '../core/js/module-copy-brand.ts'
 import {
   collectDirectArtifactIdsForRun,
   filterUnreferencedDirectArtifactIds,
@@ -29,17 +29,7 @@ import {
   writeBlobFile,
 } from './store-session-files.ts'
 import { TenantIsolationError, normalizeTenantId } from './store-session-tenant.ts'
-
-/** There is no blob of this id for the caller: it was never stored, was removed, or its file is damaged. */
-export class BlobMissingError extends Error {
-  static {
-    brandAcrossModuleCopies(this, 'BlobMissingError')
-  }
-  constructor() {
-    super('Artifact not found.')
-    this.name = 'BlobMissingError'
-  }
-}
+import type { BlobLost } from './store-session-types.ts'
 
 /** What this server knows of the stored files of one run, from its first write or its end on until all is settled. */
 interface RunFiles {
@@ -282,8 +272,30 @@ export abstract class StoreSessionArtifacts extends StoreSessionCore {
     return this.readBlobBytes(blobId, runId, tenantId).toString('utf8')
   }
 
-  /** The blob's exact stored bytes, checked against its id. Throws {@link BlobMissingError}, also for a damaged file. */
+  /** The blob's exact stored bytes, for a caller that needs them: a missing blob and a refused read are thrown. */
   readBlobBytes(blobId: string, runId?: string, tenantId?: string): Buffer {
+    return unwrapOrThrow(this.findBlobBytes(blobId, runId, tenantId), lost =>
+      lost.kind === 'blob_missing' ? new Error('Artifact not found.') : lost.cause,
+    )
+  }
+
+  /** The blob's exact stored bytes, checked against its id. */
+  findBlobBytes(blobId: string, runId?: string, tenantId?: string): Result<Buffer, BlobLost> {
+    try {
+      const bytes = this.lookForBlob(blobId, runId, tenantId)
+      return bytes === null ? err({ kind: 'blob_missing' }) : ok(bytes)
+    } catch (error) {
+      const cause = error as NodeJS.ErrnoException
+      if (cause.syscall === undefined) throw error
+      return err({ kind: 'blob_unreadable', code: cause.code ?? cause.syscall, cause })
+    }
+  }
+
+  private lookForBlob(
+    blobId: string,
+    runId: string | undefined,
+    tenantId: string | undefined,
+  ): Buffer | null {
     if (parseBlobRef(blobId) === null) throw new Error('Invalid blob ID.')
     let resolvedTenant: string
     if (tenantId !== undefined) {
@@ -355,7 +367,7 @@ export abstract class StoreSessionArtifacts extends StoreSessionCore {
         }
       }
     }
-    throw new BlobMissingError()
+    return null
   }
 
   collectRunCleanupFiles(runId: string): { sessionIds: string[]; artifactIds: Set<string> } {

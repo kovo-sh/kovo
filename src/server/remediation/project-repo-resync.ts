@@ -1,6 +1,6 @@
 /**
  * Single authoritative "re-sync one linked repo into a project" primitive (shallow `historyDepth: 1`
- * clone via `syncGithubRepos` + repo-derived spec upsert + stale-spec purge + `repo.resynced` event).
+ * clone via `cloneGithubRepo` + repo-derived spec upsert + stale-spec purge + `repo.resynced` event).
  *
  * Shared by the manual per-repo Re-sync RPC (`app/rpc/sources.ts`) and the automatic scan-start sync
  * (`./scan-start-repo-sync.ts`) so the clone / spec-invalidation logic never forks into two paths. The bulk
@@ -8,7 +8,10 @@
  */
 import { assertNever } from '../../shared/run-status.ts'
 import type { StorePart } from '../store.ts'
-import { projectReposDir, syncGithubRepos } from './github-repo-sync.ts'
+import { isErr, ok, type Result } from '../core/fx/result.ts'
+import { projectReposDir } from './github-repo-sync.ts'
+import { cloneGithubRepo } from './github-repo-sync-clone.ts'
+import type { RepoRestoreFailed } from './github-repo-sync-types.ts'
 import type { GithubSyncOptions, SyncedGithubRepo } from './github-repo-sync.ts'
 
 export type ProjectRepoResyncStore = StorePart<'directory' | 'event' | 'project' | 'projectsRepo' | 'upsertProjectSpecRaw'>
@@ -87,19 +90,17 @@ export async function resyncProjectRepo(
   projectId: string,
   repoSlug: string,
   options: ProjectRepoResyncOptions = {},
-): Promise<ProjectRepoResyncResult> {
+): Promise<Result<ProjectRepoResyncResult, RepoRestoreFailed>> {
   db.project(projectId)
   const { signal, previousCommitSha, skipSpecsIfUnchanged, ...syncOptions } = options
-  const synced = await syncGithubRepos([repoSlug], signal, {
+  const cloneDir = syncOptions.cloneDir ?? projectReposDir(db.directory, projectId)
+  const synced = await cloneGithubRepo(repoSlug, cloneDir, signal, {
     dataDir: db.directory,
-    cloneDir: projectReposDir(db.directory, projectId),
     historyDepth: 1,
     ...syncOptions,
   })
-  const repo = synced[0]
-  if (!repo) {
-    throw new Error(`Repository "${repoSlug}" could not be synced.`)
-  }
+  if (isErr(synced)) return synced
+  const repo = synced.value
   const specsUnchanged = Boolean(skipSpecsIfUnchanged) && sameCommitSha(previousCommitSha, repo.commitSha)
   const { specsImported, staleSpecsRemoved, keptSpecWarnings } = specsUnchanged
     ? { specsImported: 0, staleSpecsRemoved: 0, keptSpecWarnings: [] }
@@ -113,7 +114,7 @@ export async function resyncProjectRepo(
     unreadableSpecsKept: keptSpecWarnings.length,
     specsUnchanged,
   })
-  return {
+  return ok({
     fullName: repo.fullName,
     defaultBranch: repo.defaultBranch,
     commitSha: repo.commitSha ?? null,
@@ -121,5 +122,5 @@ export async function resyncProjectRepo(
     specsImported,
     specsUnchanged,
     warnings: [...repo.warnings, ...keptSpecWarnings],
-  }
+  })
 }

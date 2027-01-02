@@ -19,6 +19,14 @@ import type * as tables from './schema.ts'
 /** No such run is stored (any more). A run that is there and cannot be read throws the database's own error. */
 export type RunMissing = { readonly kind: 'run_not_found' }
 
+/**
+ * Why a stored blob has no bytes. `blob_missing`: it was never stored, was removed, or its file is damaged.
+ * `blob_unreadable`: the file system refuses to read it now, which does not say that it is gone.
+ */
+export type BlobLost =
+  | { readonly kind: 'blob_missing' }
+  | { readonly kind: 'blob_unreadable'; readonly code: string; readonly cause: Error }
+
 /** Where a runtime_confirmed finding's persisted proof currently lives. */
 export interface ConfirmationEvidence {
   /** True only when the persisted evidence satisfies the oracle for the claimed class. */
@@ -487,6 +495,7 @@ export interface DbSession {
   unsettledEnds(): string[]
   clearUnsettledEnd(runId: string): { readonly error: unknown } | null
   readBlobBytes(blobId: string, runId?: string, tenantId?: string): Buffer
+  findBlobBytes(blobId: string, runId?: string, tenantId?: string): Result<Buffer, BlobLost>
   readBlob(blobId: string, runId?: string, tenantId?: string): string
   collectRunCleanupFiles(runId: string): { sessionIds: string[]; artifactIds: Set<string> }
   filterUnreferencedFlatArtifacts(artifactIds: ReadonlySet<string>): string[]
