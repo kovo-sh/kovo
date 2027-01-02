@@ -650,7 +650,8 @@ type JoinClassified = {
  * an unverified ticket (but the first whose check never ran), or one re-armed after two gate failures in a row (`gateFailureStanding`), so a
  * repeatedly red branch never ejects riders from its batch again; as lead only, a critical one whose last gate reached
  * no verdict (`leadSoloReason`). A critical ticket left queued keeps every non-critical one queued with it: none gates
- * ahead of it.
+ * ahead of it. Two isolated leads never gate in a row while others wait (`lastWasSolo`; recorded 2027-01-02: three in a
+ * row kept twelve checked branches waiting for 18 minutes): the second stays queued for one claim. A critical one never waits.
  */
 export function isolateUnverified<
   T extends {
@@ -659,11 +660,24 @@ export function isolateUnverified<
     readonly requeues?: unknown
     readonly priority?: unknown
   },
->(tickets: readonly T[]): { readonly tickets: readonly T[]; readonly line: string | null } {
+>(
+  tickets: readonly T[],
+  lastWasSolo: boolean,
+): {
+  readonly tickets: readonly T[]
+  readonly line: string | null
+  readonly isSolo: boolean
+} {
   const lead = tickets[0]
   const why = lead ? leadSoloReason(lead) : null
-  if (lead && why !== null)
+  const givesWay =
+    lastWasSolo &&
+    lead !== undefined &&
+    entryPriority(lead) !== 'critical' &&
+    tickets.some(t => soloReason(t) === null)
+  if (lead && why !== null && !givesWay)
     return {
+      isSolo: true,
       tickets: [lead],
       line:
         tickets.length > 1
@@ -680,6 +694,7 @@ export function isolateUnverified<
   const criticalLeft = left.some(r => entryPriority(r.t) === 'critical')
   const grouped = reasons.filter(r => r.why === null).map(r => r.t)
   return {
+    isSolo: false,
     tickets: criticalLeft ? grouped.filter(t => entryPriority(t) === 'critical') : grouped,
     line: left.length
       ? `CLAIM_UNVERIFIED_LEFT_QUEUED branches=${left.map(r => r.t.branch).join(',')} ` +
