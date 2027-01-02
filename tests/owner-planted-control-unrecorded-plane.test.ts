@@ -15,6 +15,7 @@ import {
   verifyCompositeReceipt,
   type CompositeProofReceipt,
 } from '../src/server/composite-receipt.ts'
+import { refusedAnonymous } from './helpers/composite-owner-planted.ts'
 import {
   controlScope,
   presentsNoCredential,
@@ -25,7 +26,8 @@ const corpus = loadCorpus(resolve(dirname(fileURLToPath(import.meta.url)), '..')
 type Pin = CorpusCase & { readonly unrecordedHeaderPlanes?: readonly string[] }
 const caseOf = (id: string): Pin => corpus.find(c => c.id === id)!
 const PIN = caseOf('r305-pmr-unrecorded-control-plane-4fd13ef73f11-fp')
-const ANONYMOUS = caseOf('aks-w1d-composite-authz-terminal-tp')
+const SIBLING = caseOf('aks-w1d-composite-authz-terminal-tp')
+const ANONYMOUS = refusedAnonymous(SIBLING)
 type Headers = Record<string, string>
 
 const withControlHeaders = (c: CorpusCase, requestHeaders: Headers): CorpusCase => ({
@@ -82,14 +84,14 @@ describe('an owner-planted control whose request headers the host never recorded
   })
 
   it('rejects an anonymous control, and a chain with neither or only the terminal plane recorded', () => {
-    for (const c of [PIN, ANONYMOUS])
+    for (const c of [PIN, SIBLING, ANONYMOUS])
       for (const ids of [['hop2_ctl'], ['hop2_prb'], ['hop2_ctl', 'hop2_prb']])
         assert.equal(confirms(c, ids), false, `${c.id} ${ids.join()}`)
   })
 
   it('TP twins: a recorded plane still binds, empty or beside content negotiation', () => {
     const noise = { accept: 'application/json', 'user-agent': 'qa/1.0' }
-    for (const c of [PIN, ANONYMOUS])
+    for (const c of [PIN, SIBLING])
       for (const headers of [{}, noise])
         assert.equal(confirms(withControlHeaders(c, headers), []), true, c.id)
   })
@@ -127,12 +129,19 @@ describe("an owner-planted control on another credential plane than the terminal
       )
   })
 
-  it('TP twins: the same jar binds beside content negotiation, and an anonymous control may shed it', () => {
+  it('TP twin: the same jar binds beside content negotiation', () => {
     const noise = { cookie, accept: 'application/json', 'user-agent': 'qa/1.0' }
     assert.equal(confirms(withControlHeaders(COOKIE, noise), []), true)
+  })
+
+  it('an anonymous control may shed the jar and still asks for the same object, but proves no claim', () => {
     const exchanges = ANONYMOUS.exchanges.map(e =>
       e.id === 'hop2_prb' ? { ...e, requestHeaders: { cookie } } : e,
     )
-    assert.equal(confirms({ ...ANONYMOUS, exchanges }, []), true)
+    const entries = entriesOf({ ...ANONYMOUS, exchanges }, [])
+    const at = (id: string) => entries.find(e => e.exchangeId === id)!
+    const scope = controlScope(at('hop2_ctl'), at('hop2_prb'), ['inv_7Kq2Lm5x'], () => true)
+    assert.equal(scope?.kind, 'same')
+    assert.equal(confirms({ ...ANONYMOUS, exchanges }, []), false)
   })
 })

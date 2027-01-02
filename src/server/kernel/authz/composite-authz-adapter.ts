@@ -24,7 +24,6 @@ import {
   isTransportHeaderKey,
 } from '../fact-graph/predicates.ts'
 import { carriesCanaryBytes } from '../support/canary-bytes.ts'
-import { hostTenantHandle, sameAttestedTenant } from '../support/entity-handle.ts'
 import { bindEvidence } from '../support/evidence-binding.ts'
 import { firstCreateMint } from '../support/first-sight.ts'
 import { clockArmOf, legacyClockBefore, strictlyBeforeByHostOrder } from '../support/host-order.ts'
@@ -34,6 +33,7 @@ import { namesIdempotency } from '../support/request-idempotency-keys.ts'
 import { readResponseJson, walkJson } from '../support/response-json.ts'
 import { foldStatus, outcomeIsNotFound } from '../support/typed-outcome.ts'
 import { isBrowserAmbientHeader } from '../support/viewer-planes.ts'
+import { recordedFact, writeHeld, writesCreditedTarget } from '../support/write-held.ts'
 import {
   isTimeDescriptorKey,
   isVolatileStateKey,
@@ -63,7 +63,6 @@ import {
   namesAny,
   namesOnlySiblings,
   outlivesReadback,
-  presentsNoCredential,
   sightingsOf,
   type ChainPersonas,
 } from './owner-planted-control.ts'
@@ -661,6 +660,77 @@ export function evidenceAgainstPlantedClaim<E extends Entry>(
   return mayBeUsedUp(claim) ? 'owner_planted_delete_needs_two_alike_owner_reads' : null
 }
 
+interface CitedWrite<E extends Entry> {
+  readonly term: E
+  /** The reader's same read before the terminal (else the readback: the create already showed the object there). */
+  readonly before: E
+  readonly readback: E
+  readonly control: E
+  readonly helpers: ChainPersonas<E>
+}
+
+/**
+ * Whether the write `readback` shows holds over the whole ledger ({@link writeHeld}): the same reader's later reads, and
+ * the owner's too where the prober's own read showed it. An app may serve a write once and then roll it back.
+ */
+function holdsOverLedger<E extends Entry>(
+  sealed: SealedChain<E>,
+  { setupEx: setup, atoms }: OwnerPlantedObject<E>,
+  isStillShown: (read: E) => boolean,
+  { term, before, readback, control, helpers: h }: CitedWrite<E>,
+): boolean {
+  const factOf = (e: E) =>
+    recordedFact({ ...e.step, ...(e.origin == null ? {} : { origin: e.origin }) })
+  const [probe, was, now] = [factOf(term), factOf(before), factOf(readback)]
+  if (!probe || !was || !now) return false
+  const round = { probe, before: was, readback: now, targetId: atoms[0]!, leakedRowId: null }
+  const arms = sealed.rows.map(({ e, at }) => ({
+    e,
+    ref: at.ref,
+    exchange: {
+      origin: e.origin ?? null,
+      method: requestOf(e).method,
+      pathAndQuery: entryRawPath(e),
+    },
+  }))
+  const armOf = (e: E) => arms.find(a => a.e === e)!
+  const isEnd = (e: E): boolean => {
+    const fact = factOf(e)
+    return fact !== null && writesCreditedTarget(fact, round)
+  }
+  const isHeldFrom = (read: E): boolean =>
+    writeHeld({
+      view: sealed.view,
+      window: arms,
+      probe: armOf(term),
+      before: armOf(before),
+      readback: armOf(read),
+      controls: [armOf(control).ref],
+      neverOwnerRead: x =>
+        !isEntryReadOperation(x.e) ||
+        h.isCredentialless(x.e) ||
+        (hopActor(x.e) !== null && !h.sameAccount(x.e, read)),
+      stillShown: x => isStillShown(x.e),
+      writesTarget: x => isEnd(x.e),
+    })
+  const ownerRead = h.sameAccount(readback, setup)
+    ? undefined
+    : sealed.rows.find(
+        ({ e }) =>
+          sealed.before(readback, e) &&
+          h.sameAccount(e, setup) &&
+          isEntryReadOperation(e) &&
+          entryRawPath(e) === entryRawPath(readback),
+      )?.e
+  const isRewrittenSince = (read: E): boolean =>
+    sealed.rows.some(({ e }) => sealed.before(readback, e) && sealed.before(e, read) && isEnd(e))
+  const isOwnerShown =
+    ownerRead === undefined ||
+    isRewrittenSince(ownerRead) ||
+    (isStillShown(ownerRead) && isHeldFrom(ownerRead))
+  return isOwnerShown && isHeldFrom(readback)
+}
+
 /**
  * Whether the chain proves the prober's effect on an object its owner planted (module doc). The chain is closed: beside
  * the create, the terminal, the refused control and the owner's readback with its baseline, no credentialed exchange was
@@ -668,7 +738,8 @@ export function evidenceAgainstPlantedClaim<E extends Entry>(
  *  - a read serves content the owner wrote in the create, as a whole leaf the prober never sent;
  *  - a write shows in the owner's later read of the object: the member that held what the owner wrote holds what the
  *    terminal sent, or the record moved since the same read before the terminal, to a state its create did not answer.
- *    An answer that does not show the object is unobserved state, never a change;
+ *    An answer that does not show the object is unobserved state, never a change. The write holds over the whole ledger:
+ *    a later read that shows it rolled back, with no write in between that explains it, refuses the claim;
  *  - a `DELETE` shows in the owner's own read of the very target it named: served with the object before the terminal, and
  *    the same wire request answered not-found after it. One served read may itself use the object up (a credential shown
  *    once), so the owner reads it at least twice before the terminal, one after the other, and every answer holds one state
@@ -698,25 +769,18 @@ export function evaluateCompositeAuthzTerminal<E extends Entry>(
   const termHop = receipt.hops.find(x => x.hopId === receipt.terminalImpact.terminalHopId)!
   const { preChainControlExchangeIds: pre, postChainReadbackExchangeIds: post } =
     receipt.terminalImpact
-  const distinct = sameAttestedTenant(
-    hostTenantHandle(h.tenantOf(setup)),
-    hostTenantHandle(h.tenantOf(term)),
-  )
   const controlChain = { entries: rows, setup, term, before, helpers: h }
+  // Only a refusal of the prober's own account denies them: a feed every signed-in member reads refuses an anonymous caller.
   const isControl = (c: E): boolean => {
     if (c.step.arm !== 'control' || c.cleanSession === false || !before(setup, c)) return false
+    if (h.isCredentialless(c) || !h.sameAccount(c, term)) return false
     const scope = controlScope(c, term, atoms, chain.isObjectId)
     if (scope === null) return false
     const sightings = scope.kind === 'sibling' ? sightingsOf(scope.id, c, controlChain) : []
     const isRefused =
       deniesObject(c, term, h, atoms) ||
       (hidesObject(c, term) && (scope.kind === 'same' || sightings.length > 0))
-    const isStrict = planted.needsOwnRefusal || planted.openingFlags.length > 0
     if (!isRefused) return false
-    if (h.isCredentialless(c))
-      return (
-        scope.kind === 'same' && distinct === 'distinct' && !isStrict && presentsNoCredential(c)
-      )
     // What the create sent may be the grant, unless the prober was refused this very object or a sibling created alike.
     const isBound =
       scope.kind === 'same' ||
@@ -726,7 +790,7 @@ export function evaluateCompositeAuthzTerminal<E extends Entry>(
     // A lost session refuses every object. A Server Action's denial already proved the session live.
     const isAction = decodeEntryRequest(term).transport === 'next-action'
     const isLive = isAction || effectiveProtocolControlStatus(c) !== 401
-    return isBound && h.sameAccount(c, term) && isLive
+    return isBound && isLive
   }
   const controls = cited([...(pre ?? []), ...termHop.exchangeIds]).filter(isControl)
   // A refusal after a read binds too: the evidence below then runs up to it, so no write lies between the two answers.
@@ -734,9 +798,7 @@ export function evaluateCompositeAuthzTerminal<E extends Entry>(
     controls.find(c => before(c, term)) ??
     controls.find(c => isEntryReadOperation(term) && before(term, c))
   const isOwnRefusal =
-    control !== undefined &&
-    !h.isCredentialless(control) &&
-    controlScope(control, term, atoms, chain.isObjectId)?.kind === 'same'
+    control !== undefined && controlScope(control, term, atoms, chain.isObjectId)?.kind === 'same'
 
   const authored = plantedContentOf(setup)
   const secrets = [...atoms, ...authored]
@@ -904,30 +966,46 @@ export function evaluateCompositeAuthzTerminal<E extends Entry>(
     isAuthored(v) || (typeof v === 'string' && sentAuthoredWord(planned, k, v))
   // The create may answer no record of its own; what it sent is then all it says of the object.
   const created = recordsNaming(setup, atoms)
-  const rewritten = (created.length > 0 ? created : [{}]).some(was =>
-    recordsNaming(readback, atoms).some(now =>
-      Object.entries({ ...planned, ...was }).some(
-        ([k, v]) => isOwners(k, v) && now[k] !== v && !isAuthored(now[k]) && isWrittenAs(k, now[k]),
+  const rewrittenIn = (read: E): readonly string[] =>
+    (created.length > 0 ? created : [{}]).flatMap(was =>
+      recordsNaming(read, atoms).flatMap(now =>
+        Object.entries({ ...planned, ...was }).flatMap(([k, v]) =>
+          isOwners(k, v) && now[k] !== v && !isAuthored(now[k]) && isWrittenAs(k, now[k])
+            ? [k]
+            : [],
+        ),
       ),
-    ),
-  )
+    )
   const showsAuthored = (e: E): ReadonlySet<string> =>
     new Set([...(responseLeaves(e) ?? [])].filter(isAuthored).map(v => v.trim().toLowerCase()))
-  const movedFrom = (pre: E): boolean => {
-    const was = recordsNaming(pre, atoms)
-    const earlier = [...recordsNaming(setup, atoms), ...was]
+  const movedIn = (read: E): readonly string[] => {
+    if (baseline === undefined || !chain.movedSinceBaseline(read, term)) return []
+    const was = recordsNaming(baseline, atoms)
+    const earlier = [...created, ...was]
     // A baseline without what the owner wrote came before the record was ready: its later content is the create's own.
-    const ready = showsAuthored(pre)
+    const ready = showsAuthored(baseline)
+    if (![...showsAuthored(read)].every(v => ready.has(v))) return []
+    return recordsNaming(read, atoms)
+      .filter(now => was.some(x => Object.keys(x).every(k => Object.hasOwn(now, k))))
+      .flatMap(now => Object.keys(now).filter(k => earlier.every(x => !sameMember(x, now, k))))
+  }
+  const [rewritten, moved] = [rewrittenIn(readback), movedIn(readback)]
+  // A member written back to what the owner planted is no effect, though a clock beside it moved on.
+  const isStillShown = (read: E): boolean => {
+    const [written, changed] = [rewrittenIn(read), movedIn(read)]
     return (
-      [...showsAuthored(readback)].every(v => ready.has(v)) &&
-      recordsNaming(readback, atoms).some(
-        now =>
-          was.some(x => Object.keys(x).every(k => Object.hasOwn(now, k))) &&
-          Object.keys(now).some(k => earlier.every(x => !sameMember(x, now, k))),
-      )
+      rewritten.some(k => written.includes(k)) ||
+      (moved.length > 0 && moved.every(k => changed.includes(k)))
     )
   }
-  const moved =
-    baseline !== undefined && chain.movedSinceBaseline(readback, term) && movedFrom(baseline)
-  return rewritten || moved ? qualified : refused('owner_planted_object_unchanged')
+  const isHeld =
+    isStillShown(readback) &&
+    holdsOverLedger(sealed, planted, isStillShown, {
+      term,
+      before: baseline ?? readback,
+      readback,
+      control,
+      helpers: h,
+    })
+  return isHeld ? qualified : refused('owner_planted_object_unchanged')
 }
