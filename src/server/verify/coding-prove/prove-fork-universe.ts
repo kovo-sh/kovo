@@ -236,6 +236,7 @@ type ExploreForkCore = Pick<
   | 'allowedOrigins'
   | 'forkRoleWitnesses'
   | 'statementJournal'
+  | 'oobCustody'
 >
 type ExploreForkRound = Pick<
   RoundState,
