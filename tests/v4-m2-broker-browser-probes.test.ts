@@ -18,7 +18,6 @@ import { BrokerDenied } from '../src/server/boundary/transport/broker.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
 import { createProjectPersona, resolveRunPersonas } from '../src/server/boundary/custody/vault.ts'
-import { ScopedBrowser } from '../src/server/boundary/browser/scoped-browser.ts'
 import { assignments as assignmentsTable } from '../src/server/storage/schema.ts'
 import { Store } from '../src/server/store.ts'
 import {
@@ -27,7 +26,6 @@ import {
   type ReceiptTranscriptEntry,
 } from '../src/server/proof-receipt.ts'
 import { withEnv } from './helpers/with-env.ts'
-import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 import { insertWorker } from './helpers/place-worker.ts'
 
@@ -828,73 +826,5 @@ test('M2.7 & M2.8 form sqli_boolean + host-minted sql_time_diff (#14) non-overla
       pathAndQuery: '/time?id=1', paramName: 'id', paramLocation: 'query', delayMs: 400,
       assertionsJq: '{ controlPassed: true, confirmed: true, observed: "x", expected: "y" }',
     }).success, false)
-  })
-})
-
-// ============================================================================
-// M2.11 & M2.12: deleted gn2o_ second-order scan stays inert & Zero-LLM Invariant #4
-// ============================================================================
-
-test('M2.11 & M2.12 broker/browser no longer scan gn2o_ markers', async t => {
-  const tmp = makeTempStore()
-  t.after(() => tmp.close())
-  const canary = new CanaryBroker({ storage: tmp.storage })
-  await canary.startListener({ host: '127.0.0.1', port: 0 })
-  t.after(() => canary.stopListener())
-
-  let currentMarker = ''
-  const fx = await httpFixture((req, _b, res) => {
-    const u = new URL(req.url ?? '/', 'http://127.0.0.1')
-    if (u.pathname === '/profile') {
-      res.setHeader('Content-Type', 'text/html')
-      res.end(`<div>${currentMarker}</div>`)
-      return
-    }
-    if (u.pathname === '/admin/audit') {
-      res.setHeader('Content-Type', 'text/html')
-      res.end(`<html><body><div id="feed"></div><script>document.getElementById('feed').textContent='${currentMarker}';</script></body></html>`)
-      return
-    }
-    res.end('ok')
-  })
-  t.after(() => fx.close())
-
-  const broker = new SealedRunBroker({ rejectUnauthorized: false, storage: tmp.storage })
-  const browser = new ScopedBrowser(broker, { storage: tmp.storage })
-  t.after(() => browser.close()) // the warm pooled Chromium lives until close()
-  const grant = makeLabGrant(fx.origin)
-  const sig = AbortSignal.timeout(30_000)
-
-  await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
-    const { runId, assignmentId } = setupApprovedRun(tmp.storage, fx.origin)
-    const minted = canary.mintSecondOrderCanary({
-      runId,
-      assignmentId,
-      injectedOrigin: fx.origin,
-      injectedEndpoint: '/profile',
-      injectedParam: 'bio',
-      injectedPersona: 'user_a',
-      storage: tmp.storage,
-    })
-    assert.match(minted.marker, /^gn2o_[a-f0-9]{32}$/)
-    currentMarker = minted.marker
-    // The zero-producer gn2o_ scan was deleted: neither a broker response nor a browser DOM render
-    // carrying the marker on another endpoint promotes a row, writes a fact, or creates a finding.
-    await broker.executeHttp({
-      hopCustody: 'host_choreography',
-      egress: { plane: 'script_http', roundId: null },
-      origin: fx.origin, method: 'GET', pathAndQuery: '/admin/audit', runId, assignmentId }, grant, sig)
-    await browser.visitPage(
-      { origin: fx.origin, pathAndQuery: '/admin/audit', runId, assignmentId, requestGuard: UNGUARDED_REQUESTS },
-      grant,
-      sig,
-    )
-    const surfacedRows = tmp.storage.client
-      .prepare(`SELECT id FROM second_order_canaries WHERE run_id = ? AND status = 'surfaced'`)
-      .all(runId)
-    assert.equal(surfacedRows.length, 0, 'no gn2o_ scan promotes a row')
-    const facts = tmp.storage.listFacts(runId, { includeTainted: true, limit: 200 })
-    assert.equal(facts.filter(f => String(f.kind).includes('second_order')).length, 0, 'no second-order surface fact')
-    assert.equal(tmp.storage.runDetail(runId).findings.length, 0, 'never auto-creates findings')
   })
 })

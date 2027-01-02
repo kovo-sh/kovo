@@ -30,7 +30,10 @@ import {
   runDiffArms,
 } from '../src/server/verify/coding-prove/prove-diff.ts'
 import { recordScopedExchange } from '../src/server/verify/coding-prove/prove-exchange-scope.ts'
-import { newRoundPhaseLedger } from '../src/server/verify/coding-prove/prove-phase-ledger.ts'
+import {
+  differentialOf,
+  newRoundPhaseLedger,
+} from '../src/server/verify/coding-prove/prove-phase-ledger.ts'
 import { NO_READBACKS } from '../src/server/verify/coding-prove/prove-phase-runner.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import {
@@ -102,7 +105,7 @@ describe('P40-S4 registered round timeout and kovo-run --timeout-ms', () => {
 /** A `KovoDiffDeps` over host-recorded loopback exchanges (`recordScopedExchange`, the arm scope's own recorder). */
 function harness() {
   let seq = 0
-  const recorded: string[] = []
+  const ledger = newRoundPhaseLedger()
   const send = async (persona: string, method: string, path: string, status: number) => {
     seq += 1
     recordScopedExchange({
@@ -131,17 +134,16 @@ function harness() {
     afterControl: async () => {},
     observesBeforeProbe: () => true,
     afterProbe: async () => {},
-    record: () => void recorded.push('record'),
     crossSite: { kind: 'none' },
   }
   const diff = (arms: Pick<DiffArmCallbacks, 'control' | 'probe'>) =>
-    runDiffArms(deps, newRoundPhaseLedger(), {
+    runDiffArms(deps, ledger, {
       setup: null,
       readbacks: NO_READBACKS,
       browserReceipt: () => NO_BROWSER_RECEIPT,
       ...arms,
     })
-  return { diff, send, recorded }
+  return { diff, send, recorded: () => differentialOf(ledger.records) }
 }
 
 describe('P40-S4 destructive control rounds settle in the kernel', () => {
@@ -179,7 +181,13 @@ describe('P40-S4 destructive control rounds settle in the kernel', () => {
         probe: () => h.send('outsider', ...c.probe),
       })
       assert.deepEqual(res.probe, { id: 'ex-2', status: c.probe[2] })
-      assert.deepEqual(h.recorded, ['record'])
+      assert.deepEqual(h.recorded(), {
+        victimSetup: null,
+        control: 'ex-1',
+        beforeRead: null,
+        probe: 'ex-2',
+        afterRead: null,
+      })
     })
   }
 })

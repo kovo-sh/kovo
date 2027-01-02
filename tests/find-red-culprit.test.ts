@@ -5,6 +5,10 @@
  *
  * A Docker suite is a real test file that the real suite runner starts (scripts/lib/merge-docker-suite.mts); only `docker`
  * itself is a stand-in. It skips without the variable that the runner must set.
+ *
+ * Most cases only read the answer, and there the command evaluates its test runs itself (helpers/red-culprit-runs-inside.ts).
+ * Each run is a process of its own, as in use, in every case on the pool or about a signal or a killed run, and in one each
+ * for exit 0, exit 75 and a Docker suite (`findWithProcesses`).
  */
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
@@ -32,6 +36,8 @@ import { serveFromPool } from './helpers/pool-served-repo.ts'
 import { spawnAsync, startForTest } from './helpers/spawn-async.ts'
 
 const CLI = fileURLToPath(new URL('../scripts/find-red-culprit.mts', import.meta.url))
+/** The command answers its own test runs: the same script, without a process for each. */
+const RUNS_INSIDE = fileURLToPath(new URL('./helpers/red-culprit-runs-inside.ts', import.meta.url))
 const SCHEDULER = fileURLToPath(new URL('../scripts/pool-scheduler.mjs', import.meta.url))
 const RUN_FIELDS = 'databaseId,headSha,headBranch,conclusion,createdAt,url'
 const A = 'tests/a.test.ts'
@@ -222,7 +228,12 @@ function rig(t: TestContext) {
     return merge(name)
   }
   /** The command on the red run of main as it is now; it leaves no trace in the repository. */
-  const find = async (jobs: Jobs, since = green, more: NodeJS.ProcessEnv = {}) => {
+  const findBy = async (
+    nodeArgs: readonly string[],
+    jobs: Jobs,
+    since = green,
+    more: NodeJS.ProcessEnv = {},
+  ) => {
     const gh = github(dir, since, git('rev-parse', 'main'), jobs)
     const state = () => git('for-each-ref') + git('status', '--porcelain') + git('worktree', 'list')
     git('fetch', '-q', 'origin', 'main')
@@ -235,15 +246,19 @@ function rig(t: TestContext) {
     const r = await spawnAsync(
       t,
       process.execPath,
-      [CLI, '--root', root, '--run', '2', '--json'],
+      [...nodeArgs, CLI, '--root', root, '--run', '2', '--json'],
       at,
     )
     assert.equal(state(), before)
     const json = JSON.parse(r.stdout || '{}') as Json
     return { code: r.status, json, why: `${r.stdout}\n${r.stderr}`, at }
   }
+  type Find = [jobs: Jobs, since?: string, more?: NodeJS.ProcessEnv]
+  const find = (...args: Find) => findBy(['--import', RUNS_INSIDE], ...args)
+  /** The same with a process for each test run. */
+  const findWithProcesses = (...args: Find) => findBy([], ...args)
   const ran = () => readFileSync(runsLog, 'utf8').trim().split('\n').filter(Boolean)
-  return { dir, root, env, green, git, commit, branch, merge, land, find, ran }
+  return { dir, root, env, green, git, commit, branch, merge, land, find, findWithProcesses, ran }
 }
 
 const isAlive = (pid: number) => {
@@ -303,10 +318,8 @@ describe('the landing that broke main', { concurrency: 4 }, () => {
     sb.land('agents/after', K('a', 'something else'))
     const gh = github(sb.dir, sb.green, head, jobs)
     const env = { ...r.at.env, KOVO_GH_BIN: gh.bin }
-    const human = await spawnAsync(t, process.execPath, [CLI, '--root', sb.root, '--run', '2'], {
-      ...r.at,
-      env,
-    })
+    const argv = ['--import', RUNS_INSIDE, CLI, '--root', sb.root, '--run', '2']
+    const human = await spawnAsync(t, process.execPath, argv, { ...r.at, env })
     assert.equal(human.status, 75, human.stderr)
     const [, , rowA, rowB, job] = human.stdout.split('\n')
     assert.match(
@@ -382,7 +395,7 @@ describe('the landing that broke main', { concurrency: 4 }, () => {
   it('exit 0 is for a run whose every red job was searched', async t => {
     const sb = rig(t)
     const broke = sb.land('agents/breaks-a', BROKEN('a'))
-    const r = await sb.find({ ...fast(A), ...VERIFY })
+    const r = await sb.findWithProcesses({ ...fast(A), ...VERIFY })
     assert.deepEqual([r.code, r.json.files[0].commit, r.json.notSearched], [0, broke, []], r.why)
   })
 
@@ -502,7 +515,8 @@ describe('the landing that broke main', { concurrency: 4 }, () => {
       const sb = rig(t)
       const before = sb.land('agents/before', DOCS('1'))
       sb.land('agents/breaks-a', BROKEN('a'))
-      const r = await sb.find(fast(A), sb.green, { RIG_SILENT: before, RIG_EXIT: exit })
+      const find = exit === '' ? sb.findWithProcesses : sb.find
+      const r = await find(fast(A), sb.green, { RIG_SILENT: before, RIG_EXIT: exit })
       assert.equal(r.code, 75, r.why)
       const [file] = r.json.files
       assert.equal(file.kind, 'open')
@@ -626,7 +640,7 @@ describe('the landing that broke main', { concurrency: 4 }, () => {
     const sb = rig(t)
     const green = sb.land('agents/adds-d', dockerSuite('d', PLAIN))
     const head = sb.land('agents/after', DOCS('1'))
-    const r = await sb.find(byNode([`${D}:133:3`]), green)
+    const r = await sb.findWithProcesses(byNode([`${D}:133:3`]), green)
     const reason = `it passes on ${head.slice(0, 12)}`
     assert.deepEqual([r.code, r.json.files[0].reason], [0, reason], r.why)
   })

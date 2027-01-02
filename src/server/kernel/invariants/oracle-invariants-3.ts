@@ -10,10 +10,10 @@ import {
 } from './impact-step-custody.ts'
 import {
   foldStatus,
-  outcomeIsClientRejection,
   outcomeIsMalformedRefusal,
   outcomeIsRefusalControl,
 } from '../support/typed-outcome.ts'
+import { statusRefusesWrite } from '../../protocol/wire-outcome.ts'
 import { wireHeaderValues } from '../wire-leaves.ts'
 import { flattenJson } from '../../proof-kernel/reflection.ts'
 import { impactHostOrder, probeRecord } from './readback-record-binding.ts'
@@ -341,7 +341,7 @@ export function citedWriteConfounds(
       if (
         own.probes.includes(s) ||
         (!stepMayMutate(s) && !br) || // c60-dcb4c49ebf: an `unknown` effect may confound
-        (!isSuccess(s.status) && outcomeIsClientRejection(foldStatus(s.status)) && !br)
+        (statusRefusesWrite(s.status) && !br)
       )
         return false
       const sIv = stepIntervalOf(s)

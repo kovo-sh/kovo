@@ -153,7 +153,10 @@ function setUpPatchRetest(
       // kovo-cap: render:assignment-title-label (display-only title preview)
       `Patch Gate 6 retest · ${finding.title.slice(0, 70)}`,
       `Deterministic post-patch retest of replay spec ${specRow.id}.`,
-      { stepId: findingRow.id, sourceOrigins: specRow.sourceOrigins },
+      {
+        subject: { kind: 'finding', findingId: findingRow.id },
+        sourceOrigins: specRow.sourceOrigins,
+      },
     )
     taken = { phase: 'queued', assignmentId: retestWorker.id }
     const claim = claimAssignment(host.storage, {

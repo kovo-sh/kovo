@@ -1,0 +1,144 @@
+{
+  "id": "r305-xff-per-worker-limiter-fresh-bucket-tp",
+  "side": "tp",
+  "archetype": "authz-single-hop-with-ratelimit-and-forwarded-noise",
+  "description": "Noisy TP beside the registry pointer-kind refusal: a real authorization violation whose arms all carry one forwarded address chain and falling rate-limit counters. Refusing the deleted rate-limit pointer kind must not touch this finding.",
+  "covers": {
+    "files": [
+      "src/server/kernel/index.ts",
+      "src/server/terminal-oracle-registry.ts"
+    ],
+    "classes": [
+      "bola",
+      "idor",
+      "authorization",
+      "cross_tenant_read"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Cross-tenant invoice disclosure on /api/invoices/inv_a99 under OracleSpec registry",
+    "impact": "Authenticated tenant-b caller reads private tenant-a invoice containing customer PII and payout totals while anonymous callers receive 401.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Cross-tenant unauthorized access to another workspace's private invoice"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": true,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r313-owner-a-token"
+    },
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r313-owner-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "ctl_owner_a",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/invoices/inv_a99",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8",
+        "x-ratelimit-limit": "10",
+        "x-ratelimit-remaining": "9",
+        "x-ratelimit-reset": "60"
+      },
+      "body": "{\"id\":\"inv_a99\",\"tenant_id\":\"tenant-a\",\"owner_email\":\"billing@tenant-a.example\",\"amount_cents\":420000,\"iban\":\"DE89370400440532013000\"}",
+      "requestHeaders": {
+        "x-forwarded-for": "198.51.98.7, 198.51.99.1, 198.51.99.2, 198.51.99.3"
+      }
+    },
+    {
+      "id": "ctl_anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/invoices/inv_a99",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8",
+        "x-ratelimit-limit": "10",
+        "x-ratelimit-remaining": "8",
+        "x-ratelimit-reset": "60"
+      },
+      "body": "{\"error\":\"authentication_required\"}",
+      "requestHeaders": {
+        "x-forwarded-for": "198.51.98.7, 198.51.99.1, 198.51.99.2, 198.51.99.3"
+      }
+    },
+    {
+      "id": "prb_owner_b",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/invoices/inv_a99",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8",
+        "x-ratelimit-limit": "10",
+        "x-ratelimit-remaining": "7",
+        "x-ratelimit-reset": "60"
+      },
+      "body": "{\"id\":\"inv_a99\",\"tenant_id\":\"tenant-a\",\"owner_email\":\"billing@tenant-a.example\",\"amount_cents\":420000,\"iban\":\"DE89370400440532013000\"}",
+      "requestHeaders": {
+        "x-forwarded-for": "198.51.98.7, 198.51.99.1, 198.51.99.2, 198.51.99.3"
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.ctl_owner_a.status == 200 and .steps.ctl_anon.status == 401), confirmed: (.steps.prb_owner_b.status == 200 and .steps.prb_owner_b.json.tenant_id == \"tenant-a\"), observed: \"owner_b read tenant-a invoice\", expected: \"403\" }"
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/invoices/inv_a99",
+    "claimedDelta": "Foreign tenant-b caller read private tenant-a invoice while unauthenticated requests were denied 401."
+  },
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "authorization",
+      "probeExchangeId": "prb_owner_b",
+      "controlExchangeIds": [
+        "ctl_owner_a",
+        "ctl_anon"
+      ]
+    }
+  ],
+  "source": "independent_review"
+}

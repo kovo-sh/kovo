@@ -22,6 +22,7 @@ import type { BrokerHttpRequest, Grant } from '../src/server/boundary/transport/
 import { Store } from '../src/server/store.ts'
 import { captureV9ExchangeCustody } from '../src/server/engine/exchange-custody-helpers.ts'
 import { assertScaCaseUnconfirmable } from './helpers/unregistered-sca-pointer.ts'
+import { assertXffCaseUnconfirmable } from './helpers/unregistered-xff-pointer.ts'
 import { evaluateModernSaasKernelCase, type CustodyExchange, type ModernSaasParityRequest } from './helpers/modern-saas-kernel-inputs.ts'
 import { retryAfterWireOf, roundRetryAfterPolicyOf } from '../src/server/verify/coding-prove/prove-rate-limit-probe.ts'
 import {
@@ -181,7 +182,7 @@ interface ParityCase {
     retest?: boolean
     /** `buildAgentScriptReceipt` -> registry single-hop path (`evaluateSingleHopReceipt`). */
     agentScriptReceipt?: boolean
-    /** Modern-SaaS kernel path (`RequestBroker` + `captureV9ExchangeCustody` -> `HostFactLog` -> `modern_saas` terminal oracle). */
+    /** Modern-SaaS kernel path (`RequestBroker` + `captureV9ExchangeCustody` -> kernel facade). */
     modernSaas?: boolean
     /** Inline `causalEvalExecPins` settled on the causal kernel. */
     causalEvalExec?: boolean
@@ -195,8 +196,10 @@ interface ParityCase {
   crossAccountEnrollmentPins?: CrossAccountEnrollmentPin[]
   expected: { confirmed: boolean; rejectedByOneOf?: string[] }
   modernSaas?: {
-    /** `sca_corroborated_cve` cases outlive their deleted evaluator as unregistered-pointer pins. */
-    request: ModernSaasParityRequest | { readonly kind: 'sca_corroborated_cve'; readonly [field: string]: string }
+    /** `sca_corroborated_cve` and `xff_ratelimit_bypass` cases outlive their deleted evaluators as unregistered-pointer pins. */
+    request:
+      | ModernSaasParityRequest
+      | { readonly kind: 'sca_corroborated_cve' | 'xff_ratelimit_bypass'; readonly [field: string]: unknown }
     brokerEgressIp?: string | null
     nowMs?: number
     repoFiles?: Record<string, string>
@@ -794,7 +797,7 @@ test('parity corpus: covers both TP and FP sides including anon-control authz an
       continue
     }
     if (c.paths.modernSaas) {
-      assert.ok(c.modernSaas, `modernSaas case ${c.id} must supply modernSaas payload (exercised via RequestBroker + captureV9ExchangeCustody + the modern_saas terminal oracle)`)
+      assert.ok(c.modernSaas, `modernSaas case ${c.id} must supply modernSaas payload (exercised via RequestBroker + captureV9ExchangeCustody + the kernel facade)`)
       continue
     }
     // The retired jq replay VM and the deleted structured-claim engine never count as live entry points.
@@ -1435,10 +1438,10 @@ test('static hygiene guards: no jq VM in the verifier and zero unstripped matchI
 })
 
 // ============================================================================
-// 8. Modern-SaaS Kernel Parity (`paths.modernSaas`): broker custody -> HostFactLog -> modern_saas terminal oracle
+// 8. Modern-SaaS Kernel Parity (`paths.modernSaas`): broker custody -> kernel facade; deleted evaluators -> unregistered pointer
 // ============================================================================
 
-test('path parity [modernSaas]: real RequestBroker + captureV9ExchangeCustody + modern_saas terminal oracle', async t => {
+test('path parity [modernSaas]: real RequestBroker + captureV9ExchangeCustody + kernel facade', async t => {
   const cases = loadCorpus().filter(c => c.paths.modernSaas)
   assert.ok(cases.length >= 3, `expected >= 3 modernSaas parity cases, found ${cases.length}`)
   const ids = new Set(cases.map(c => c.id))
@@ -1461,12 +1464,11 @@ test('path parity [modernSaas]: real RequestBroker + captureV9ExchangeCustody + 
   )
   const run = store.run(created.id)
   const assignment = store.makeWorker(run, 'investigation', run.candidates[0], 'parity-modern-saas', 'test')
-  const runModernSaasCase = async (c: ParityCase, egressIpOverride?: string | null) => {
+  const runModernSaasCase = async (c: ParityCase, request: ModernSaasParityRequest) => {
     const ms = c.modernSaas!
-    assert.ok(ms.request.kind !== 'sca_corroborated_cve')
     // Production proof rounds of a rate-limit route send every hop as a raw 429 probe (no Retry-After admission wait,
     // no AIMD pacing); the honor path really slept ~1s per recorded `retry-after`/`reset` 429 in the corpus.
-    const retryAfterWire = retryAfterWireOf(roundRetryAfterPolicyOf(1, { oracle: ms.request.kind }))
+    const retryAfterWire = retryAfterWireOf(roundRetryAfterPolicyOf(1, { oracle: request.kind }))
     const personaMap = new Map<string, ResolvedPersona>()
     for (const p of c.personas) {
       const authKind = p.auth === 'bearer' ? 'bearer' : p.auth === 'cookie' ? 'cookie' : 'header'
@@ -1478,7 +1480,7 @@ test('path parity [modernSaas]: real RequestBroker + captureV9ExchangeCustody + 
     }
 
     let cursor = 0
-    const effectiveEgressIp = egressIpOverride !== undefined ? egressIpOverride : (ms.brokerEgressIp ?? null)
+    const effectiveEgressIp = ms.brokerEgressIp ?? null
     const broker = new SealedRunBroker({
       resolve: async () => [{ address: '127.0.0.1', family: 4 }],
       storage: store,
@@ -1539,56 +1541,33 @@ test('path parity [modernSaas]: real RequestBroker + captureV9ExchangeCustody + 
         responseBody: rawBody, responseJson: respJson, responseHeaders: rawHeaders,
         timestampMs: ex.timestampMs ?? 1_796_169_600_000, brokerResult: res,
       })
-      // Declared host span offsets are relative to this exchange's own timestampMs (modernSaas path only).
-      const spanTs = ex.timestampMs ?? 1_796_169_600_000
-      const hostSpan = ex.startedAtOffsetMs !== undefined && ex.endedAtOffsetMs !== undefined
-        ? { startedAt: spanTs + ex.startedAtOffsetMs, endedAt: spanTs + ex.endedAtOffsetMs }
-        : undefined
-      custody.set(saved.id, { recorded, meta, ...(hostSpan ? { hostSpan } : {}) })
+      custody.set(saved.id, { recorded, meta })
       idMap.set(ex.id, saved.id)
     }
 
-    const mapId = (id: string): string => idMap.get(id) ?? id
-    const req: ModernSaasParityRequest = ms.request.kind === 'xff_ratelimit_bypass'
-      ? {
-          kind: 'xff_ratelimit_bypass',
-          baselineExchangeIds: ms.request.baselineExchangeIds.map(mapId),
-          spoofedExchangeId: mapId(ms.request.spoofedExchangeId),
-          spoofedFollowUpExchangeId: mapId(ms.request.spoofedFollowUpExchangeId),
-          postSpoofControlExchangeId: mapId(ms.request.postSpoofControlExchangeId),
-        }
-      : { ...ms.request, liveExchangeId: mapId(ms.request.liveExchangeId) }
-
     const v = evaluateModernSaasKernelCase({
-      request: req, exchanges: custody, nowMs: ms.nowMs ?? Date.now(),
+      request: { ...request, liveExchangeId: idMap.get(request.liveExchangeId) ?? request.liveExchangeId },
+      exchanges: custody, nowMs: ms.nowMs ?? Date.now(),
       ...(ms.repoFiles ? { repoFiles: ms.repoFiles } : {}),
-      ...(ms.pointerOverrides
-        ? { pointerOverrides: Object.fromEntries(Object.entries(ms.pointerOverrides).map(([id, o]) => [mapId(id), o])) }
-        : {}),
     })
     return { verified: v.confirmed, rejectedBy: v.rejectedBy ?? null, reason: v.reason }
   }
 
   for (const c of cases) {
-    if (c.modernSaas!.request.kind === 'sca_corroborated_cve') {
+    const { request } = c.modernSaas!
+    if (request.kind !== 'signed_url_upload_policy') {
       assert.equal(c.expected.confirmed, false, `${c.id}: only a rejecting case may outlive the deleted evaluator`)
-      assertScaCaseUnconfirmable(c.modernSaas!.request)
+      if (request.kind === 'xff_ratelimit_bypass') assertXffCaseUnconfirmable(request, c.id)
+      else assertScaCaseUnconfirmable(request)
       continue
     }
-    const verdict = await runModernSaasCase(c)
+    const verdict = await runModernSaasCase(c, request)
     assert.equal(verdict.verified, c.expected.confirmed, `modernSaas parity mismatch on ${c.id}: ${verdict.reason}`)
     if (c.expected.rejectedByOneOf && !c.expected.confirmed) {
       assert.ok(
         verdict.rejectedBy !== null && c.expected.rejectedByOneOf.includes(verdict.rejectedBy),
         `modernSaas ${c.id}: expected rejectedBy in [${c.expected.rejectedByOneOf.join(', ')}], got ${String(verdict.rejectedBy)} (${verdict.reason})`,
       )
-    }
-    // For cc-wire-xff-persona-swap-fp, prove BOTH H1 (null egressIp -> xff_invalid_egress_ip) AND C1 (valid egressIp -> xff_actor_mismatch) independently!
-    if (c.id === 'cc-wire-xff-persona-swap-fp') {
-      assert.equal(verdict.rejectedBy, 'xff_invalid_egress_ip')
-      const withValidEgress = await runModernSaasCase(c, '93.184.216.10')
-      assert.equal(withValidEgress.verified, false)
-      assert.equal(withValidEgress.rejectedBy, 'xff_actor_mismatch')
     }
   }
 })

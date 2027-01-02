@@ -217,20 +217,6 @@ export function parseNonNegInt(raw: string | null): number | null {
     n = NON_NEG_INT_RE.test(t) ? Number(t) : -1
   return Number.isSafeInteger(n) && n >= 0 ? n : null
 }
-export function readUniqueIntHeaders(
-  headers: RateLimitHeadersLike,
-  names: readonly string[],
-): { ok: true; values: number[] } | { ok: false; reason: string } {
-  const values: number[] = []
-  for (const name of names) {
-    const hdr = getUniqueHeaderCI(headers, name),
-      n = parseNonNegInt(hdr.value)
-    if (!hdr.ok || (hdr.value !== null && n === null))
-      return { ok: false, reason: `${hdr.ok ? 'invalid' : 'duplicate'}_${name}` }
-    if (n !== null) values.push(n)
-  }
-  return { ok: true, values }
-}
 function parseTarget(
   ex: AntiAbuseExchange,
 ): { origin: string; method: string; path: string; query: string } | null {

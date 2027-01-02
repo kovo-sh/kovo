@@ -138,7 +138,9 @@ test('Resume only re-queues a paused Verify Fix in current goalRevision and neve
   const curComplete = store.makeWorker(rev1Run, 'investigation', candidate, 'Current complete', 'Done')
   placeWorker(store, curComplete.id, { status: 'complete', outcome: 'Finished' })
 
-  const curRetest = store.makeWorker(rev1Run, 'retest', candidate, 'Current Verify Fix', 'Asked for by a person')
+  const curRetest = store.makeWorker(rev1Run, 'retest', candidate, 'Current Verify Fix', 'Asked for by a person', {
+    subject: { kind: 'finding', findingId: 'f-1' },
+  })
   placeWorker(store, curRetest.id, { status: 'running', lease: randomUUID() })
 
   // Pause run -> running worker becomes paused; failed/canceled/complete stay untouched

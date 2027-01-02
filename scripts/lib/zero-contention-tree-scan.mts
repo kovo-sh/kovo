@@ -26,6 +26,7 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { dirname, join, posix, relative, resolve } from 'node:path'
 import ts from 'typescript-v6'
+import { perFileFindingsCache } from './static-check-file-cache.mts'
 import { unwrapExpression } from './ts-unwrap-expression.mts'
 
 export type RouteBranchKind = 'switch_case_arms' | 'canonical_literal_branch'
@@ -56,6 +57,8 @@ export type TreeScan =
       readonly anchors: ReadonlyMap<string, readonly AnchorSite[]>
     }
   | { readonly kind: 'invalid'; readonly error: string }
+
+const fileCache = perFileFindingsCache(import.meta.url)
 
 const CODING_PROVE = 'src/server/verify/coding-prove'
 const SETTLEMENT_KINDS_FILE = `${CODING_PROVE}/oracle-spec-compile.ts`
@@ -256,43 +259,85 @@ const factsOf = (file: string, sf: ts.SourceFile): FileFacts => ({
   imports: namedImportsOf(sf),
 })
 
-type BranchScan = (file: string, text: string) => BranchSite[]
+type BranchScan = (file: string, text: string) => readonly BranchSite[]
 
-/** The route-identity branch scanner over one vocabulary (its one-hop import facts are cached per walk). */
+/** A constant the scanned file imports by name and uses where a route constant may stand. */
+type ImportedConst = { readonly from: string; readonly name: string }
+
+/** What an identifier of one file is bound to; `imported` answers for a named import. */
+function constValueOf(
+  facts: FileFacts,
+  name: string,
+  imported: (wanted: ImportedConst) => ConstValue,
+): ConstValue {
+  const decl = facts.decls.get(name)
+  if (decl !== undefined) {
+    if (!isConst(decl) || decl.initializer === undefined) return { kind: 'not_const' }
+    const init = unwrapExpression(decl.initializer)
+    return ts.isStringLiteralLike(init) ? { kind: 'literal', text: init.text } : { kind: 'opaque' }
+  }
+  const wanted = facts.imports.get(name)
+  return wanted === undefined ? { kind: 'not_const' } : imported(wanted)
+}
+
+/**
+ * The route-identity branch scanner over one vocabulary, through the findings cache. A file's sites can depend on
+ * constants it imports (one hop), so the first scan also lists those: a file that uses none is done, and any other is
+ * looked up again under a scan id that holds the value of each.
+ */
 function branchScannerOf(root: string, vocab: ReadonlySet<string>): BranchScan {
   const families = loadCausalFamilies(root)
-  const importCache = new Map<string, FileFacts | null>()
-  const factsOfImport = (fromFile: string, spec: string): FileFacts | null => {
-    const abs = resolve(root, dirname(fromFile), spec)
+  const vocabId = JSON.stringify([[...vocab].sort(), [...families].sort()])
+  const importedConst = (fromFile: string, { from, name }: ImportedConst): ConstValue => {
+    const abs = resolve(root, dirname(fromFile), from)
+    if (!existsSync(abs)) return { kind: 'opaque' }
     const rel = relative(root, abs).split('\\').join(posix.sep)
-    if (!importCache.has(rel))
-      importCache.set(
-        rel,
-        existsSync(abs) ? factsOf(rel, parse(rel, readFileSync(abs, 'utf8'))) : null,
-      )
-    return importCache.get(rel) ?? null
+    return fileCache.findings(
+      `const-value\0${name}`,
+      rel,
+      readFileSync(abs, 'utf8'),
+      (file, text) =>
+        constValueOf(factsOf(file, parse(file, text)), name, () => ({ kind: 'opaque' })),
+    )
   }
-  /** What a constant-position identifier is bound to (one named-import hop; an unresolvable import is opaque). */
-  const constValueOf = (facts: FileFacts, name: string, hops: number): ConstValue => {
-    const decl = facts.decls.get(name)
-    if (decl !== undefined) {
-      if (!isConst(decl) || decl.initializer === undefined) return { kind: 'not_const' }
-      const init = unwrapExpression(decl.initializer)
-      return ts.isStringLiteralLike(init)
-        ? { kind: 'literal', text: init.text }
-        : { kind: 'opaque' }
-    }
-    const imported = facts.imports.get(name)
-    if (imported === undefined) return { kind: 'not_const' }
-    if (hops > 0) return { kind: 'opaque' }
-    const target = factsOfImport(facts.file, imported.from)
-    return target === null ? { kind: 'opaque' } : constValueOf(target, imported.name, hops + 1)
+  return (file, text) => {
+    const first = fileCache.findings(`branches\0${vocabId}`, file, text, (rel, source) => {
+      const wanted: ImportedConst[] = []
+      const sites = branchSitesOf(rel, source, vocab, families, w => {
+        wanted.push(w)
+        return { kind: 'opaque' }
+      })
+      return { wanted, sites }
+    })
+    if (first.wanted.length === 0) return first.sites
+    const values = new Map(
+      first.wanted.map(w => [JSON.stringify([w.from, w.name]), importedConst(file, w)]),
+    )
+    const scanId = `branches\0${vocabId}\0${JSON.stringify([...values])}`
+    return fileCache.findings(scanId, file, text, (rel, source) =>
+      branchSitesOf(rel, source, vocab, families, w => {
+        const value = values.get(JSON.stringify([w.from, w.name]))
+        if (value === undefined)
+          throw new Error(`${rel}: unresolved constant ${w.name} of ${w.from}`)
+        return value
+      }),
+    )
   }
+}
+
+/** The route-identity branches of one file, given what its imported constants are bound to. */
+function branchSitesOf(
+  file: string,
+  text: string,
+  vocab: ReadonlySet<string>,
+  families: ReadonlySet<string>,
+  imported: (wanted: ImportedConst) => ConstValue,
+): BranchSite[] {
   const isRouteConstant = (facts: FileFacts, e: ts.Expression): boolean => {
     const x = unwrapExpression(e)
     if (ts.isStringLiteralLike(x)) return vocab.has(x.text)
     if (!ts.isIdentifier(x)) return false
-    const v = constValueOf(facts, x.text, 0)
+    const v = constValueOf(facts, x.text, imported)
     return v.kind === 'opaque' || (v.kind === 'literal' && vocab.has(v.text))
   }
   const isRouteIdentity = (facts: FileFacts, e: ts.Expression): boolean => {
@@ -309,39 +354,37 @@ function branchScannerOf(root: string, vocab: ReadonlySet<string>): BranchScan {
       IDENTITY_PROPS.has(init.name.text)
     )
   }
-  return (file, text) => {
-    const facts = factsOf(file, parse(file, text))
-    const sites: BranchSite[] = []
-    const site = (kind: RouteBranchKind, n: ts.Node): void => {
-      const { line } = facts.sf.getLineAndCharacterOfPosition(n.getStart(facts.sf))
-      sites.push({ kind, line: line + 1, text: n.getText(facts.sf).split('\n')[0]!.trim() })
-    }
-    const pair = (a: ts.Expression, b: ts.Expression): boolean =>
-      isRouteIdentity(facts, a) && !isRouteIdentity(facts, b) && isRouteConstant(facts, b)
-    const visit = (n: ts.Node): void => {
-      if (ts.isSwitchStatement(n)) {
-        const arms = n.caseBlock.clauses.filter(
-          (c): c is ts.CaseClause => ts.isCaseClause(c) && isRouteConstant(facts, c.expression),
-        )
-        // A switch over a route identity, or one whose labels name >= 2 route constants (any other discriminant,
-        // except the causal-family codec).
-        const counted =
-          isRouteIdentity(facts, n.expression) ||
-          (arms.length >= 2 && !isCausalFamilyCodec(n, families, vocab))
-        if (counted) for (const clause of arms) site('switch_case_arms', clause)
-      } else if (ts.isBinaryExpression(n)) {
-        const op = n.operatorToken.kind
-        const eq =
-          op === ts.SyntaxKind.EqualsEqualsEqualsToken ||
-          op === ts.SyntaxKind.ExclamationEqualsEqualsToken
-        if (eq && (pair(n.left, n.right) || pair(n.right, n.left)))
-          site('canonical_literal_branch', n)
-      }
-      n.forEachChild(visit)
-    }
-    facts.sf.forEachChild(visit)
-    return sites
+  const facts = factsOf(file, parse(file, text))
+  const sites: BranchSite[] = []
+  const site = (kind: RouteBranchKind, n: ts.Node): void => {
+    const { line } = facts.sf.getLineAndCharacterOfPosition(n.getStart(facts.sf))
+    sites.push({ kind, line: line + 1, text: n.getText(facts.sf).split('\n')[0]!.trim() })
   }
+  const pair = (a: ts.Expression, b: ts.Expression): boolean =>
+    isRouteIdentity(facts, a) && !isRouteIdentity(facts, b) && isRouteConstant(facts, b)
+  const visit = (n: ts.Node): void => {
+    if (ts.isSwitchStatement(n)) {
+      const arms = n.caseBlock.clauses.filter(
+        (c): c is ts.CaseClause => ts.isCaseClause(c) && isRouteConstant(facts, c.expression),
+      )
+      // A switch over a route identity, or one whose labels name >= 2 route constants (any other discriminant,
+      // except the causal-family codec).
+      const counted =
+        isRouteIdentity(facts, n.expression) ||
+        (arms.length >= 2 && !isCausalFamilyCodec(n, families, vocab))
+      if (counted) for (const clause of arms) site('switch_case_arms', clause)
+    } else if (ts.isBinaryExpression(n)) {
+      const op = n.operatorToken.kind
+      const eq =
+        op === ts.SyntaxKind.EqualsEqualsEqualsToken ||
+        op === ts.SyntaxKind.ExclamationEqualsEqualsToken
+      if (eq && (pair(n.left, n.right) || pair(n.right, n.left)))
+        site('canonical_literal_branch', n)
+    }
+    n.forEachChild(visit)
+  }
+  facts.sf.forEachChild(visit)
+  return sites
 }
 
 function anchorSitesOf(
@@ -397,4 +440,112 @@ export function scanZeroContentionTree(root: string, anchors: readonly string[])
     if (sites.length > 0) branches.set(file, sites)
   }
   return { kind: 'scanned', branches, anchors: anchorSites }
+}
+
+/** An anchored registry's entry count, or why its literal cannot be counted. */
+export type CountOutcome =
+  | { readonly kind: 'counted'; readonly count: number }
+  | { readonly kind: 'uncountable'; readonly error: string }
+
+function findNode<T extends ts.Node>(sf: ts.SourceFile, match: (n: ts.Node) => n is T): T[] {
+  const out: T[] = []
+  const visit = (n: ts.Node): void => {
+    if (match(n)) out.push(n)
+    n.forEachChild(visit)
+  }
+  sf.forEachChild(visit)
+  return out
+}
+
+/** `...Object.fromEntries([ 'a', 'b' ].map(...))` → 2; any other spread shape is uncountable. */
+function fromEntriesSpreadIds(spread: ts.SpreadAssignment): number | null {
+  const call = spread.expression
+  if (!ts.isCallExpression(call) || call.arguments.length !== 1) return null
+  if (
+    !ts.isPropertyAccessExpression(call.expression) ||
+    call.expression.getText() !== 'Object.fromEntries'
+  )
+    return null
+  const mapped = call.arguments[0]!
+  if (!ts.isCallExpression(mapped) || !ts.isPropertyAccessExpression(mapped.expression)) return null
+  if (
+    mapped.expression.name.text !== 'map' ||
+    !ts.isArrayLiteralExpression(mapped.expression.expression)
+  )
+    return null
+  const ids = mapped.expression.expression.elements
+  return ids.every(e => ts.isStringLiteralLike(e)) ? ids.length : null
+}
+
+function countObjectLiteralEntries(sf: ts.SourceFile, name: string): CountOutcome {
+  const decls = findNode(sf, ts.isVariableDeclaration).filter(
+    d => ts.isIdentifier(d.name) && d.name.text === name,
+  )
+  if (decls.length !== 1)
+    return {
+      kind: 'uncountable',
+      error: `expected exactly one \`${name}\` declaration, found ${decls.length}`,
+    }
+  const init = decls[0]!.initializer
+  if (!init || !ts.isObjectLiteralExpression(init))
+    return { kind: 'uncountable', error: `\`${name}\` is not initialized by an object literal` }
+  let count = 0
+  for (const prop of init.properties) {
+    if (ts.isPropertyAssignment(prop) || ts.isShorthandPropertyAssignment(prop)) count += 1
+    else if (ts.isSpreadAssignment(prop)) {
+      const ids = fromEntriesSpreadIds(prop)
+      if (ids === null) {
+        const { line } = sf.getLineAndCharacterOfPosition(prop.getStart(sf))
+        return {
+          kind: 'uncountable',
+          error: `line ${line + 1}: spread entry is not \`...Object.fromEntries([<string ids>].map(...))\``,
+        }
+      }
+      count += ids
+    } else {
+      const { line } = sf.getLineAndCharacterOfPosition(prop.getStart(sf))
+      return {
+        kind: 'uncountable',
+        error: `line ${line + 1}: unsupported \`${name}\` member kind ${ts.SyntaxKind[prop.kind]}`,
+      }
+    }
+  }
+  return { kind: 'counted', count }
+}
+
+function countArrayLiteralElements(sf: ts.SourceFile, name: string): CountOutcome {
+  const decls = findNode(sf, ts.isVariableDeclaration).filter(
+    d => ts.isIdentifier(d.name) && d.name.text === name,
+  )
+  if (decls.length !== 1)
+    return {
+      kind: 'uncountable',
+      error: `expected exactly one \`${name}\` declaration, found ${decls.length}`,
+    }
+  const init = decls[0]!.initializer
+  if (!init || !ts.isArrayLiteralExpression(init))
+    return { kind: 'uncountable', error: `\`${name}\` is not initialized by an array literal` }
+  const spread = init.elements.find(e => ts.isSpreadElement(e) || ts.isOmittedExpression(e))
+  if (spread) {
+    const { line } = sf.getLineAndCharacterOfPosition(spread.getStart(sf))
+    return {
+      kind: 'uncountable',
+      error: `line ${line + 1}: \`${name}\` element is a spread or hole`,
+    }
+  }
+  return { kind: 'counted', count: init.elements.length }
+}
+
+/** The entry count of the object / array literal `anchor` in `text`. */
+export function countLiteralEntries(
+  kind: 'object_literal_entries' | 'array_literal_elements',
+  anchor: string,
+  file: string,
+  text: string,
+): CountOutcome {
+  const count =
+    kind === 'object_literal_entries' ? countObjectLiteralEntries : countArrayLiteralElements
+  return fileCache.findings(`${kind}\0${anchor}`, file, text, (rel, source) =>
+    count(parse(rel, source), anchor),
+  )
 }

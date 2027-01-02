@@ -59,7 +59,8 @@ export function protocolStateSubOracleNamed(name: string): string | null {
 }
 
 /**
- * C104a SU1 cross-op step-up role: a same-session factorless call on a DIFFERENT operation than the probe, refused.
+ * C104a SU1 cross-op step-up role: a same-session factorless call on a DIFFERENT operation than the probe, refused. Beside
+ * the `wrongFactor` twin it shows that the app was asking for codes when the probe ran (kernel `ruleSignInGrace`).
  * Alone, its refusal never ties that operation to the probe's effect (any op that refuses the request qualifies, so a
  * clean app permitting factorless in-session removal would confirm), so it never stands in for the host-attested
  * same-op `wrongFactor` twin: settlement refuses it up front. A login-consequence stand-in (the same anonymous login

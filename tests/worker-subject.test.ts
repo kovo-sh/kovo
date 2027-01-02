@@ -6,8 +6,10 @@ import type { WorkerPhase } from '../src/domain.ts'
 import { claimAssignment } from '../src/server/assignment-claim.ts'
 import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import { grantStateChangeApprover } from '../src/server/orchestration/execution-grants.ts'
+import type { Assignment } from '../src/server/store.ts'
 import { workerSubjectOf, type WorkerSubject } from '../src/shared/worker-subject.ts'
 import { patchRunWithLab, startHeldPatch } from './helpers/held-patch-run.ts'
+import { insertOldWorker } from './helpers/place-worker.ts'
 
 const confirmedRun = (t: TestContext) =>
   patchRunWithLab(t, { status: 'complete', phase: 'complete' })
@@ -31,30 +33,29 @@ test('the handed-over file of a Verify Fix and of a patch trial names the findin
   store.command({ requestId: randomUUID(), runId, action: 'retest_finding', findingId })
   const retest = store.workerList(runId).find(w => w.phase === 'retest')
   assert.ok(retest)
+  assert.deepEqual(workerSubjectOf(retest), { kind: 'finding', findingId })
   assert.deepEqual(subjectLines(ctx, retest.id), [`Finding: ${findingId}`])
 
   const { outcome, retestId } = await startHeldPatch(ctx)
+  assert.deepEqual(workerSubjectOf(store.worker(retestId)), { kind: 'finding', findingId })
   assert.deepEqual(subjectLines(ctx, retestId), [`Finding: ${findingId}`])
   model.release()
   await outcome
 })
 
-test('the handed-over file of a planned worker names its plan step, and of a worker without a subject nothing', async t => {
+test('the handed-over file of a worker without a subject names none', async t => {
   const ctx = await confirmedRun(t)
   const { store, runId, asset } = ctx
-  const made = (phase: WorkerPhase, stepId: string | null) =>
-    subjectLines(ctx, store.makeWorker(store.run(runId), phase, asset, 'W', 'W', { stepId }).id)
-  assert.deepEqual(made('investigation', 'step-1'), ['Chain step: step-1'])
-  assert.deepEqual(made('verification', null), [])
+  const { id } = store.makeWorker(store.run(runId), 'verification', asset, 'W', 'W')
+  assert.deepEqual(subjectLines(ctx, id), [])
 })
 
 test('the audit of a local-lab approval names the finding of a fix check, and the plan step of a planned worker', async t => {
   const { store, execution, runId, asset, origin } = await confirmedRun(t)
   store.updateRun(runId, { capabilityTier: 3 })
   const run = store.run(runId)
-  /** What the audit record says after a worker of this phase sent one approved state change. */
-  const recorded = (phase: WorkerPhase, stepId: string | null) => {
-    const { id } = store.makeWorker(run, phase, asset, 'W', 'W', { stepId })
+  /** What the audit record says after this worker sent one approved state change. */
+  const recorded = ({ id }: Assignment) => {
     const claim = claimAssignment(store, { runId, assignmentId: id, leaseKind: 'retest' })
     assert.ok(claim)
     using scope = new DisposableStack()
@@ -73,10 +74,18 @@ test('the audit of a local-lab approval names the finding of a fix check, and th
     return audit.at(-1)?.detail.rationale
   }
   const during = 'Local-lab Tier-3 state change during'
-  assert.equal(recorded('investigation', 'step-1'), `${during} step "step-1"`)
-  assert.equal(recorded('investigation', null), `${during} step "step"`)
-  for (const phase of ['retest', 'patch_trial'] as const)
-    assert.equal(recorded(phase, 'f-1'), `${during} the fix check of finding "f-1"`)
+  const planned = insertOldWorker(store, run, {
+    ...{ phase: 'investigation', assetId: asset.id, stepId: 'step-1' },
+    ...{ title: 'W', objective: 'W', sourceOrigins: [origin] },
+  })
+  assert.equal(recorded(planned), `${during} step "step-1"`)
+  const unplanned = store.makeWorker(run, 'investigation', asset, 'W', 'W')
+  assert.equal(recorded(unplanned), `${during} step "step"`)
+  const subject = { kind: 'finding', findingId: 'f-1' } as const
+  for (const phase of ['retest', 'patch_trial'] as const) {
+    const check = store.makeWorker(run, phase, asset, 'W', 'W', { subject })
+    assert.equal(recorded(check), `${during} the fix check of finding "f-1"`)
+  }
 })
 
 test('the phase of a worker decides what its stored id is, and no id means no subject', () => {
