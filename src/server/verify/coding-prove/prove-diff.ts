@@ -21,6 +21,7 @@
  *   - The tag-free causal slot resolver (`prove-causal-slot-resolver.ts`) then picks the phase's single state-changing
  *     request, else its single request, all sent by one jar; no request, two jars, two writes or two reads are refused.
  *     Of a probe's several writes, the only one that carried a host-minted sink handle is its request.
+ *     A round that reads a minted `fsSentinel` may upload, then trigger: the trigger is its request.
  *     Reads after the write stay in the round ledger, in host order, and fill no slot.
  *   - Explicit return: the phase returns a page response (`return await page.waitForResponse(...)`, `page.goto()`)
  *     or a `user.fetch()` response; its request's round exchange (registered in a `WeakMap` when the response was
@@ -118,6 +119,7 @@ import {
   type PhaseSpine,
 } from './prove-phase-runner.ts'
 import type { KovoPage } from './prove-playwright-page.ts'
+import { resolveFileBoundaryReadPhaseArm } from './prove-file-boundary-staged.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { hostRecordOfRealmCopy } from './prove-realm-copy-identity.ts'
 import { isReadOperationRequest } from './prove-request-targets.ts'
@@ -314,6 +316,8 @@ export interface KovoDiffDeps extends Pick<ChoreographyDeps, 'gate' | 'callScrip
   readonly isSinkHandle: (handle: string) => boolean
   /** True iff `handle` is a `blindExecChallenge` mint: the only one whose inert literal a control also plants. */
   readonly isBlindExecHandle: (handle: string) => boolean
+  /** True iff this round settles as an `out_of_root_read` of an `fsSentinel` it already minted (`settlesSentinelRead`). */
+  readonly readsFsSentinel: () => boolean
   /** Receives every completed call (after its slots are bound). */
   readonly record: (call: DiffCallRecord) => void
   /**
@@ -413,12 +417,14 @@ function plantedHandleOf(
 
 /** The one exchange a phase is attributed to; every unrecorded hop it leaves as background is counted by cause. */
 function attributedExchange(
-  deps: Pick<KovoDiffDeps, 'onCounter' | 'isSinkHandle' | 'isBlindExecHandle'>,
+  deps: Pick<KovoDiffDeps, 'onCounter' | 'isSinkHandle' | 'isBlindExecHandle' | 'readsFsSentinel'>,
   label: AttributedPhase,
   run: DiffPhaseRun,
   browserReceipt: BrowserArmReceiptOf,
 ): RecordedProveExchange {
-  const exchange = attributionOf(label, run, browserReceipt, plantedHandleOf(deps, label))
+  const hasFsSentinel = (label === 'control' || label === 'probe') && deps.readsFsSentinel()
+  const planted = plantedHandleOf(deps, label)
+  const exchange = attributionOf(label, run, browserReceipt, planted, hasFsSentinel)
   for (const hop of run.unrecordedPageHops)
     deps.onCounter?.(`${BACKGROUND_HOP_UNRECORDED}.${hop.cause}`)
   return exchange
@@ -430,6 +436,7 @@ function attributionOf(
   run: DiffPhaseRun,
   browserReceipt: BrowserArmReceiptOf,
   isSinkHandle: (handle: string) => boolean,
+  hasFsSentinel: boolean,
 ): RecordedProveExchange {
   const unanswered = run.unrecordedPageHops.filter(isUnanswered)
   if (unanswered.length < run.unrecordedPageHops.length)
@@ -461,7 +468,14 @@ function attributionOf(
   const units = named.length > 0 ? named : heads
   if (units.length === 0 && unanswered.length > 0)
     throw noLedgerRow(label, 'sent only page requests that got no broker answer')
-  const resolved = recordedSlotOf(units, unanswered, isSinkHandle)
+  const slot = recordedSlotOf(units, unanswered, isSinkHandle)
+  const writes = units.filter(e => !isReadOperationRequest(e))
+  // Only a write ambiguity: two jars stay refused whatever the round minted.
+  const staged =
+    slot.kind === 'refused' && slot.refusal.kind === 'ambiguous_writes'
+      ? resolveFileBoundaryReadPhaseArm(writes, { hasFsSentinel, returned })
+      : null
+  const resolved: typeof slot = staged === null ? slot : { kind: 'resolved', exchange: staged }
   if (id !== undefined) {
     if (hit === undefined)
       throw misuse(
@@ -469,7 +483,6 @@ function attributionOf(
           `phase sent (a passive static resource is never an operation)${PAGE_IN_PHASE}`,
       )
     const head = headOf(hit)
-    const writes = units.filter(e => !isReadOperationRequest(e))
     // Every write of a `visit` is its page's own background one: the returned document stays the phase's request.
     const isMixed = resolved.kind === 'refused' && resolved.refusal.kind === 'mixed_jar_lineage'
     if (receipt.kind === 'visit' && !isMixed && isReadOperationRequest(head)) return head
@@ -690,6 +703,11 @@ export function runDiffArms(
           hooks.beforeCrossSiteClick,
         ),
       attribute: (label, run) => attributedExchange(deps, label, run, arms.browserReceipt),
+      isStagedProbe: (exchange, earlier) => {
+        const writes = [...earlier.filter(e => !isReadOperationRequest(e)), exchange]
+        const hasFsSentinel = deps.readsFsSentinel()
+        return resolveFileBoundaryReadPhaseArm(writes, { hasFsSentinel }) === exchange
+      },
       misuse,
       ledger,
     }

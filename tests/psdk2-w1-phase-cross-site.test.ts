@@ -384,6 +384,7 @@ function spineOf() {
   const log: string[] = []
   const spine: PhaseSpine<PhaseRun> = {
     ledger: newRoundPhaseLedger(),
+    isStagedProbe: () => false,
     misuse: problem => new Error(problem),
     attribute: (label, run) => {
       const ex = run.recorded.at(-1)

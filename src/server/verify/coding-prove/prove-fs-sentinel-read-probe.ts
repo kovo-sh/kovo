@@ -4,10 +4,13 @@
  * also took `fsSnapshot` listings is still a read, and is told which read arm it lacks.
  */
 import { posix } from 'node:path'
+import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
 import { carriesCanaryBytes } from '../../kernel/support/canary-bytes.ts'
+import { isUniversalProveOracle } from './kovo-run-grammar.ts'
 import { nonAuthzMintLedgerOf } from './prove-host-mints-nonauthz.ts'
 import type { RoundState } from './prove-round-state.ts'
-import { soleArm } from './prove-sealed-round-facts.ts'
+import { resolveOracleRoute } from './prove-oracle-routing.ts'
+import { roundMintKindsOf, soleArm } from './prove-sealed-round-facts.ts'
 
 export function probeReadsFsSentinel(state: RoundState): boolean {
   const rec = nonAuthzMintLedgerOf(state).fsSentinels.at(-1)
@@ -23,4 +26,19 @@ export function probeReadsFsSentinel(state: RoundState): boolean {
   ].join('\n')
   // The file's own name is a host draw, so it identifies `s.path` under any `../` prefix or separator encoding.
   return carriesCanaryBytes(sent, posix.basename(rec.path)) && !carriesCanaryBytes(sent, rec.nonce)
+}
+
+/**
+ * Whether the round can only settle as an `out_of_root_read` of a sentinel it already minted: the call names that oracle
+ * and mode, or names none and `fsSentinel` is the round's one mint kind. Any other oracle, mode or mint reads `false`.
+ */
+export function settlesSentinelRead(
+  state: RoundState,
+  { oracle, mode }: Pick<ProofScriptInput, 'oracle' | 'mode'>,
+): boolean {
+  if (nonAuthzMintLedgerOf(state).fsSentinels.length === 0) return false
+  if (mode !== undefined && mode !== 'out_of_root_read') return false
+  return isUniversalProveOracle(oracle)
+    ? [...roundMintKindsOf(state)].every(kind => kind === 'fsSentinel')
+    : resolveOracleRoute(oracle)?.settlement === 'file_boundary'
 }

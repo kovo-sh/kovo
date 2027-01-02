@@ -110,6 +110,7 @@ function diffRound() {
     isOwnerCanary: () => false,
     isSinkHandle: handle => handle === NONCE || handle === OTHER,
     isBlindExecHandle: () => false,
+    readsFsSentinel: () => false,
     afterControl: async () => {},
     observesBeforeProbe: () => true,
     afterProbe: async () => {},

@@ -106,3 +106,18 @@ export function stageSplitOf(
   )
   return isDirty ? null : split
 }
+
+/**
+ * The request a two-write `kovo.control` / `kovo.probe` of an `out_of_root_read` round is about: the last of an upload and
+ * the trigger that processes it. Only a round that reads a minted `fsSentinel` has such an arm: the kernel credits the
+ * host's planted secret alone, so the upload before the trigger adds no witness. `null` (the caller refuses the phase as
+ * before): no such round, any other number of writes, or the script returned a response of another request.
+ */
+export function resolveFileBoundaryReadPhaseArm<T extends { readonly seq: number }>(
+  writes: readonly T[],
+  opts: { readonly hasFsSentinel: boolean; readonly returned?: T | null },
+): T | null {
+  if (!opts.hasFsSentinel || writes.length !== 2) return null
+  const [, trigger] = writes.toSorted((a, b) => a.seq - b.seq)
+  return trigger !== undefined && (opts.returned ?? trigger) === trigger ? trigger : null
+}

@@ -209,7 +209,9 @@ function attributedToTrigger(
  * The write that handed the target the sentinel's path when the judged read did not: an export job's `POST`, whose output
  * the variant then only downloads. Read off the recorded requests: a write before the variant carries the path itself, or
  * the callback URL of an `oobCanary` whose declared reply names it. `null` (the read keeps the finding): the variant
- * carries the path too, no accepted write did, or writes on several operations did.
+ * carries the path too, no accepted write did, or writes on several operations did. A variant that is itself a write opens
+ * its own upload only after both controls were answered, so an upload of theirs is never its trigger; a variant that only
+ * downloads may collect a job queued before them.
  */
 function readTriggerOf(
   state: RoundState,
@@ -233,9 +235,12 @@ function readTriggerOf(
       text => namesSentinel(text) || carriers.some(token => text.includes(token)),
     )
   if (delivers(variant)) return null
+  const opening = isStateChangingMethod(variant.method)
+    ? Math.max(rec.mintedSeq, ...controls.map(c => c.seq))
+    : rec.mintedSeq
   const writes = state.exchanges.filter(
     x =>
-      x.seq > rec.mintedSeq &&
+      x.seq > opening &&
       x.seq < variant.seq &&
       !controls.includes(x) &&
       isStateChangingMethod(x.method) &&
@@ -483,11 +488,14 @@ function vfsReadCustody(
 
 /** The role tag of a readback request (the readback surface an async export / worker job's output lands on). */
 const READBACK_ROLE = 'afterRead'
+/** The role tag of the read a probe's `{ observe }` takes before the probe: the same thunk as its `afterRead`. */
+const OBSERVED_BEFORE_ROLE = 'beforeRead'
 
 /**
  * C55 M4 async `out_of_root_read`: the round's `afterRead` readbacks (each a `kovo.settle` read or a plain request), split
  * by host order into the control series (after both legitimate triggers, before the variant) and the variant series
- * (after the variant). No readback at all: `null` (the variant response is the witness). Any readback forwards BOTH
+ * (after the variant). A round that bound no `afterRead` of its own there is controlled by the read `{ observe }` took
+ * before the probe. No readback at all: `null` (the variant response is the witness). Any readback forwards BOTH
  * series as recorded (an empty one included) so the kernel alone admits or refuses them (fail closed).
  */
 function asyncReadbackOf(
@@ -498,8 +506,13 @@ function asyncReadbackOf(
   const reads = exchanges.filter(e => e.roleTag === READBACK_ROLE)
   if (reads.length === 0) return null
   const floor = Math.max(...triggers.map(t => t.seq))
+  const inControlWindow = (r: RecordedRoundExchange) => r.seq > floor && r.seq < variant.seq
+  const named = reads.filter(inControlWindow)
   return {
-    controlSeries: reads.filter(r => r.seq > floor && r.seq < variant.seq),
+    controlSeries:
+      named.length > 0
+        ? named
+        : exchanges.filter(e => e.roleTag === OBSERVED_BEFORE_ROLE && inControlWindow(e)),
     variantSeries: reads.filter(r => r.seq > variant.seq),
   }
 }

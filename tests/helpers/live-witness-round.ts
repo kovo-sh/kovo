@@ -359,6 +359,7 @@ const ARM_DEPS: KovoDiffDeps = {
   isOwnerCanary: () => false,
   isSinkHandle: () => false,
   isBlindExecHandle: () => false,
+  readsFsSentinel: () => false,
   record: () => undefined,
   afterControl: async () => undefined,
   observesBeforeProbe: () => false,

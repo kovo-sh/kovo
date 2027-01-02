@@ -135,6 +135,7 @@ describe('setup phase: the owner canary planting write maps onto victimSetup', (
       isOwnerCanary: handle => owned.has(handle),
       isSinkHandle: () => false,
       isBlindExecHandle: () => false,
+      readsFsSentinel: () => false,
       afterControl: async () => {},
       observesBeforeProbe: () => true,
       afterProbe: async () => {},
