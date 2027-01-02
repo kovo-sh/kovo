@@ -370,8 +370,9 @@ export function buildV9LiveSeam(
       !failClosed &&
       (!failedError || reason === 'budget_exhausted' || reason === 'timed_out' || hasProgress)
     // The store pauses a run at its request budget. The USD budget ends only the main part: what it found is judged now.
-    const { status, sessionEpoch, budgetUsd, spentUsd, reservedUsd, judgingUsd } =
-      host.storage.run(run.id)
+    const { status, sessionEpoch, budgetUsd, spentUsd, reservedUsd, judgingUsd } = host.storage.run(
+      run.id,
+    )
     const isPaused = status === 'budget_paused'
     // A pause, a stop or a revise changes the run row before it aborts the session. An abort that finds the row untouched is
     // the server's own stop: the run waits for a resume, as after a crash. One whose time had run out is over.

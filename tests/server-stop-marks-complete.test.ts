@@ -7,26 +7,27 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
-import { createServer, type RequestListener } from 'node:http'
-import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { test, type TestContext } from 'node:test'
-import { determineExitCode } from '../packages/cli/src/runs.mjs'
-import { scanLines, scanOverview } from '../packages/cli/src/scan-overview.mjs'
-import { PLAIN_MARKS } from '../packages/cli/src/terminal-progress.mjs'
 import { cliScanVerdict } from '../scripts/lib/cli-scan-termination.ts'
 import type { ReportBody } from '../src/domain.ts'
 import { AppRuntime } from '../src/server/app-runtime.ts'
 import { readRunProgress } from '../src/server/app/rpc/run-progress.ts'
 import { Execution } from '../src/server/execution.ts'
 import { Store } from '../src/server/store.ts'
+import { fromTest, listenDisposable } from './helpers/disposable.ts'
 import { HARDENED_NODE_FLAGS, spawnKovoServer } from './helpers/kovo-server.ts'
 import { placeRun } from './helpers/place-run.ts'
 import { seedEnabledModelProfile } from './helpers/seed-model-profile.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { labEnv, simulateScan } from './sim/sim-scan.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
+
+const load = (name: string): Promise<any> => import(`../packages/cli/src/${name}.mjs`)
+const { determineExitCode } = await load('runs')
+const { scanLines, scanOverview } = await load('scan-overview')
+const { PLAIN_MARKS } = await load('terminal-progress')
 
 const ROOT = resolve(import.meta.dirname, '..')
 const PRELOAD = new URL('./helpers/unbuilt-server-preload.mjs', import.meta.url).href
@@ -58,7 +59,11 @@ function assertCutOff(store: Store, runId: string): void {
   for (const when of ['as the server left it', 'after the next start'] as const) {
     if (when === 'after the next start') store.recover()
     const { run, phase, progress } = progressOf(store, runId)
-    assert.deepEqual([run.status, run.phase, phase], ['paused', 'investigation', 'investigation'], when)
+    assert.deepEqual(
+      [run.status, run.phase, phase],
+      ['paused', 'investigation', 'investigation'],
+      when,
+    )
     assert.equal(progress.parts.main.kind, 'halted', when)
     assert.deepEqual([progress.parts.judging.kind, progress.parts.report.kind], ['ahead', 'ahead'])
     const data = { run, progress, approvals: [], findings: [] }
@@ -117,27 +122,17 @@ test('a session that a changed scope replaced does not halt the part its success
   assert.equal(progressOf(store, runId).progress.parts.main.kind, 'at_work')
 })
 
-async function listen(t: TestContext, handler: RequestListener): Promise<string> {
-  const server = createServer(handler).listen(0, '127.0.0.1')
-  await once(server, 'listening')
-  t.after(() => {
-    server.closeAllConnections()
-    server.close()
-  })
-  return `http://127.0.0.1:${(server.address() as AddressInfo).port}`
-}
-
 /** A paused run over a loopback target, and a model that takes each question and never answers. */
 async function heldScan(t: TestContext) {
   const root = tempDir(t)
   const dataDir = join(root, 'data')
   mkdirSync(dataDir)
   const asked = Promise.withResolvers<void>()
-  const model = await listen(t, req => {
+  const model = await listenDisposable(t, req => {
     req.resume()
     if (req.method === 'POST') asked.resolve()
   })
-  const target = await listen(t, (_req, res) => {
+  const target = await listenDisposable(t, (_req, res) => {
     res.setHeader('content-type', 'application/json').end('{"ok":true}')
   })
   // A `docker` that has no engine; `/health` of a server that is told of none is good.
@@ -152,8 +147,8 @@ async function heldScan(t: TestContext) {
     PATH,
   }
   const store = new Store(dataDir)
-  await seedEnabledModelProfile(store, { endpoint: `${model}/v1` })
-  const { runId } = await setupApprovedRun(store, { seeds: [target] })
+  await seedEnabledModelProfile(store, { endpoint: `${model.origin}/v1` })
+  const { runId } = await setupApprovedRun(store, { seeds: [target.origin] })
   placeRun(store, runId, { status: 'paused' })
   return { dataDir, env, store, runId, asked: asked.promise }
 }
@@ -162,7 +157,7 @@ test('the real server, ended by SIGTERM while the model is at work', async t => 
   const { dataDir, env, store, runId, asked } = await heldScan(t)
   store.close()
   const server = await spawnKovoServer({
-    ...{ dataDir, cwd: ROOT, teardown: { defer: fn => t.after(fn) } },
+    ...{ dataDir, cwd: ROOT, teardown: fromTest(t) },
     nodeArgs: [...HARDENED_NODE_FLAGS, '--import', PRELOAD],
     env: { ...env, KOVO_TEST_RESUME_RUN: runId },
   })
