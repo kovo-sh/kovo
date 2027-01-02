@@ -59,14 +59,15 @@ async function evidenceOf(ctx: RouteSettlementContext): Promise<HeaderContractEv
   if (canary === undefined || scripted || slots.kind === 'ambiguous') return { kind: 'unpaired' }
   const { variant, control } = slots.arms
   if (variant === undefined) return { kind: 'unpaired' }
-  if (!control)
-    await armPlannedNegControls(
-      core,
-      state,
-      mode === 'open_redirect'
-        ? { family: 'open_redirect', variant, canaryOrigin: canary }
-        : { family: 'header_contract', variant },
-    )
+  // A CORS round always asks for the host's anonymous arm: the planner adopts a scripted anonymous call of the same request.
+  if (mode === 'cors_credentialed_read')
+    await armPlannedNegControls(core, state, { family: 'header_contract', variant })
+  else if (!control)
+    await armPlannedNegControls(core, state, {
+      family: 'open_redirect',
+      variant,
+      canaryOrigin: canary,
+    })
   const bare = judgeableArmsOf(ctx)
   if (bare === null) return { kind: 'unpaired' }
   const witness = await browserWitnessOf(core, state, bare)

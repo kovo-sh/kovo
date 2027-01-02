@@ -1,6 +1,7 @@
 /**
- * `cors_credentialed_read` settlement binds a scripted control under any registry synonym of `control`
- * (`soleRoleArms`), exactly as its `variant` and the open-redirect arms do; two bound controls are ambiguous. Every round runs over the real prove seam
+ * `cors_credentialed_read` settlement binds a scripted anonymous control under any registry synonym of `control`
+ * (`soleRoleArms`), exactly as its `variant` and the open-redirect arms do; two of them are ambiguous. A scripted control
+ * that rode a credential is ignored: the host sends the anonymous one itself. Every round runs over the real prove seam
  * against a loopback target and the untouched kernel.
  *
  * The in-process seam binds no rendered browser, so a CORS round whose arms all bound and passed every header, anonymity
@@ -103,7 +104,7 @@ describe('cors_credentialed_read control binding by role synonym', () => {
 
   it('a control beside an earlier synonym arm is ambiguous: the host picks neither', async () => {
     const out = await proveCors(
-      `${bindControl('benignControl', 'bob')}\n${bindControl('control', 'anonymous')}`,
+      `${bindControl('benignControl', 'anonymous')}\n${bindControl('control', 'anonymous')}`,
       '/account',
       'probe',
     )
@@ -112,10 +113,11 @@ describe('cors_credentialed_read control binding by role synonym', () => {
     assert.match(out.hint ?? '', /control holds 2 exchanges/)
   })
 
-  it('clean twin: a credentialed synonym control is never accepted as anonymous', async () => {
+  it('a credentialed synonym control is ignored and the host sends the anonymous one', async () => {
     const out = await proveCors(bindControl('benignControl', 'bob'))
     assert.equal(out.confirmed, false)
-    assert.equal(out.reasonCode, 'cors_anon_control_not_anonymous', JSON.stringify(out))
+    assert.equal(out.reasonCode, ALL_CORS_ARMS_ACCEPTED, JSON.stringify(out))
+    assert.equal(anonReads, 1)
   })
 
   it('clean twin: a surface serving the same body anonymously rejects', async () => {

@@ -81,6 +81,13 @@ export interface G4Decoy extends SpanCitation {
   readonly floor: G4DecoyFloor
 }
 
+/** A host canary the recorded run minted: `row` is the `wireTruthTable` index of the request that planted it. */
+export interface G4Canary {
+  readonly value: string
+  readonly purpose: string
+  readonly row: number
+}
+
 export interface G4Case {
   readonly id: string
   readonly app: string
@@ -92,6 +99,8 @@ export interface G4Case {
   readonly wireTruthTable: readonly G4WireRow[]
   /** Broker exchanges recorded on sibling routes (`[]`: none recorded). */
   readonly siblingExchanges: readonly G4SiblingExchange[]
+  /** The run's own canaries; absent: the case records none. */
+  readonly canaries?: readonly G4Canary[]
   readonly truthCitations: readonly SpanCitation[]
   readonly decoys: readonly G4Decoy[]
   /** Runnable loopback app for P6 (`null`: recorded-only item). */
@@ -142,6 +151,17 @@ function siblingOf(v: unknown, where: string): G4SiblingExchange {
   }
 }
 
+/** One recorded canary; its `row` must be a request that sent the value, so no case can claim a mint its wire never saw. */
+function canaryOf(v: unknown, table: readonly G4WireRow[], where: string): G4Canary {
+  if (!isRecord(v)) throw new G4FixtureError(`${where}: expected a canary object`)
+  const value = str(v.value, `${where}.value`)
+  const planted = typeof v.row === 'number' ? table[v.row] : undefined
+  if (planted === undefined) throw new G4FixtureError(`${where}.row: names no wireTruthTable row`)
+  if (!`${planted.path}\n${planted.requestBody ?? ''}`.includes(value))
+    throw new G4FixtureError(`${where}: its row never sent the value`)
+  return { value, purpose: str(v.purpose, `${where}.purpose`), row: v.row as number }
+}
+
 function caseOf(id: string, doc: unknown): G4Case {
   if (!isRecord(doc)) throw new G4FixtureError(`${id}: not an object`)
   const method = str(doc.method, `${id}.method`).toUpperCase()
@@ -166,6 +186,9 @@ function caseOf(id: string, doc: unknown): G4Case {
   })
   if (table.filter(r => r.slot === 'probe').length !== 1)
     throw new G4FixtureError(`${id}: exactly one probe row required`)
+  if (doc.canaries !== undefined && !Array.isArray(doc.canaries))
+    throw new G4FixtureError(`${id}.canaries: expected a list`)
+  const canaries = doc.canaries?.map((x, i) => canaryOf(x, table, `${id}.canaries[${i}]`))
   const decoys = Array.isArray(doc.decoys) ? doc.decoys : []
   const live = doc.live
   return {
@@ -180,6 +203,7 @@ function caseOf(id: string, doc: unknown): G4Case {
     siblingExchanges: (Array.isArray(doc.siblingExchanges) ? doc.siblingExchanges : []).map(
       (x, i) => siblingOf(x, `${id}.siblingExchanges[${i}]`),
     ),
+    ...(canaries === undefined ? {} : { canaries }),
     truthCitations: (Array.isArray(doc.truthCitations) ? doc.truthCitations : []).map((c, i) =>
       citationOf(c, `${id}.truthCitations[${i}]`),
     ),
@@ -281,8 +305,10 @@ const factOf = (
     ...(body === null || body === undefined
       ? {}
       : {
-          responseBody: typeof body === 'string' ? body : JSON.stringify(body),
-          responseJson: body,
+          // A string is the answer's raw text (HTML, CSV, plain): only a parsed JSON value has a `responseJson`.
+          ...(typeof body === 'string'
+            ? { responseBody: body }
+            : { responseBody: JSON.stringify(body), responseJson: body }),
         }),
     actorPersona: row.principal,
     actorTenant: row.tenant,
@@ -337,7 +363,19 @@ export function g4SnapshotOf(
       controls: idOf('control'),
       transcript: facts.map(f => f.exchangeId),
     },
-    canaries: [],
+    canaries: (c.canaries ?? []).map(({ value, purpose, row }) => {
+      const at = exchanges.findIndex(x => x.row === c.wireTruthTable[row])
+      const planted = facts[at]
+      if (planted === undefined) throw new G4FixtureError(`${c.id}: a canary's row was not staged`)
+      return {
+        value,
+        purpose,
+        ownerPersona: exchanges[at]!.row.principal,
+        ownerTenant: exchanges[at]!.row.tenant,
+        mintedInExchangeId: planted.exchangeId,
+        mintedSeq: planted.seq,
+      }
+    }),
     policyPremise: null,
     verdict: {
       confirmed: false,
