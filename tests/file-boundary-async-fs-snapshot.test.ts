@@ -14,6 +14,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, posix } from 'node:path'
 import { after, before, describe, test } from 'node:test'
 import type { PollClock } from '../src/server/core/async/poll-until.ts'
+import { unwrapOrThrow } from '../src/server/core/fx/result.ts'
 import type { LabFsSentinelMount } from '../src/server/runtime/lab/lab-runner-types.ts'
 import { mintLabFsSentinel, removeLabFsSentinel } from '../src/server/runtime/lab/oss-onboarder.ts'
 import {
@@ -24,7 +25,10 @@ import {
   type FsSnapshotPollMode,
   pollFsSentinel,
 } from '../src/server/verify/coding-prove/prove-fs-snapshot-poll.ts'
-import type { FsSentinelRecord } from '../src/server/verify/coding-prove/prove-host-mints-nonauthz.ts'
+import {
+  fsNotListedMisuse,
+  type FsSentinelRecord,
+} from '../src/server/verify/coding-prove/prove-host-mints-nonauthz.ts'
 import { labFsSentinelPortOf } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import {
   newRoundExecLedgers,
@@ -67,7 +71,8 @@ describe('pollFsSentinel on a fake clock', () => {
       snapshots: [],
     }
     const state = { ...newRoundExecLedgers(), seq: 0, mints: new Map() } as unknown as RoundState
-    const out = await pollFsSentinel(state, rec, mode, new AbortController().signal, clock)
+    const polled = await pollFsSentinel(state, rec, mode, new AbortController().signal, clock)
+    const out = unwrapOrThrow(polled, fsNotListedMisuse)
     return { ...out, listings: rec.snapshots.length }
   }
   const WAIT = { kind: 'probe_wait', phaseRemainingMs: 2 * PROVE_OOB_DRAIN_MS } as const
