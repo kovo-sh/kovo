@@ -1,0 +1,4 @@
+{
+  "id": "r305-preauth-c-upload-echo-fp",
+  "signature": "file_boundary/control_operation_unbound+control_operation_unobserved+request_unrecorded+sentinel_echoed_in_request"
+}

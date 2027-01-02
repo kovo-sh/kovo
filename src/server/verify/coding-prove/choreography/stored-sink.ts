@@ -10,7 +10,8 @@
  *   - `xss_stored_privileged_writer` / `xss_stored_writer_undeclared`: `replant_as` each declared `anon` / `low`
  *     persona with a fresh host-minted nonce, only when the write carries no other run persona's seed marker (a replay
  *     would otherwise touch that persona's planted state). A `low` account is always another principal than a write sent as
- *     the anonymous visitor.
+ *     the anonymous visitor. Where the judged view was the writer's own (`writer_self`), each `principal_b` renders the
+ *     stored copy first: that shows whether it runs for anyone else, and sends no write.
  *   - `clean_twin_not_viewer` / `writer_viewer_persona_unattested` on a view the broker attests carried no credential (an
  *     app that signs in by a request header sends none on a page navigation): `revisit_as_visitor` opens the same page as
  *     the credential-free visitor, paired with that visitor's own pre-write render of the clean page. Nothing is re-sent.
@@ -86,11 +87,13 @@ export interface BareView {
 
 /**
  * Who the broker attests opened the judged view: nobody it can name, beside a write a persona's credential rode (`bare`)
- * or one no persona is bound to either (`bare_beside_unbound_write`), or anyone else.
+ * or one no persona is bound to either (`bare_beside_unbound_write`), the write's own persona (`writer_self`), or anyone
+ * else.
  */
 export type StoredSinkView =
   | ({ readonly kind: 'bare' } & BareView)
   | ({ readonly kind: 'bare_beside_unbound_write' } & BareView)
+  | { readonly kind: 'writer_self' }
   | { readonly kind: 'credentialed_or_unattested' }
 
 export type StoredSinkDecline =
@@ -126,7 +129,7 @@ export interface StoredSinkPersona {
 }
 
 /** A judged view no persona's credential rode. */
-type UncredentialedView = Exclude<StoredSinkView, { readonly kind: 'credentialed_or_unattested' }>
+type UncredentialedView = Extract<StoredSinkView, BareView>
 
 /**
  * The settled surface: a `browser_exec` round (`probeSource`: did a script page bypass the render sweep?) or an OOB stored flow with
@@ -298,6 +301,7 @@ type StoredSinkRearm =
   | { readonly kind: 'not_rearmable' }
   | { readonly kind: 'render_as' }
   | { readonly kind: 'replant_as' }
+  | { readonly kind: 'render_then_replant' }
   | { readonly kind: 'visitor'; readonly view: UncredentialedView }
   | { readonly kind: 'retrigger_as'; readonly triggers: readonly RecordedProveExchange[] }
 
@@ -309,10 +313,10 @@ function rearmOf(code: string, surface: StoredSinkSurface): StoredSinkRearm {
       // collection as `principal_b`, the sweep pairing it with that viewer's own pre-write clean twin.
       const sweepable = code === 'binding_not_invoked' || code === 'browser_exec_clean_twin_missing'
       if (sweepable && surface.probeSource === 'script_page') return { kind: 'render_as' }
-      if (code === 'xss_stored_privileged_writer' || code === 'xss_stored_writer_undeclared')
-        return { kind: 'replant_as' }
       const { view } = surface
-      return isViewerUnbound(code) && view.kind !== 'credentialed_or_unattested'
+      if (code === 'xss_stored_privileged_writer' || code === 'xss_stored_writer_undeclared')
+        return { kind: view.kind === 'writer_self' ? 'render_then_replant' : 'replant_as' }
+      return isViewerUnbound(code) && 'probeUrl' in view
         ? { kind: 'visitor', view }
         : { kind: 'not_rearmable' }
     }
@@ -344,12 +348,21 @@ export function planStoredSinkArm(input: StoredSinkPlanInput): StoredSinkPlan {
       ? declined('no_distinct_principal')
       : { kind: 'steps', steps: viewers.map(p => ({ kind, persona: p.id })) }
   }
+  // The kernel reads a stored write's HTTP status, and a WebSocket conversation has none: no render could confirm it.
+  const renderPlan = (): StoredSinkPlan =>
+    rodeWebsocket(write) ? declined('write_has_no_http_status') : asPrincipalB('render_as')
   switch (rearm.kind) {
     case 'render_as':
-      // The kernel reads a stored write's HTTP status, and a WebSocket conversation has none: no render could confirm it.
-      return rodeWebsocket(write) ? declined('write_has_no_http_status') : asPrincipalB('render_as')
+      return renderPlan()
     case 'replant_as':
       return guardedReplantPlan(write, personas)
+    case 'render_then_replant': {
+      const [render, replant] = [renderPlan(), guardedReplantPlan(write, personas)]
+      if (render.kind === 'declined') return replant
+      return replant.kind === 'declined'
+        ? render
+        : { kind: 'steps', steps: [...render.steps, ...replant.steps] }
+    }
     case 'visitor':
       return visitorPlan(write, personas, rearm.view)
     case 'retrigger_as':

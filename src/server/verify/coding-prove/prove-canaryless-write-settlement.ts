@@ -10,7 +10,8 @@
  * setup alone (PULSE4: a state-transition probe carries no attacker mint) still settles here on that setup anchor. The host only cites recorded exchanges:
  *  - the probe is the script's ONE `role: 'probe'` exchange; the owner's create is the UNIQUE pre-probe non-read the
  *    script tagged `role: 'victimSetup'` (several: the DB row diff, else `unarmed`; a 4xx attempt beside one the app did
- *    not refuse created nothing and is no candidate, 4D-08). With none, a pre-seeded entity anchors on the owner's
+ *    not refuse created nothing and is no candidate, 4D-08). With no tagged write, the one untagged
+ *    write whose answer minted the object the probe addresses is the create (`untaggedCreateOf`; several: none). With none, a pre-seeded entity anchors on the owner's
  *    earliest tagged pre-probe `beforeRead` (one owner persona, else `unarmed`) ONLY when the bound run log holds the
  *    host seed's own create of the entity the probe addresses (`seededCreateOf`): no attested seed create is
  *    `not_applicable` (the legacy diagnostic stands), several are `unarmed`. The kernel cites the seed create; a
@@ -52,6 +53,7 @@ import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
 import { EFFECT_POLICY_OPEN } from '../../core/ports/reject-reason-codes.ts'
 import type { TenancyCanaryInput } from '../../kernel/index.ts'
 import { causalMissRejection, evaluateCausalProofWithKis } from './causal/producer-kit.ts'
+import { createsOfProbedObject } from './prove-created-object.ts'
 import { settleCanarylessCausalRead } from './prove-canaryless-read-settlement.ts'
 import { toAuthenticatedPersona } from './persona-aliases.ts'
 import { completeTenancyCausalArms } from './choreography/refuters.ts'
@@ -76,7 +78,7 @@ import {
   type MintFreeWriteMissFacts,
   withRejectFacts,
 } from './prove-reject-facts-types.ts'
-import { isReadOperationRequest } from './prove-request-targets.ts'
+import { isReadOperationRequest, isTenantAttributedActor } from './prove-request-targets.ts'
 import { sealRoundEnvelope } from './prove-round-envelope.ts'
 import type { RoundExecutionResult, RoundState } from './prove-round-state.ts'
 import type { JudgeBuffer } from './projector/judge-buffer.ts'
@@ -130,7 +132,7 @@ export async function settleCanarylessCausalWrite(
   // 4D-08: only a 4xx or a login bounce is a refusal; a PRG or 5xx attempt may have committed, so it still counts. A round
   // whose every attempt was refused keeps them all, so it stays a named setup miss and never anchors on a seeded entity.
   const unrefused = attempts.filter(e => !isWireRefusedWrite(e))
-  const setups = unrefused.length > 0 ? unrefused : attempts
+  const tagged = unrefused.length > 0 ? unrefused : attempts
   let dbMiss: RoundExecutionResult | null = null
   const unarmed = (reason: MintFreeUnarmedReason): CanarylessWriteSettlement => ({
     kind: 'settled',
@@ -143,6 +145,7 @@ export async function settleCanarylessCausalWrite(
   // A `mutationCanary` the probe never sent claims no canary write, whatever the mode; an
   // owner `victimCanary` minted into a served HTTP `victimSetup` alone is still a canary-less causal claim on it.
   const canaryWrite = carriesMutationCanary(state.canaries, probe.usedHandles)
+  const setups = tagged.length > 0 || canaryWrite ? tagged : untaggedCreateOf(core, state, probe)
   const refusedSetup = minted && setups.some(e => !isWireOk(e) && !isServedOrPrg(e))
   // DJ-DBDIFF: a probe the host bracketed with lab DB row snapshots settles on the kernel's DB row-diff plane where no
   // HTTP owner anchor (a blind write) or no owner readback exists (`not_applicable`: no bracket, the exit stands).
@@ -478,6 +481,30 @@ function ownerReReadOf(
       (e.requestBody ?? '') === (request.requestBody ?? ''),
   )
   return reReads.at(mint === null ? -2 : -1)
+}
+
+/**
+ * The other tenant's create of a round that tagged no `victimSetup`: the one unrefused write before the probe that was
+ * answered with a value the probe addresses (`[]`: none, or several and the wire does not say which one is meant). It only
+ * names the create; the kernel judges its custody like a tagged one's.
+ */
+function untaggedCreateOf(
+  core: ProveHostCore,
+  state: RoundState,
+  probe: RecordedProveExchange,
+): readonly RecordedProveExchange[] {
+  if (!isTenantAttributedActor(probe)) return []
+  const earlier = state.exchanges.filter(
+    e =>
+      e.seq < probe.seq &&
+      isTenantAttributedActor(e) &&
+      e.actorTenant !== probe.actorTenant &&
+      !isWireRefusedWrite(e),
+  )
+  const creates = createsOfProbedObject(earlier, probe)
+  if (creates.length !== 1) return []
+  core.onCounter?.('coding_prove.causal_write.untagged_create_anchor')
+  return creates
 }
 
 /** A round's entity anchor: the owner's setup, a seeded / planted owner read (`planted`: host DB custody only). */

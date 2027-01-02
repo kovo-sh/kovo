@@ -11,6 +11,7 @@ import { randomUUID } from 'node:crypto'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { after, before } from 'node:test'
+import { labForkIds, textOf } from '../../src/server/core/ids/lab-ids.ts'
 import type { SealedKisRow } from '../../src/server/verify/leads/lead-admission.ts'
 import { readKernelInputSnapshot } from '../../src/server/verify/replay/kernel-input-snapshot.ts'
 import {
@@ -173,7 +174,7 @@ const clonesByNeed =
   async <N extends ForkNeed>(signal: AbortSignal, need: N): Promise<LabForkOutcome<N>> => {
     const out = await fork(signal, need)
     if (out.kind !== 'forked' || need.kind !== 'fresh_state') return out
-    const served = { ...out.fork, entropy: cloneOf(out.fork.forkId) }
+    const served = { ...out.fork, entropy: cloneOf(textOf(out.fork.forkId)) }
     return { kind: 'forked', fork: served } as LabForkOutcome<N>
   }
 
@@ -198,7 +199,12 @@ export async function openAuthzLab(round: AuthzLoopbackLab) {
       const forkId = `kovo_fork_${String(forks).padStart(16, '0')}`
       const container = `kovo-lab-fork-${forkId}`
       const launched = {
-        ...{ forkId, backend: 'sqlite_s0' as const, containerName: container, origin: copy.origin },
+        ...{
+          forkId: labForkIds.of(forkId),
+          backend: 'sqlite_s0' as const,
+          containerName: container,
+          origin: copy.origin,
+        },
         sql: testForkSql({ engine: 'sqlite', container, file: `/data/${forkId}.db` }),
         fsSentinel: { kind: 'not_armed' as const },
       }

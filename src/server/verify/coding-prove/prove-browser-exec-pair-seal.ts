@@ -215,8 +215,7 @@ export function sealPair(
     return reject('browser_exec_write_actor_ambiguous', fallbackPath, hint)
   }
   const vulnClass = judgedVulnClassOf(state, input, probe, mint, write)
-  const stored = { vulnClass, probe, twin, write, writer: writerPrivilegeOf }
-  notes.lacksTwin = lacksOnlyUsableTwin(state, stored)
+  notes.lacksTwin = lacksOnlyUsableTwin(state, { vulnClass, probe, twin, write })
   // B3: a stored clean twin issues the probe's request fingerprint (persona, origin, route template, query keys). One that
   // is settled and silent on another route alone is sealed as it is: the kernel's `samePageRoute` rejects the pair.
   const drift =

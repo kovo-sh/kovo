@@ -97,7 +97,9 @@ Proofs: mark the ONE probe once, in awaited blocks that run in this order, no or
   The host settles every oracle its sealed facts admit; contradicting ones reject premise_conflict.
   Omit witness unless the round is one of ({ kind } only):
   - 'handle_squat': the attacker claimed a handle first: control attackerClaim | commit
-  - 'identity_binding': a link / invite binds the signed-in caller to another
+  - 'identity_binding': a link / invite / SSO (OIDC) callback binds the signed-in caller to another; the SSO
+    sign-in carries a fresh sub, the other's email and email_verified: false (a lab seed step mints one on the mock
+    IdP); a verified email is refused
   - 'self_grant': the probe raises its own role: params restrictedWritePath, selfIdentityPath
   - 'secondary_fk': the probe names another tenant's object: params fkLeafPath
   - 'field_scope': the probe reaches a forbidden field of an object it may access

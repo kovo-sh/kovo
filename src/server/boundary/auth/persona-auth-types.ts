@@ -6,6 +6,11 @@
 
 import { assertNever } from '../../../shared/run-status.ts'
 import type { AuthOriginPolicy } from './auth-origin-policy.ts'
+import type {
+  CredentialUnanswered,
+  NotConnected,
+  RefusedByPolicy,
+} from './credential-unanswered.ts'
 import type { AuthBrowserDriver, AuthBrowserPage } from './auth-browser-driver.ts'
 import type { BrowserSessionChromiumLaunchOptions } from './browser-session-auth-types.ts'
 import type { EgressLoopbackProxy, EgressPolicy } from '../egress/gateway.ts'
@@ -76,16 +81,26 @@ export class PersonaAuthError extends Error {
 export type Renewal = 'renewed' | 'unchanged'
 
 /**
+ * The request that renews a session has no answer. It may have used up a token that works once, and it may go to another server
+ * than the sign-in, so a sign-in has to follow.
+ */
+export interface GrantUnanswered {
+  readonly kind: 'grant_unanswered'
+  readonly why: CredentialUnanswered
+}
+
+/**
  * Adapter session renewer. `recovery` tells the run refresher what a rejection leaves: `credential_login` — the
  * renewer is a distinct grant (e.g. a refresh-token POST), so a full credential login can still recover; `none` — the
  * renewer already repeats the adapter's own login/re-mint, so the rejection is surfaced without a duplicate attempt.
- * A rejection it can name is a {@link FailedRenewal}: signing in again helps against none of these.
+ * A rejection it can name is a {@link FailedRenewal}: signing in again helps against none of these. After a
+ * {@link GrantUnanswered} it does.
  */
 export type PersonaSessionRenewer = ((
   signal?: AbortSignal,
   /** Why the session is renewed; without a word the credential in use counts as refused. */
   trigger?: RefreshTrigger,
-) => Promise<Result<Renewal, FailedRenewal>>) & {
+) => Promise<Result<Renewal, FailedRenewal | GrantUnanswered>>) & {
   readonly recovery: 'credential_login' | 'none'
   /**
    * When the session has to be renewed next, asked anew after each renewal; absent: at `refreshIntervalSec`. `lookNow` is called
@@ -263,7 +278,10 @@ export interface PersonaSessionRegistration {
 export type RenewedSession = Result<MintedPersonaSession | 'unchanged', SignInFailure>
 
 /** Why a renewal failed: a failure with a name, or what was thrown. */
-export type RenewalError = SignInFailure | { readonly kind: 'threw'; readonly error: unknown }
+export type RenewalError =
+  | SignInFailure
+  | GrantUnanswered
+  | { readonly kind: 'threw'; readonly error: unknown }
 
 export interface PersonaSessionClone {
   readonly id: string
@@ -337,7 +355,7 @@ export interface PersonaAuthStrategyDeps {
     scope: CredentialTargetScope,
     label: string,
     options?: { requireResolution?: boolean },
-  ): Promise<ValidatedCredentialTarget>
+  ): Promise<Result<ValidatedCredentialTarget, NotConnected | RefusedByPolicy>>
   /** `AuthBrowserPorts.beginWrites` where this login's requests go: the live target, or its lab fork. */
   readonly beginWrites: (origins: Iterable<string>) => EndSignInWrites
   /** A request that may write has its mark until it is answered (`sign-in-marks.ts`). */
@@ -350,7 +368,7 @@ export interface PersonaAuthStrategyDeps {
     signal?: AbortSignal,
     timeoutMs?: number,
     tenantId?: string | null,
-  ): Promise<Response>
+  ): Promise<Result<Response, CredentialUnanswered>>
   finishSession(
     sessionPath: string | undefined,
     session: MintedPersonaSession,

@@ -1,3 +1,5 @@
+import type { LabForkId } from '../../../shared/brands.ts'
+import { labRunIds, textOf } from '../../core/ids/lab-ids.ts'
 import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import { lstatSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
@@ -150,24 +152,16 @@ export function createLoopbackSocketForwarder(
  * (the live `target` file is never touched, no engine port is published).
  */
 export const LAB_FORK_SOCKET_FILE = 'fork.sock'
-/** Fork ids are host-minted universe ids (`kovo_fork_<hex>` / `kovo-fork-<hex>`); the proxy re-validates the shape. */
-// @syntactic-regex: canary `SAFE_LAB_FORK_ID` — host-minted fork id alphabet `[a-z0-9_-]`, not a semantic classifier.
-const SAFE_LAB_FORK_ID = /^[a-z0-9][a-z0-9_-]{0,63}$/
-
-const labForkTargetFile = (forkId: string): string => {
-  if (!SAFE_LAB_FORK_ID.test(forkId))
-    throw new Error(`Unsafe lab fork id "${forkId.slice(0, 64)}" rejected.`)
-  return `fork-${forkId}.target`
-}
+/** Fork ids are host-minted universe ids (`kovo-fork-<hex>`), safe in a file name (`labForkIds`); the proxy re-validates them. */
+const labForkTargetFile = (forkId: LabForkId): string => `fork-${textOf(forkId)}.target`
 
 /** Host loopback forwarder to one fork universe: every connection is prefixed with its `FORK <forkId>\n` preamble. */
 export function createForkLoopbackForwarder(
   proxyDir: string,
-  forkId: string,
+  forkId: LabForkId,
   bind: LoopbackBind,
   signal: AbortSignal,
 ): Promise<BoundForwarder> {
-  labForkTargetFile(forkId)
   const route = { kind: 'fork', socketPath: join(proxyDir, LAB_FORK_SOCKET_FILE), forkId } as const
   return bindLoopbackForwarder(route, bind, signal)
 }
@@ -180,12 +174,17 @@ export const createLabCopyForwarder = (
   bindLoopbackForwarder({ kind: 'lab_copy', host, port }, '127.0.0.1', signal)
 
 /** Atomically point fork `forkId` at `<host>:<port>` (`0o644`, rename-into-place; same host/port rules as the live target). */
-export function writeLabForkTarget(dir: string, forkId: string, host: string, port: number): void {
+export function writeLabForkTarget(
+  dir: string,
+  forkId: LabForkId,
+  host: string,
+  port: number,
+): void {
   writeLabProxyTargetFile(dir, labForkTargetFile(forkId), host, port)
 }
 
 /** Remove fork `forkId`'s target file (idempotent): the proxy then refuses every connection naming it. */
-export function removeLabForkTarget(dir: string, forkId: string): void {
+export function removeLabForkTarget(dir: string, forkId: LabForkId): void {
   rmSync(join(dir, labForkTargetFile(forkId)), { force: true })
 }
 
@@ -213,7 +212,7 @@ function relayHalfOpen(a: Socket, b: Socket): void {
 /** Where a forwarder's connections go. */
 type LoopbackRoute =
   | { readonly kind: 'live'; readonly socketPath: string }
-  | { readonly kind: 'fork'; readonly socketPath: string; readonly forkId: string }
+  | { readonly kind: 'fork'; readonly socketPath: string; readonly forkId: LabForkId }
   | { readonly kind: 'lab_copy'; readonly host: string; readonly port: number }
 
 /** One connection of `route`, with what the other end must read first already queued. */
@@ -223,7 +222,7 @@ function connectRoute(route: LoopbackRoute): Socket {
       return connectTcp({ path: route.socketPath, allowHalfOpen: true })
     case 'fork': {
       const upstream = connectTcp({ path: route.socketPath, allowHalfOpen: true })
-      upstream.write(`FORK ${route.forkId}\n`)
+      upstream.write(`FORK ${textOf(route.forkId)}\n`)
       return upstream
     }
     case 'lab_copy':
@@ -391,12 +390,7 @@ export async function waitForContainerPort(
 // ===========================================================================
 
 export function validateLabRunId(runId: string): string {
-  if (typeof runId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(runId)) {
-    throw new Error(
-      `Invalid lab run id "${String(runId).slice(0, 64)}": must match [A-Za-z0-9][A-Za-z0-9._:-]{0,127}.`,
-    )
-  }
-  return runId
+  return textOf(labRunIds.of(runId))
 }
 
 /**

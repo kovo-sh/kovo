@@ -160,7 +160,7 @@ export function withRenderedLivePages(
       url: () => url,
     }
     const { requestGuard, signal, universe } = opts
-    const unarmed = { requestGuard, signal, universe }
+    const unarmed = { requestGuard, signal, universe, onCounter: () => undefined }
     let visitOptions: typeof unarmed & { readonly attestationNonce?: string } = unarmed
     let armed = false
     /** The first `goto` arms the lease with the latest nonce, as the real page does. */

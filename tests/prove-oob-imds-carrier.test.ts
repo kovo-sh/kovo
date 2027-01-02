@@ -19,6 +19,7 @@ import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
 import type { RuntimeHttpRequest } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import type { HostFactLog } from '../src/server/host-fact-log.ts'
 import '../src/server/storage/oob-relay.ts'
+import { OOB_CUSTODY_GRACE_DEFAULT_MS } from '../src/server/run-safety-budgets.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
 import {
   ROUTE_ORACLE_SPECS,
@@ -84,24 +85,6 @@ const internalScript = `
   await kovo.control(() => kovo.user('alice').fetch('/hook', { method: 'POST', json: { url: inert } }))
   await kovo.probe(() => kovo.user('alice').fetch('/hook', { method: 'POST', json: { url: live } }))
 `
-
-/**
- * P2-2B-5 recall gap (pinned, never a confirmation): the causal `oob_custody` tier attributes no Tier B sentinel
- * receipt that lands inside the control-first twin's listener watch (`oob_*_control_overlap`), and a live round's
- * sentinel hit always lands inside it, so a blind Tier B round rejects and records no OOB event. Flip these back to
- * confirmations once the causal tier admits probe-exclusive sentinels on a control-first twin.
- */
-function assertTierBRecallGap(
-  outcome: { readonly confirmed: boolean; readonly reasonCode?: string | undefined },
-  events: readonly unknown[],
-): void {
-  assert.equal(outcome.confirmed, false)
-  assert.match(
-    outcome.reasonCode ?? '',
-    /^(oob_imds_control_overlap|oob_internal_control_overlap|oob_external_blind_webhook_only)$/,
-  )
-  assert.equal(events.length, 0)
-}
 
 /** A direct-trigger probe-exclusive Tier-B IMDS sentinel confirms with host-recorded internal_imds_boundary events. */
 function assertTierBImdsConfirmed(
@@ -313,7 +296,11 @@ async function proveOob(
     send: recording.send,
     ...proveHostTestPorts(recording.evidence),
     kernel: createProveHostKernel(),
-    oobCustody: bindBrokerOobCustody(oobBroker, runId, targetOrigin, OOB_DIRECT_TARGET),
+    oobCustody: bindBrokerOobCustody(
+      ...([oobBroker, runId, targetOrigin, OOB_DIRECT_TARGET] as const),
+      // The collector reads the broker as after the drain's wait for the kernel's full grace.
+      () => Date.now() + OOB_CUSTODY_GRACE_DEFAULT_MS,
+    ),
   })
   const outcome = await host.runProofScript({ oracle: 'oob_custody', script: proofScript })
   return { outcome, factLog }
@@ -466,15 +453,18 @@ describe("internal service sentinel carrier: kovo.mint('oobCanary', { carrier: '
   it('a blind POST fetcher on a co-hosted loopback broker reaches the kernel internal_hit path (fail closed)', async () => {
     const { outcome, factLog } = await proveOob('oob-internal-cohosted', 'blind', 'internal')
     assert.equal(outcome.confirmed, false)
-    // The causal tier vetoes the sentinel inside the control-first watch before the address-class gate runs.
-    assert.match(outcome.reasonCode ?? '', /oob_internal_control_overlap/)
+    // The full control watch credits the hit to the probe; the co-hosted address class still refuses it.
+    assert.match(outcome.reasonCode ?? '', /^oob_internal_address_class_unattested$/)
     assert.equal(factLog.listOobEvents().length, 0)
   })
 
-  it('a blind POST fetcher under address-class disjointness rejects (P2-2B-5 causal recall gap)', async () => {
+  it('a blind POST fetcher under address-class disjointness confirms internal_service_boundary', async () => {
     const run = 'oob-internal-disjoint'
     const { outcome, factLog } = await proveOob(run, 'blind', 'internal', attestedDisjointBroker())
-    assertTierBRecallGap(outcome, factLog.listOobEvents())
+    assert.equal(outcome.confirmed, true, `${outcome.reasonCode}: ${outcome.hint ?? ''}`)
+    const events = factLog.listOobEvents()
+    assert.ok(events.length >= 1)
+    for (const e of events) assert.match(JSON.stringify(e), /"tier":"internal_service_boundary"/)
   })
 
   it('an echoing fetcher on a co-hosted broker rejects the internal_hit secret as address-class unattested (0 FP)', async () => {

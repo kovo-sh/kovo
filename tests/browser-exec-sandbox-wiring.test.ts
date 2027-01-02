@@ -213,6 +213,7 @@ function host(t: TestContext) {
       scoped.visitPage(persona, url, {
         universe: CANONICAL_LOGIN,
         requestGuard: UNGUARDED_REQUESTS,
+        onCounter: () => undefined,
         attestationNonce,
         signal: undefined,
       }),

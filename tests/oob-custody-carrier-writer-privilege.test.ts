@@ -45,6 +45,7 @@ import {
   settleOobBoundaryPin,
   type OobBoundaryPinInput,
 } from './helpers/oob-boundary-causal-replay.ts'
+import { valueOf } from './helpers/result-arms.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const CASE_ID = 'r3-05-oob-custody-admin-by-design-webhook-fp'
@@ -350,7 +351,9 @@ function assemble(s: Scenario) {
     listenerDropsBetween: () => [],
   }
   // The trigger hop (when present) rides last, carrying no carrier: the writer stays the carrier's create exchange.
-  const assembled = assembleOobCustodyFromTrace('ssrf', log.orderedExchanges(), collector, RUN)
+  const assembled = valueOf(
+    assembleOobCustodyFromTrace('ssrf', log.orderedExchanges(), collector, RUN),
+  )
   if (assembled.request.family !== 'oob_custody') assert.fail('expected an oob_custody request')
   const input = assembled.request.input
   // Settled with the listener watch closing at the broker's raw control watch close (never the clipped arm window),

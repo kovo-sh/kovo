@@ -15,13 +15,13 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, it, type TestContext } from 'node:test'
 
+import { labRunIds } from '../src/server/core/ids/lab-ids.ts'
 import type { DockerRunner } from '../src/server/lab-proxy.ts'
 import { LabRunner } from '../src/server/lab-runner.ts'
 import type { LiveRunGraph } from '../src/server/engine/live-adapters.ts'
 import { runStatementJournalPort } from '../src/server/orchestration/run-session.ts'
 import { buildSessionStaticSurface } from '../src/server/orchestration/session-static-surface.ts'
 import { attachLabEbpfSensors } from '../src/server/runtime/lab/lab-ebpf-sensor-collector.ts'
-import type { LabRunId } from '../src/server/runtime/lab/lab-run-id.ts'
 import { LabRunWireSensors } from '../src/server/runtime/lab/lab-run-wire-sensors.ts'
 import {
   LabPhysicalSensorJournal,
@@ -225,7 +225,7 @@ async function tapped(t: TestContext, kind: 'postgres' | 'mysql', peerRun = RUN)
       : ''
   }
   const events: { readonly kind: string; readonly detail: unknown }[] = []
-  const runId = RUN as LabRunId
+  const runId = labRunIds.of(RUN)
   const common = {
     ...{ runId, ownerLabels: { 'dev.kovo.owner-pid': '4242' } },
     ...{ signal: undefined, onContainerNamed: () => undefined },

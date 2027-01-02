@@ -3,12 +3,14 @@
  * with an optional single-flight session refresh. Hosted by `PersonaAuthManager`.
  */
 import { requireCanonicalOrigin } from '../../core/ports/floor-and-load.ts'
-import { err, ok, type Result } from '../../core/fx/result.ts'
+import { err, isErr, mapResult, ok, type Result } from '../../core/fx/result.ts'
+import { readAnswer, type CredentialUnanswered } from './credential-unanswered.ts'
 import { PersonaAuthError } from './persona-auth-types.ts'
 import type {
   AuthenticateResult,
   CredentialPlaintextGrant,
   CredentialTargetScope,
+  GrantUnanswered,
   PersonaAuthStrategyDeps,
   PersonaSessionRenewer,
   Renewal,
@@ -72,6 +74,49 @@ function captchaAbortMessage(target: string): string {
     'CAPTCHA or anti-bot challenges — use a cookie-based or token-based persona, or disable CAPTCHA for dedicated ' +
     'test accounts.'
   )
+}
+
+/** What `sent` was answered with, and the text of it. */
+async function answerOf(
+  sent: Promise<Result<Response, CredentialUnanswered>>,
+): Promise<Result<{ readonly res: Response; readonly text: string }, CredentialUnanswered>> {
+  const answered = await sent
+  if (isErr(answered)) return answered
+  const res = answered.value
+  return mapResult(await readAnswer(() => res.text()), text => ({ res, text }))
+}
+
+/** What a sign-in ends with when one of its requests has no answer Kovo can use. */
+function unansweredSignIn(why: CredentialUnanswered): FailedAttempt {
+  const { message } = why
+  switch (why.kind) {
+    case 'not_connected':
+    case 'cut_off':
+      return { kind: 'unreachable', signInTried: true, message, observation: null }
+    case 'refused_by_policy':
+      return { kind: 'origin_refused', message, observation: null }
+    // Somebody answered: it counts like every other answer that is no sign-in.
+    case 'unreadable_answer':
+      throw new PersonaAuthError('AUTH_FAILED', message)
+    default:
+      return assertNever(why)
+  }
+}
+
+/** Ends the proof of a sign-in's session: a replay without an answer decides nothing, neither as a control nor as the test. */
+class ReplayUnanswered extends Error {
+  readonly why: CredentialUnanswered
+
+  constructor(why: CredentialUnanswered) {
+    super(why.message)
+    this.why = why
+  }
+}
+
+/** The value of a step of a replay, which ends the proof when there is none. */
+function replayed<T>(step: Result<T, CredentialUnanswered>): T {
+  if (isErr(step)) throw new ReplayUnanswered(step.error)
+  return step.value
 }
 
 function rejectUnexpectedRedirect(res: Response, label: string): void {
@@ -220,13 +265,15 @@ function jsonSessionRefresh(
     }
     return joinRunRefreshFlight(
       flightKey,
-      async (flight): Promise<Result<Renewal, FailedRenewal>> => {
+      async (flight): Promise<Result<Renewal, FailedRenewal | GrantUnanswered>> => {
         currentRefreshToken = latestPersonaRefreshToken(flightKey, currentRefreshToken)
-        const refreshTarget = await deps.assertCredentialTarget(
+        const target = await deps.assertCredentialTarget(
           refreshUrl,
           credentialScope,
           'JSON refresh URL',
         )
+        if (isErr(target)) return err({ kind: 'grant_unanswered', why: target.error })
+        const refreshTarget = target.value
         const grant = refreshGrantOf(config, currentRefreshToken)
         if (!grant)
           throw new PersonaAuthError('AUTH_FAILED', 'JSON refresh has no refresh token to send.')
@@ -238,25 +285,28 @@ function jsonSessionRefresh(
         // Past this point the single-use refresh credential is on the wire: the exchange runs to completion and
         // records the rotated one even when every waiter detached.
         flight.commitSend()
-        const rr = await deps.credentialFetch(
-          refreshUrl,
-          {
-            method: 'POST',
-            headers: {
-              Accept: 'application/json',
-              ...credentialOriginHeaders(refreshUrl, config.headers),
-              ...credentialUserAgent(config.headers),
-              ...wire.headers,
+        const answered = await answerOf(
+          deps.credentialFetch(
+            refreshUrl,
+            {
+              method: 'POST',
+              headers: {
+                Accept: 'application/json',
+                ...credentialOriginHeaders(refreshUrl, config.headers),
+                ...credentialUserAgent(config.headers),
+                ...wire.headers,
+              },
+              ...(wire.body === undefined ? {} : { body: wire.body }),
             },
-            ...(wire.body === undefined ? {} : { body: wire.body }),
-          },
-          refreshTarget,
-          'token_refresh',
-          flight.signal,
-          deps.timeoutMs,
-          tenantId,
+            refreshTarget,
+            'token_refresh',
+            flight.signal,
+            deps.timeoutMs,
+            tenantId,
+          ),
         )
-        const rt = await rr.text()
+        if (isErr(answered)) return err({ kind: 'grant_unanswered', why: answered.error })
+        const { res: rr, text: rt } = answered.value
         rejectUnexpectedRedirect(rr, 'JSON refresh')
         if (!rr.ok) {
           const secrets = [currentRefreshToken ?? '', password]
@@ -424,34 +474,41 @@ export async function jsonLoginStrategy(
   // falls back to the transport default, so neither is taken verbatim from the operator headers.
   setHeader(loginHeaders, 'Content-Type', formEncoded ? contentType : 'application/json')
   setHeader(loginHeaders, 'User-Agent', credentialUserAgent(config.headers)['User-Agent'])
-  const loginTarget = await deps.assertCredentialTarget(loginUrl, credentialScope, 'JSON login URL')
+  const admitted = await deps.assertCredentialTarget(loginUrl, credentialScope, 'JSON login URL')
+  if (isErr(admitted)) return err(unansweredSignIn(admitted.error))
+  const loginTarget = admitted.value
   let csrfCookies: PersonaCookieRecord[] = []
   let csrfBody: Record<string, string> | undefined
 
   // Optional CSRF pre-fetch: cookie + token seeding for JSON logins behind CSRF middleware.
   if (config.csrfPrefetchUrl) {
-    const csrfTarget = await deps.assertCredentialTarget(
+    const target = await deps.assertCredentialTarget(
       config.csrfPrefetchUrl,
       credentialScope,
       'CSRF pre-fetch URL',
     )
-    const csrfRes = await deps.credentialFetch(
-      config.csrfPrefetchUrl,
-      {
-        method: 'GET',
-        headers: {
-          Accept: 'application/json,text/html;q=0.9,*/*;q=0.8',
-          ...credentialUserAgent(config.headers),
+    if (isErr(target)) return err(unansweredSignIn(target.error))
+    const csrfTarget = target.value
+    const prefetch = await answerOf(
+      deps.credentialFetch(
+        config.csrfPrefetchUrl,
+        {
+          method: 'GET',
+          headers: {
+            Accept: 'application/json,text/html;q=0.9,*/*;q=0.8',
+            ...credentialUserAgent(config.headers),
+          },
+          redirect: 'manual',
         },
-        redirect: 'manual',
-      },
-      csrfTarget,
-      'csrf_prefetch',
-      signal,
-      Math.min(deps.timeoutMs, 8_000),
-      tenantId,
+        csrfTarget,
+        'csrf_prefetch',
+        signal,
+        Math.min(deps.timeoutMs, 8_000),
+        tenantId,
+      ),
     )
-    const csrfText = await csrfRes.text()
+    if (isErr(prefetch)) return err(unansweredSignIn(prefetch.error))
+    const { res: csrfRes, text: csrfText } = prefetch.value
     const refused =
       throttledResponse(csrfRes, csrfText, 'GET', config.csrfPrefetchUrl, hidden) ??
       blockedCredentialResponse(
@@ -490,21 +547,23 @@ export async function jsonLoginStrategy(
         Object.entries(fields).map(([key, value]) => [key, String(value)]),
       ).toString()
     : JSON.stringify(fields)
-  const res = await deps.credentialFetch(
-    loginUrl,
-    {
-      method: 'POST',
-      headers: loginHeaders,
-      body: requestBody,
-    },
-    loginTarget,
-    'sign_in',
-    signal,
-    deps.timeoutMs,
-    tenantId,
+  const answered = await answerOf(
+    deps.credentialFetch(
+      loginUrl,
+      {
+        method: 'POST',
+        headers: loginHeaders,
+        body: requestBody,
+      },
+      loginTarget,
+      'sign_in',
+      signal,
+      deps.timeoutMs,
+      tenantId,
+    ),
   )
-
-  const rawText = await res.text()
+  if (isErr(answered)) return err(unansweredSignIn(answered.error))
+  const { res, text: rawText } = answered.value
   rejectUnexpectedRedirect(res, 'JSON login')
   const refused =
     throttledResponse(res, rawText, 'POST', loginUrl, hidden) ??
@@ -536,10 +595,8 @@ export async function jsonLoginStrategy(
   ).href
   const gateway = persona.labGateway ?? { kind: 'none' as const }
   const probe: JsonLoginReplayProbe = async (credential, cookieBundle, purpose) => {
-    const probeTarget = await deps.assertCredentialTarget(
-      probeUrl,
-      credentialScope,
-      'Token replay probe URL',
+    const probeTarget = replayed(
+      await deps.assertCredentialTarget(probeUrl, credentialScope, 'Token replay probe URL'),
     )
     const probeOrigin = requireCanonicalOrigin(probeTarget.url.origin)
     // Only cookies the custody jar would attach to the probe origin ride along — never a widened header.
@@ -567,14 +624,18 @@ export async function jsonLoginStrategy(
     if (sent?.cookies.length) headers.Cookie = cookieCodec.serializeCookieHeader(sent.cookies)
     const probeInit = { method: 'GET', headers, redirect: 'manual' as const }
     const probeTimeoutMs = Math.min(deps.timeoutMs, 8_000)
-    const probeRes = await deps.credentialFetch(
-      probeUrl,
-      probeInit,
-      probeTarget,
-      purpose,
-      signal,
-      probeTimeoutMs,
-      tenantId,
+    const { res: probeRes, text: probeText } = replayed(
+      await answerOf(
+        deps.credentialFetch(
+          probeUrl,
+          probeInit,
+          probeTarget,
+          purpose,
+          signal,
+          probeTimeoutMs,
+          tenantId,
+        ),
+      ),
     )
     // kovo-cap: physical:SESSION_LIVENESS_BUDGET — replay evidence body bound shared with session liveness.
     return {
@@ -585,22 +646,25 @@ export async function jsonLoginStrategy(
         toLosslessHeaderList(probeRes.headers),
         probeTarget.url,
       ),
-      body: (await probeRes.text()).slice(0, SESSION_LIVENESS_BUDGET.maxBodyChars),
+      body: probeText.slice(0, SESSION_LIVENESS_BUDGET.maxBodyChars),
     }
   }
-  const {
-    session: minted,
-    tokenSource,
-    carrier,
-  } = await assembleJsonLoginSession(res, body, {
-    loginUrl: loginTarget.url,
-    csrfCookies,
-    tokenJsonPath: config.tokenJsonPath,
-    tokenCarrier: config.tokenCarrier,
-    refreshToken,
-    submittedSecrets: [email, password],
-    probe,
-  })
+  let assembled: JsonLoginSessionResult
+  try {
+    assembled = await assembleJsonLoginSession(res, body, {
+      loginUrl: loginTarget.url,
+      csrfCookies,
+      tokenJsonPath: config.tokenJsonPath,
+      tokenCarrier: config.tokenCarrier,
+      refreshToken,
+      submittedSecrets: [email, password],
+      probe,
+    })
+  } catch (error) {
+    if (error instanceof ReplayUnanswered) return err(unansweredSignIn(error.why))
+    throw error
+  }
+  const { session: minted, tokenSource, carrier } = assembled
   const signedInAs = namedBySignIn(gateway, [minted.value])
   const named = signedInAs === undefined ? minted : { ...minted, signedInAs }
   const session = deps.finishSession(persona.sessionPath, named, persist)

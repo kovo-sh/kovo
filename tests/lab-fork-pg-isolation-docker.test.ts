@@ -32,6 +32,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { promisify } from 'node:util'
+import { labForkIds } from '../src/server/core/ids/lab-ids.ts'
 import { AttachRunIngress, exposeFork } from '../src/server/runtime/lab/lab-fork-ingress-proxy.ts'
 import { openForkLifetime } from '../src/server/runtime/lab/lab-fork-lifetime.ts'
 import { fromTest } from './helpers/disposable.ts'
@@ -178,11 +179,19 @@ test('scripted: the isolation topology is one-way by construction and stop leave
   )
   const proxies = new AttachRunIngress(io, { kind: 'lab_proxy_default' }, {})
   const binding = await proxies.open('run-topo', signal)
-  const lifetime = openForkLifetime('topo', async () => ({ kind: 'gone', faults: [] }))
+  const lifetime = openForkLifetime(labForkIds.of('topo'), async () => ({
+    kind: 'gone',
+    faults: [],
+  }))
   await exposeFork(
     io,
     {
-      ...{ runId: 'run-topo', forkId: 'topo', container: app, forkNetwork: iso.network },
+      ...{
+        runId: 'run-topo',
+        forkId: labForkIds.of('topo'),
+        container: app,
+        forkNetwork: iso.network,
+      },
       ...{ peers: [], bridges: iso.bridges, binding, port: 3000, originBase: LOOPBACK, signal },
     },
     ledger,
@@ -427,12 +436,21 @@ test(
     const proxies = new AttachRunIngress(io, { kind: 'lab_proxy_default' }, {})
     t.after(() => proxies.drop(runId))
     const binding = await proxies.open(runId, signal)
-    const lifetime = openForkLifetime('live', async () => ({ kind: 'gone', faults: [] }))
+    const lifetime = openForkLifetime(labForkIds.of('live'), async () => ({
+      kind: 'gone',
+      faults: [],
+    }))
     t.after(() => lifetime.close())
     const exposed = await exposeFork(
       io,
       {
-        ...{ runId, forkId: 'live', container: clone, forkNetwork: iso.network, peers: [] },
+        ...{
+          runId,
+          forkId: labForkIds.of('live'),
+          container: clone,
+          forkNetwork: iso.network,
+          peers: [],
+        },
         ...{ bridges: iso.bridges, binding, port: 5432, originBase: LOOPBACK, signal },
       },
       ledger,

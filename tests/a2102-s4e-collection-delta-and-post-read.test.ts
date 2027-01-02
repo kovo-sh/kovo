@@ -13,7 +13,10 @@ import { DatabaseSync } from 'node:sqlite'
 import { after, describe, test, type TestContext } from 'node:test'
 import { bindForkDbSnapshotPort } from '../src/server/runtime/lab/lab-db-snapshot-binding.ts'
 import type { ProveForkUniversePort } from '../src/server/verify/coding-prove/prove-host-ports.ts'
-import { collectionChangeOf } from '../src/server/verify/policy-corroboration/collection-delta.ts'
+import {
+  collectionChangeOf,
+  vanishedEntryOf,
+} from '../src/server/verify/policy-corroboration/collection-delta.ts'
 import { readbackDeltaOf } from '../src/server/verify/policy-corroboration/readback-delta.ts'
 import { wireEffectOf } from '../src/server/verify/policy-corroboration/thin-wire-effect.ts'
 import type { KisFact } from '../src/server/verify/replay/kernel-input-snapshot.ts'
@@ -54,6 +57,12 @@ describe('A. how a list changed', () => {
       assert.equal(kindOf(list(A, B, C), now), 'removed')
     assert.equal(kindOf([A, A], [A, A, A]), 'inserted', 'equal entries are counted')
     assert.equal(kindOf({ total: 57, rows: [A] }, { total: 58, rows: [B, A] }), 'inserted')
+  })
+
+  test('an entry deeper than its caller should have let through is a bug of ours, never an empty answer', () => {
+    const deep = Array.from({ length: 20 }).reduce<unknown>(child => ({ child }), A)
+    const change = collectionChangeOf([B, deep], [deep])
+    assert.throws(() => vanishedEntryOf(change, new Set([B.id])), /its document was not checked/)
   })
 
   test('the same entries in another order', () => {

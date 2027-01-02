@@ -149,6 +149,7 @@ export function formatCliHelp(): string {
     '  0  Completed cleanly with zero confirmed/static_verified findings >= --fail-on',
     '  1  Fatal error, invalid arguments, policy violation, or incomplete/failed run',
     '  2  One or more confirmed/static_verified findings >= --fail-on threshold',
+    '  9  Stopped by a signal (SIGINT, SIGTERM, SIGHUP), whatever was found; the report is partial',
   ].join('\n')
 }
 

@@ -70,12 +70,15 @@ lab, but the app may itself call a real service that its lab file allows in test
 `--tier 2` limits it to reads and `POST`, and `--tier 1`, which takes no test accounts, to reads. It sends each address about
 5 requests a second, as a scan from the dashboard does; `--max-rps` sets another number.
 
+Before the first scan of an app, `kovo scan --json` starts nothing and returns one question for the user: whether to start a scan that
+spends at most $25, or the amount of `--budget-usd`. `--yes` says that the user has agreed. With `CI` set, it does not ask.
+
 Exit codes of `kovo scan`:
 
 - `0`: the run completed with no verified findings at or above `--fail-on` (default `high`).
 - `2`: the run has verified findings at or above `--fail-on`.
 - `1`: an error, timeout, auth failure, or incomplete run.
-- `3`: the scan waits for a person: an approval in the dashboard, a spent budget, or a pause.
+- `3`: the scan waits for a person: a yes to the first scan, an approval in the dashboard, a spent budget, or a pause.
 - `8`: invalid arguments, or an address outside Kovo's labs.
 
 Findings that Kovo saw on the running app and judged, but did not prove, never change the exit code. They are in the report and

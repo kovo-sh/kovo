@@ -363,7 +363,13 @@ describe('W5-5: Root refused writes and whole-target leads', () => {
     assert.equal(workerAssignmentIdOf('sess', caller), 'sess')
     assert.equal(callerWorkerIdOf(caller, 'root'), 'root')
     assert.equal(roundCancelOf(signal, caller), signal)
-    assert.deepEqual(frontier.rows(), [{ method: 'DELETE', pathTemplate: '/api/items/{id}' }])
+    assert.deepEqual(frontier.rows(), [
+      {
+        method: 'DELETE',
+        pathTemplate: '/api/items/{id}',
+        refusal: { kind: 'shared_recon_destructive' },
+      },
+    ])
     assert.deepEqual(boardLeadRows(board.leads.rows()), [])
     assert.deepEqual(counters, ['board.refused_write_registered'])
   })

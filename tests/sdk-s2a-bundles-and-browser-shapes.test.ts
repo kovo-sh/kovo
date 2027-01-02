@@ -98,6 +98,7 @@ describe('browser grant result shape', () => {
     const full = await runtimeFor(t, {}).visitPage('owner', `${APP}/`, {
       universe: CANONICAL_LOGIN,
       requestGuard: UNGUARDED_REQUESTS,
+      onCounter: () => undefined,
       signal: undefined,
     })
     assert.equal(full.domHtml, '<p>hi</p>')
@@ -112,6 +113,7 @@ describe('browser grant result shape', () => {
     }).visitPage('owner', `${APP}/`, {
       universe: CANONICAL_LOGIN,
       requestGuard: UNGUARDED_REQUESTS,
+      onCounter: () => undefined,
       signal: undefined,
     })
     assert.equal(clipped.domHtmlTruncated, true)

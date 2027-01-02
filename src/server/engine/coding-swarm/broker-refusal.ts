@@ -130,5 +130,7 @@ export function recordSharedReconRefusal(
 ): void {
   if (refusal.reasonCode !== 'shared_recon_destructive_refused' || caller === undefined) return
   if (caller.kind !== 'swarm_worker' && caller.kind !== 'root_agent') return
-  caller.refusedWrites.refusedWrite(method, normalizeRouteShape(pathname), fork)
+  caller.refusedWrites.refusedWrite(method, normalizeRouteShape(pathname), fork, {
+    kind: 'shared_recon_destructive',
+  })
 }

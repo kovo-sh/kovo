@@ -765,7 +765,7 @@ test('Prop 3: broker 401 invokes single-flight reauth exactly once across concur
       personaHandle: res.personaHandle,
       status: res.status,
       mediaType: res.mediaType,
-      reqHeaders: { ...res.reqHeaders, Authorization: `Bearer ${ROTATED_TOKEN}` },
+      reqHeaders: { ...sentHeaderFields(res.reqHeaders), Authorization: `Bearer ${ROTATED_TOKEN}` },
       respHeaders: { ...res.respHeaders, 'x-echo-credential': ROTATED_TOKEN },
       body: `{"ok":true,"rawEcho":"${ROTATED_TOKEN}","staleEcho":"${EXPIRED_TOKEN}"}`,
       extent: 'whole',

@@ -24,6 +24,7 @@ import {
   isSemanticDenial,
 } from '../src/server/protocol/operation-ir.ts'
 import { scalarLeaves } from '../src/server/verify/coding-prove/support/json-leaves.ts'
+import { valueOf } from './helpers/result-arms.ts'
 import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 type Build = 'vulnerable' | 'enforced' | 'multi_membership'
@@ -278,7 +279,9 @@ const FAMILY_OPS: Readonly<Record<Family, (id: number, unit: string) => WireReq>
 function compileProbe(family: Family, ownId: number, victimId: number): WireReq {
   const own = FAMILY_OPS[family](ownId, ATTACKER.unit)
   assert.ok(
-    scalarLeaves(decodeProtocolRequest(own).args).some(([, v]) => String(v) === String(ownId)),
+    valueOf(scalarLeaves(decodeProtocolRequest(own).args)).some(
+      ([, v]) => String(v) === String(ownId),
+    ),
     `${family}: owned record id slot found by value`,
   )
   const { method, path, headers = {}, body } = FAMILY_OPS[family](victimId, UNIT_A)

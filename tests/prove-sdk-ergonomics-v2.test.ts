@@ -281,7 +281,10 @@ describe('browser session and page C-8 options', () => {
     const seen: BrowserVisitRequest[] = []
     const runId = randomUUID()
     const runtime = grantOver(t, seen, runId)
-    const base = { universe: CANONICAL_LOGIN, requestGuard: UNGUARDED_REQUESTS, signal: undefined }
+    const base = {
+      ...{ universe: CANONICAL_LOGIN, requestGuard: UNGUARDED_REQUESTS, signal: undefined },
+      onCounter: () => undefined,
+    }
     const attestationNonce = 'n0nce-'.padEnd(24, 'x')
     const armed = { ...base, attestationNonce, timeoutMs: 900 }
     await runtime.visitPage('alice', `${APP}/app`, armed)
@@ -338,6 +341,7 @@ describe('browser session and page C-8 options', () => {
     await assert.rejects(
       grantOver(t, seen, randomUUID()).visitPage('alice', `${APP}/app`, {
         ...{ universe: CANONICAL_LOGIN, requestGuard: UNGUARDED_REQUESTS, signal: undefined },
+        onCounter: () => undefined,
         attestationNonce: 'short',
       }),
       /attestationNonce/,

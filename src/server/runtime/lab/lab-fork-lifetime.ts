@@ -6,6 +6,8 @@
  *   - {@link forkBoundExecutor}: the one-shot DB calls of a fork's snapshot port, ended with the fork.
  *   - {@link readForkVitality}: whether the fork's containers run, read before a fork that idled is used.
  */
+import type { LabForkId } from '../../../shared/brands.ts'
+import { textOf } from '../../core/ids/lab-ids.ts'
 import { FORWARDER_CLOSE_GRACE_MS } from '../sandbox/container-supervisor-reaper.ts'
 import type { DbPlantExecutor } from './db-plant.ts'
 import { withLabContainerExitDiagnostics } from './lab-container-exit-diagnostics.ts'
@@ -34,7 +36,7 @@ export function hold(held: Set<Promise<void>>, work: Promise<unknown>): void {
 
 /** The lifetime of one fork whose resources `reap` removes (a thrown reap removed nothing it can vouch for). */
 export function openForkLifetime(
-  forkId: string,
+  forkId: LabForkId,
   reap: () => Promise<ForkReapOutcome>,
 ): ForkLifetimeScope {
   const abort = new AbortController()
@@ -53,7 +55,7 @@ export function openForkLifetime(
     while (draining.size > 0) await Promise.all([...draining])
     const outcome = await reap().catch((error: unknown): ForkReapOutcome => ({
       kind: 'retained',
-      remaining: [forkId],
+      remaining: [textOf(forkId)],
       errors: [error],
     }))
     if (outcome.kind === 'gone') return { kind: 'gone', faults: [...faults, ...outcome.faults] }

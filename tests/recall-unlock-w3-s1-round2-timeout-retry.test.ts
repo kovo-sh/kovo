@@ -87,9 +87,9 @@ function harness(steps: Step[], runHorizon: ProveRunHorizon) {
     scriptPhase: async (_core, round, _input, _state, _vm, _scope, opts) => {
       timeouts.push({ round, timeoutMs: opts.timeoutMs })
       const step = next()
-      if ('script' in step) return step.script
+      if ('script' in step) return { kind: 'refused', result: step.script }
       pending = step.settle
-      return null
+      return { kind: 'completed' }
     },
     settle: async () => {
       assert.ok(pending, 'settle without a scripted verdict')

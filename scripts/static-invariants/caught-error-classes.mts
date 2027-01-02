@@ -70,7 +70,6 @@ const LISTED: readonly string[] = [
   'ReviewWallExhaustedError',
   'RouteFulfillForbiddenError',
   'RunNotFoundError',
-  'RuntimeModelProfileError',
   'SeedApplyDriftError',
   'SeedCliUsageError',
   'SeedRecipeDriftError',

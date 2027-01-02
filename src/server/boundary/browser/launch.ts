@@ -46,6 +46,14 @@ export interface PlaywrightChromiumLaunchOptions {
    * is absent from `args`.
    */
   chromiumSandbox: boolean
+  /**
+   * Playwright's own signal listeners are off: the process decides what a signal does. Two of them only close the browser,
+   * and the sandbox exit hooks (`sandbox-exit-hooks.ts`) would take them for a listener that ends the process. Chromium
+   * ends by itself when the process does: its DevTools pipe closes.
+   */
+  handleSIGINT: false
+  handleSIGTERM: false
+  handleSIGHUP: false
   args: string[]
   /** The browser's whole environment; Playwright's default is this process's. */
   env?: NodeJS.ProcessEnv
@@ -154,6 +162,9 @@ export function buildPlaywrightChromiumLaunchOptions(
   return {
     headless: true,
     chromiumSandbox: !insecureNoSandbox,
+    handleSIGINT: false,
+    handleSIGTERM: false,
+    handleSIGHUP: false,
     args: buildChromiumLaunchArgs({
       insecureNoSandbox,
       pinnedHosts: options.pinnedHosts,

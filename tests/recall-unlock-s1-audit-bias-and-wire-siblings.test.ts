@@ -69,7 +69,13 @@ describe('(d) shared-recon destructive refusal -> open frontier obligation', () 
     )
     recordSharedReconRefusal(refusal, caller, 'DELETE', '/api/entries/7', FORKABLE)
     recordSharedReconRefusal(refusal, caller, 'DELETE', '/api/entries/7', FORKABLE)
-    assert.deepEqual(frontier.rows(), [{ method: 'DELETE', pathTemplate: '/api/entries/{id}' }])
+    assert.deepEqual(frontier.rows(), [
+      {
+        method: 'DELETE',
+        pathTemplate: '/api/entries/{id}',
+        refusal: { kind: 'shared_recon_destructive' },
+      },
+    ])
     assert.equal(board.head, 0)
     assert.deepEqual(counters, Array(2).fill('board.refused_write_registered'))
   })

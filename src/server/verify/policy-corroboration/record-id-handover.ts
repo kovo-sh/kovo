@@ -5,6 +5,7 @@
  */
 import { REDACTED } from '../../../secret-redaction.ts'
 import { assertNever } from '../../../shared/run-status.ts'
+import { unwrapOr } from '../../core/fx/result.ts'
 import { mayTargetAction, removesTarget } from '../../core/http/action-method.ts'
 import { hasMediaType, headerCI } from '../../core/http/header-read.ts'
 import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
@@ -25,11 +26,7 @@ import {
   publicishScalar,
 } from '../../kernel/support/tenancy-visibility-helpers.ts'
 import { parseJsonSafe } from '../../protocol/json-path-helpers.ts'
-import {
-  NonAuthzLeafDepthExceededError,
-  scalarLeaves,
-  type ScalarLeaf,
-} from '../coding-prove/support/json-leaves.ts'
+import { scalarLeaves, type ScalarLeaf } from '../coding-prove/support/json-leaves.ts'
 import type { KisFact } from '../replay/kernel-input-snapshot.ts'
 import { toOracleExchange } from '../replay/kernel-input-snapshot-hydrator.ts'
 import { isKisCredentialKey } from '../replay/kis-credential-slot-seal.ts'
@@ -52,12 +49,7 @@ export const isHostFlagged = (f: KisFact): boolean =>
 
 /** The scalars of `value`, with their keys. `null`: it nests too deep to be read whole. */
 function leavesOf(value: unknown): readonly ScalarLeaf[] | null {
-  try {
-    return scalarLeaves(value)
-  } catch (err) {
-    if (err instanceof NonAuthzLeafDepthExceededError) return null
-    throw err
-  }
+  return unwrapOr(scalarLeaves(value), null)
 }
 
 /** The scalars `f` sent as arguments, with their keys. `null`: they cannot be read whole. */

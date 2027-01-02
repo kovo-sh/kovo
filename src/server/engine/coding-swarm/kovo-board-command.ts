@@ -67,7 +67,7 @@ export const KOVO_BOARD_USAGE =
   "kovo-board attach <lead#> --route 'METHOD /path' [--oracle <id>] [--param <name>] | " +
   'kovo-board acquit <lead#> --basis wire --round (r<N> | p<N>) <text> | ' +
   'kovo-board route METHOD[,METHOD] /path --at <file:line> ' +
-  '[--origin <origin>] [--param query|body|header:<name>]... [guard] ' +
+  '[--origin <origin>] [--param query|body|header:<name>[@<file:line>]]... [guard] ' +
   '(or - with stdin rows: METHOD[,METHOD] /path file:line [guard])'
 
 /** The `usageError` exit-2 shape of `tool-surface.ts` (not imported: `tool-surface.ts` imports this module). */

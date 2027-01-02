@@ -11,6 +11,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, it } from 'node:test'
+import { labRunIds } from '../src/server/core/ids/lab-ids.ts'
 import { newRun } from '../src/domain.ts'
 import { LabRunner } from '../src/server/lab-runner.ts'
 import { parseAndSanitizeComposeYaml } from '../src/server/lab-proxy.ts'
@@ -21,7 +22,6 @@ import type {
 } from '../src/server/runtime/lab/lab-runner-types.ts'
 import { resolveLabServiceUser } from '../src/server/runtime/lab/lab-service-launch.ts'
 import { newLabLaunchProfile } from '../src/server/runtime/lab/lab-launch-profile.ts'
-import type { LabRunId } from '../src/server/runtime/lab/lab-run-id.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { openPrimedStore } from './helpers/store-template.ts'
 import { noSqliteSearch } from './helpers/hermetic-db-reads.ts'
@@ -74,7 +74,7 @@ async function launch(input: {
   })
   const repo = mkdtempSync(join(scratch, 'repo-'))
   await runner.launch({
-    runId: 'run-prebuilt' as LabRunId,
+    runId: labRunIds.of('run-prebuilt'),
     networkName: 'kovo-lab-net',
     sanitizedRepoDir: repo,
     service: input.service,

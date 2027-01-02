@@ -1,13 +1,21 @@
 /**
  * The no-anchor tenancy settlement diagnostic (`layer: verify`, pure): when settlement bound no owner anchor it names
  * the ONE hop that broke as a reason code plus the recorded steps it was read from. Two cases add a sentence: an accepted
- * redirect create (`setup_prg_readback_missing`: its status shows no failure, so the missing readback is spelled out),
+ * redirect create (`setup_prg_readback_missing`: its status shows no failure, so {@link prgReadbackHintOf} says what was read),
  * and a seed that never reached the wire, since a read-only resource has no create to plant one through.
  */
+import { assertNever } from '../../../shared/run-status.ts'
+import type { TenancyCanaryInput } from '../../kernel/index.ts'
 import { NON_AUTHZ_PIVOT } from './prove-oracle-routing.ts'
-import { prgSetupsOf, redirectCreatedSetupOf } from './prove-redirect-create.ts'
+import {
+  credentialLineagesOf,
+  prgSetupsOf,
+  redirectCreatedSetupOf,
+  sameCredential,
+} from './prove-redirect-create.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import {
+  decodedRequestOf,
   isAuthenticatedActor,
   isHttp2xx,
   isTenantAttributedActor,
@@ -31,9 +39,55 @@ const MINT_HANDLE_STEM = 'kovo_mint_'
 
 /** What a redirect create still needs. The redirect itself is no proof: a failed create can bounce to its form too. */
 const PRG_READBACK_NEEDED =
-  'a 302 / 303 redirect alone does not show the create was stored; a later owner GET must return the canary ' +
+  'A 302 / 303 redirect alone does not show the create was stored; a later owner GET must return the canary ' +
   '(plant -> owner readback -> probe, or plant -> probe -> owner readback). For an HTML form, follow the Location ' +
   'once, then read again: the first page after a redirect can be a one-shot flash of the submitted input'
+
+/**
+ * What the round read back after `setup`, in the binder's own terms (`redirectCreatedSetupOf` refused every one of these
+ * reads): the owner read that came closest to proving the create and why it did not, else that none ran.
+ */
+function readbackGapOf(
+  exchanges: readonly RecordedProveExchange[],
+  setup: RecordedProveExchange,
+  seeds: readonly ProveCanaryMint[],
+): string {
+  const lineages = credentialLineagesOf(exchanges)
+  const later = exchanges.filter(e => e.seq > setup.seq).sort((a, b) => a.seq - b.seq)
+  const reads = later.filter(e => e.roleTag !== 'probe' && decodedRequestOf(e).isReadOperation)
+  const ownerReads = reads.filter(e => sameCredential(lineages, e, setup))
+  const served = ownerReads.filter(e => isHttp2xx(e.status))
+  const planted = seeds.filter(m => setup.usedHandles.includes(m.handle))
+  const shown = served.findLast(e => planted.some(m => e.responseBody.includes(m.plaintext)))
+  const step = (e: RecordedProveExchange) => stepOf(exchanges, e)
+  if (shown) {
+    const isFirst = later.find(e => sameCredential(lineages, e, setup)) === shown
+    return isFirst
+      ? `${step(shown)} returned the canary, but as the owner's first request after the redirect; read it once more`
+      : `${step(shown)} returned the canary, but that request, or an earlier one by another user, also sent the canary`
+  }
+  const silent = served.at(-1)
+  if (silent) return `the owner read ${step(silent)} did not return the canary`
+  const refused = ownerReads.at(-1)
+  if (refused) return `the owner read ${step(refused)} was not answered with a 2xx`
+  const other = reads.findLast(isAuthenticatedActor)
+  const foreign = other
+    ? ` (${step(other)} read as ${other.actorPersona}, not on the owner session that sent the create)`
+    : ''
+  return `no owner read ran${foreign}; GET its Location (\`loc:\` in the trace) as the same owner`
+}
+
+/** Per redirect create in `setups`: what was read back after it, then the readback that proves it. */
+export function prgReadbackHintOf(
+  setups: readonly RecordedProveExchange[],
+  exchanges: readonly RecordedProveExchange[],
+  seeds: readonly ProveCanaryMint[],
+): string {
+  const gaps = setups.map(
+    s => `after #${exchanges.indexOf(s) + 1}, ${readbackGapOf(exchanges, s, seeds)}`,
+  )
+  return `${gaps.join('; ')}. ${PRG_READBACK_NEEDED}`
+}
 
 /**
  * Where a read with nothing to plant goes instead. The round close replaces it when the round created the probed object
@@ -42,6 +96,26 @@ const PRG_READBACK_NEEDED =
 export const READ_ONLY_SEEDED_PIVOT =
   'For read-only seeded resources with no create/write endpoint to plant a host canary, prove via ' +
   '--oracle intra_tenant_rbac (owner read + sibling denial contrast) so it hands off to Tier-2'
+
+/** Where a write with nothing planted goes instead: its effect is what the owner reads, so a read-only contrast shows none. */
+export const UNPLANTED_WRITE_MOVE =
+  'For a write, have the owner create the object in this round and read it before the probe, then read it again after ' +
+  'the probe (`observe`), so the change the probe made shows in the owner read'
+
+/** The next move of a round that planted nothing, by what its probe claims. */
+function unplantedMoveOf(mode: TenancyCanaryInput['mode']): string {
+  switch (mode) {
+    case 'read':
+      return READ_ONLY_SEEDED_PIVOT
+    case 'write':
+    case 'delete':
+    case 'secondary_fk_write':
+    case 'derived_copy':
+      return UNPLANTED_WRITE_MOVE
+    default:
+      return assertNever(mode, 'TenancyMode')
+  }
+}
 
 /**
  * A seed the owner sent and the app accepted, which settlement still bound to no owner. Nothing is missing from the
@@ -79,8 +153,8 @@ function carriesMangledHandle(ex: RecordedProveExchange): boolean {
 /**
  * Settlement found no owner anchor. Inspects the transmitted canaries and names the broken hop:
  *   - a `victimSetup` send carried a mangled (case-changed / sliced) handle instead of a seed handle: the format hint; or
- *     no minted seed handle reached the wire at all (an unused extra mint beside a sent one is no cause): the read-only
- *     pivot (both `victim_canary_handle_not_transmitted`);
+ *     no minted seed handle reached the wire at all (an unused extra mint beside a sent one is no cause): the move
+ *     of the round's `mode`, a read-only pivot for a read alone (both `victim_canary_handle_not_transmitted`);
  *   - every owner setup send carrying the seed got a non-2xx (`setup_rejected_non2xx`): only `victimSetup` steps are
  *     named when any exist, so an unrelated 500 never masks the setup's own status; a 302 / 303 PRG create a later
  *     owner readback proves is an accepted send, never a rejected one;
@@ -96,6 +170,7 @@ function carriesMangledHandle(ex: RecordedProveExchange): boolean {
 export function missingOwnerCanaryDiagnostic(
   canaries: readonly ProveCanaryMint[],
   exchanges: readonly RecordedProveExchange[],
+  mode: TenancyCanaryInput['mode'],
 ): { readonly reasonCode: MissingOwnerCanaryCode; readonly hint: string } {
   const broken = (reasonCode: MissingOwnerCanaryCode, at: readonly RecordedProveExchange[]) => ({
     reasonCode,
@@ -103,7 +178,7 @@ export function missingOwnerCanaryDiagnostic(
   })
   const unplanted = (code: MissingOwnerCanaryCode, at: readonly RecordedProveExchange[]) => {
     const { reasonCode, hint } = broken(code, at)
-    return { reasonCode, hint: `${hint}: ${READ_ONLY_SEEDED_PIVOT}` }
+    return { reasonCode, hint: `${hint}: ${unplantedMoveOf(mode)}` }
   }
   const seeds = canaries.filter(isSeedVictimMint)
   const carriesSeed = (e: RecordedProveExchange) =>
@@ -129,7 +204,7 @@ export function missingOwnerCanaryDiagnostic(
     const prgSetups = setups.filter(e => prg.has(e))
     if (prgSetups.length > 0) {
       const { reasonCode, hint } = broken('setup_prg_readback_missing', prgSetups)
-      return { reasonCode, hint: `${hint}: ${PRG_READBACK_NEEDED}` }
+      return { reasonCode, hint: `${hint}: ${prgReadbackHintOf(prgSetups, exchanges, seeds)}` }
     }
     return broken('setup_rejected_non2xx', setups)
   }

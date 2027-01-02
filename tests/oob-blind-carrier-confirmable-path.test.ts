@@ -11,6 +11,7 @@ import assert from 'node:assert/strict'
 import { describe, it, type TestContext } from 'node:test'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
 import { attestOobAddressClass } from '../src/server/kernel/support/oob-custody-trigger.ts'
+import { OOB_CUSTODY_GRACE_DEFAULT_MS } from '../src/server/run-safety-budgets.ts'
 import {
   OOB_MINT_USAGE,
   planOobEscalation,
@@ -34,6 +35,7 @@ PROVE_OOB_DRAIN_WINDOW.narrowForTests(300)
 
 const PUBLIC_BASE = 'http://198.18.0.10:8080'
 const OVERLAP = 'oob_internal_control_overlap'
+const ADDRESS_CLASS = 'oob_internal_address_class_unattested'
 const SEND =
   "const send = (url) => kovo.users.owner.fetch('/api/webhooks/test', { method: 'POST', json: { url } })\n"
 
@@ -48,7 +50,13 @@ async function relayBroker(t: TestContext): Promise<CanaryBroker> {
 }
 
 /** One round against a webhook that answers nothing it fetched; `fetches: false` is its clean twin. */
-async function prove(t: TestContext, broker: CanaryBroker, fetches: boolean, script: string) {
+async function prove(
+  t: TestContext,
+  broker: CanaryBroker,
+  fetches: boolean,
+  script: string,
+  onFetched: () => void = () => {},
+) {
   const { origin } = await listenDisposable(t, async (req, res) => {
     let raw = ''
     for await (const chunk of req) raw += String(chunk)
@@ -58,6 +66,7 @@ async function prove(t: TestContext, broker: CanaryBroker, fetches: boolean, scr
       await new Promise(resolve => setTimeout(resolve, 5))
       const routed = url.replace(PUBLIC_BASE, broker.listenerInfo().localBaseUrl ?? PUBLIC_BASE)
       await (await fetch(routed, { signal: AbortSignal.timeout(2_000) })).text()
+      onFetched()
     }
     res.writeHead(202, { 'content-type': 'application/json' }).end('{"queued":true}')
   })
@@ -138,11 +147,18 @@ describe('blind OOB carriers advertised on a relay run', () => {
       SEND +
       "await kovo.control(() => send(kovo.mint('oobCanary', { carrier: 'inert' })))\n" +
       "await kovo.probe(() => send(kovo.mint('oobCanary', { carrier: 'internal' })))"
-    const { out } = await prove(t, await relayBroker(t), true, script)
+    const broker = await relayBroker(t)
+    // The clock jumps the kernel's grace once the target fetched: the control is then watched for it without a 15s wait.
+    const now = Date.now.bind(Date)
+    let skewMs = 0
+    t.mock.method(Date, 'now', () => now() + skewMs)
+    const { out } = await prove(t, broker, true, script, () => {
+      skewMs += OOB_CUSTODY_GRACE_DEFAULT_MS
+    })
     assert.equal(out.confirmed, false)
-    assert.equal(out.reasonCode, OVERLAP)
+    assert.equal(out.reasonCode, ADDRESS_CLASS)
     const hint = out.hint ?? ''
-    assert.ok(hint.includes(INTERNAL_CONTROL_OVERLAP_HINT), hint)
+    assert.match(hint, /externalIsPrivate=null, internalIsPrivate=true/)
     assert.deepEqual(probedCarriers(hint), ['imds'])
     assert.match(hint, /read that body back/)
     assert.match(hint, /prove file_boundary/)

@@ -756,12 +756,16 @@ export function openRoundSandbox(
     signalNow: () => effectiveRoundSignal(state.signal),
     enter: fire => scope.call(fire, []),
   })
+  const armScriptTimer: RoundTimers['arm'] = (fire, ms) => {
+    state.hasArmedTimer = true
+    return timers.arm(fire, ms)
+  }
   // Already contextified under the strict realm options (no string / wasm code generation).
   const vmContext = buildProveSandboxGlobals(
     kovoApi,
     buildProveConsole(state.console),
     state.clock,
-    Object.freeze({ afterEach, timers }),
+    Object.freeze({ afterEach, timers: { arm: armScriptTimer, clear: timers.clear } }),
   )
   // Floating script rejections stay attributable to this round's realm and never crash the host.
   const scope = openVmRejectionScope(vmContext)

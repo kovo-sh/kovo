@@ -222,7 +222,8 @@ export async function runRoundScriptWithTimeout(opts: {
     } else {
       // T1: a plain script throw after live probe traffic lets its in-flight sends finish (recorded, bounded by
       // `timeoutMs`) BEFORE cleanups run, so no `afterEach` write overlaps a probe still on the wire. The script
-      // exception itself (with its line) stays the round's reason; host settlement never runs on a thrown round.
+      // exception itself (with its line) stays the round's reason, unless a payload it had stored already ran
+      // (`prove-script-phase-outcome.ts`).
       opts.onCounter?.('coding_prove.script_threw_inflight')
       if (!(await settlesWithin(clock.runtime, opts.scope.drain(), opts.timeoutMs))) {
         opts.abort.abort(err)

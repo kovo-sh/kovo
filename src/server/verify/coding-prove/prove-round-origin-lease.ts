@@ -2,12 +2,11 @@
  * Round origin-lease custody (`layer: verify`): the exclusive quiesce leases and the sentinel-lock hold a proof round
  * session acquires over the {@link ProveHostCore} ledgers, reads for its settlement clock and releases at round end.
  */
-import {
-  type NoOriginTurn,
-  OriginQuiesceError,
-  type QuiesceHoldKind,
+import type {
+  NoOriginTurn,
+  QuiesceHoldKind,
 } from '../../boundary/transport/origin-quiesce-barrier.ts'
-import { type Err, isErr, ok, type Result, unwrapOrThrow } from '../../core/fx/result.ts'
+import { type Err, isErr, ok, type Result } from '../../core/fx/result.ts'
 import { assertNever } from '../../run-status.ts'
 import type { HopDial } from './prove-fork-round-ledger.ts'
 import type { ProveHostCore, RoundQuiesceHold } from './prove-host-core.ts'
@@ -17,24 +16,6 @@ import type { QueueWaitCredit } from './prove-realm-microtasks.ts'
 import type { RoundState } from './prove-round-state.ts'
 import type { SettlementHoldRead } from './prove-settlement-clock.ts'
 import { roundPlaneLanesOf } from './prove-state-plane-domain.ts'
-
-/**
- * The proof round session's exclusive lease on `origin`, acquired on its first hop there (`null` when the port is
- * `unavailable`). Every later hop of the session on that origin re-enters the same hold, so a round never waits on
- * itself; a refused one (`wait_timeout` / `aborted` / `barrier_disposed`) is thrown at each of those hops.
- * The round `clock` is paused while the acquisition queues behind a foreign hold (credit bounded by the barrier's
- * `ORIGIN_QUIESCE_WAIT_MAX_MS`), so a round queued behind another proof never fails as `sandbox_timeout`.
- */
-export async function roundQuiesceLeaseOf(
-  core: ProveHostCore,
-  round: Pick<RoundState, 'session' | 'clock' | 'caller'>,
-  origin: string,
-  signal: AbortSignal,
-  dial: HopDial,
-): Promise<string | null> {
-  const answer = await roundQuiesceHoldOf(core, round, origin, signal, 'exclusive_prove', dial)
-  return unwrapOrThrow(answer, why => new OriginQuiesceError(why))
-}
 
 /** The hold the round session has (granted or pending) on the lane of a hop to `origin` on `dial`. */
 export const roundHoldOn = (
@@ -62,10 +43,13 @@ export function grantedTokensOf({ state }: RoundQuiesceHold): readonly string[] 
 }
 
 /**
- * {@link roundQuiesceLeaseOf} with the explicit `hold` the session acquires when it holds no lease there yet (an already
- * held lease is re-entered as is). W0-M2b: the lease key is the hop's {@link roundPlaneLanesOf} plane domain (a forked
- * hop: its fork's own lane; else every in-scope origin under the unattested shared plane, the window mint's own key):
- * the session acquires every domain
+ * The proof round session's lease on `origin`, acquired as `hold` on its first hop there (`null` when the port is
+ * `unavailable`). Every later hop of the session there re-enters the same hold as is, so a round never waits on itself.
+ * The round `clock` is paused while the acquisition queues behind a foreign hold (credit bounded by the barrier's
+ * `ORIGIN_QUIESCE_WAIT_MAX_MS`), so a round queued behind another proof never fails as `sandbox_timeout`.
+ *
+ * W0-M2b: the lease key is the hop's {@link roundPlaneLanesOf} plane domain (a forked hop: its fork's own lane; else
+ * every in-scope origin under the unattested shared plane, the window mint's own key): the session acquires every domain
  * origin it does not hold yet, one after another in sorted order (one global order across rounds, so no two rounds
  * deadlock), and the hop proceeds only once the whole domain is held, so no foreign mutation lands on a sibling origin
  * of the same store inside the round's window. Once one origin is refused the later ones are not asked: they get the same

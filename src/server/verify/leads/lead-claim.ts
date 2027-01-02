@@ -1,7 +1,14 @@
 /** What a sealed rejected attempt claims, and the two keys the lead files compare claims by (`layer: verify`, pure). */
 import { assertNever } from '../../../shared/run-status.ts'
 import type { BrowserExecution } from '../../kernel/causal/adapters/browser-exec-parity.ts'
-import { factScopeOf } from '../policy-corroboration/verdict-facts-shared.ts'
+import type { PublicServeBearing } from '../coding-prove/oracle-spec-row-helpers.ts'
+import { publicServeBearingOf, routeEffectPlaneOf } from '../coding-prove/prove-oracle-routing.ts'
+import {
+  factScopeOf,
+  settledQuestionOf,
+  type FactScope,
+  type SettledQuestion,
+} from '../policy-corroboration/verdict-facts-shared.ts'
 import { kisOracleIdentityOf, type KernelInputSnapshotV1 } from '../replay/kernel-input-snapshot.ts'
 import {
   nonCodecClaimOf,
@@ -28,8 +35,11 @@ export function leadClaimOf(s: KernelInputSnapshotV1): LeadClaim {
     : { kind: 'sealed', claim: nonCodecClaimOf(kisOracleIdentityOf(s)) }
 }
 
-/** The name a lead of this claim is stored under. */
-function storedNameOf(claim: LeadClaim): string {
+/**
+ * The name a lead of this claim is stored under, and the one its reviewer's facts carry. It leaves out where a script came
+ * from, so nothing is decided on it: ask one of the questions below.
+ */
+export function storedNameOf(claim: LeadClaim): string {
   switch (claim.kind) {
     case 'script_execution':
       return SCRIPT_FAMILY
@@ -55,9 +65,27 @@ export type StoredLeadOnOperation = string & { readonly [storedLeadOnOperation]:
 export const storedLeadOnOperationOf = (op: string, claim: LeadClaim): StoredLeadOnOperation =>
   JSON.stringify([op, storedNameOf(claim)]) as StoredLeadOnOperation
 
+/** A lead stored under `name` claims a script that ran: its sealed rounds alone say where the script came from. */
+export const isScriptLeadName = (name: string): boolean => name === SCRIPT_FAMILY
+
+/** Whether the claim is reviewed as an access-control question. */
+export const claimScopeOf = (claim: LeadClaim): FactScope => factScopeOf(storedNameOf(claim))
+
+/** The claim is of access control, and its effect shows in the state of the application. */
+export const claimsAccessOverState = (claim: LeadClaim): boolean =>
+  claimScopeOf(claim) === 'access_control' && routeEffectPlaneOf(storedNameOf(claim)) === 'state'
+
+/** The question a review of the claim settles. */
+export const questionOfClaim = (claim: LeadClaim): SettledQuestion =>
+  settledQuestionOf(storedNameOf(claim))
+
+/** Whether a public answer refutes the claim. */
+export const publicServeBearingOfClaim = (claim: LeadClaim): PublicServeBearing =>
+  publicServeBearingOf(storedNameOf(claim))
+
 /** The claim is reviewed as an access-control question. */
 export const isAccessControlCapsule = (s: KernelInputSnapshotV1): boolean =>
-  factScopeOf(storedNameOf(leadClaimOf(s))) === 'access_control'
+  claimScopeOf(leadClaimOf(s)) === 'access_control'
 
 /** The claim that an operation answers a caller who never signed in. */
 export function claimsMissingAuthentication(s: KernelInputSnapshotV1): boolean {

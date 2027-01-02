@@ -178,11 +178,8 @@ describe('assembled oob_custody kernel input replays losslessly through the KIS 
     const log = trace(runId, inert.value, live.value)
     assert.equal((await fetch(live.value)).status, 200)
     const collector = port.snapshot([], log.orderedExchanges())
-    const { request } = assembleOobCustodyFromTrace(
-      'ssrf',
-      log.orderedExchanges(),
-      collector,
-      runId,
+    const { request } = valueOf(
+      assembleOobCustodyFromTrace('ssrf', log.orderedExchanges(), collector, runId),
     )
     assert.equal(request.family, 'oob_custody')
     if (request.family !== 'oob_custody') return

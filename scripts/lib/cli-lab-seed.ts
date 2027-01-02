@@ -42,13 +42,10 @@ import type { LabRunSensorReport } from '../../src/server/runtime/lab/lab-runner
 import type { LabConfig } from '../../src/server/runtime/lab/lab-proxy-spec.ts'
 import { resolveLabColdBootDiscoveryMs } from '../../src/server/run-safety-budgets.ts'
 import {
+  noUsableModelText,
   resolveRuntimeModelProfiles,
-  RuntimeModelProfileError,
 } from '../../src/server/orchestration/resolve-runtime-profiles.ts'
-import {
-  privateModelProfiles,
-  saveModelProfile,
-} from '../../src/server/runtime/llm/model-settings.ts'
+import { saveModelProfile } from '../../src/server/runtime/llm/model-settings.ts'
 import type { ProviderAccountId } from '../../src/server/core/ids/provider-account-id.ts'
 import { saveModelProvider } from '../../src/server/runtime/llm/model-providers.ts'
 import type { Store } from '../../src/server/store.ts'
@@ -536,14 +533,10 @@ export async function ensureCliRuntimeModelProfiles(
   storage: Store,
   openOperatorStore: () => Store,
 ): Promise<CliModelProfileSource> {
-  try {
-    return {
-      kind: 'attached_store',
-      profileIdDigest: resolveRuntimeModelProfiles(storage).provenance.profileIdDigest,
-    }
-  } catch (err) {
-    if (!(err instanceof RuntimeModelProfileError)) throw err
-  }
+  // Both kinds of failure are answered by the copy.
+  const own = resolveRuntimeModelProfiles(storage)
+  if (own.ok)
+    return { kind: 'attached_store', profileIdDigest: own.value.provenance.profileIdDigest }
   let operator: Store
   try {
     operator = openOperatorStore()
@@ -555,9 +548,13 @@ export async function ensureCliRuntimeModelProfiles(
   }
   if (resolve(operator.directory) === resolve(storage.directory))
     return { kind: 'unresolved', reason: 'the scan store is the operator store' }
-  const profiles = privateModelProfiles(operator)
-  if (profiles.length === 0)
-    return { kind: 'unresolved', reason: 'the operator store has no usable model profile' }
+  const offered = resolveRuntimeModelProfiles(operator)
+  if (!offered.ok)
+    return {
+      kind: 'unresolved',
+      reason: `the operator store has no usable model profile (${noUsableModelText(offered.error)})`,
+    }
+  const { profiles } = offered.value
   // Keys belong to providers: mirror each operator provider once (its key), then attach its models to it, so two
   // operator accounts on the same endpoint stay two providers with their own keys.
   const mirroredProviders = new Map<ProviderAccountId, string>()
@@ -580,6 +577,8 @@ export async function ensureCliRuntimeModelProfiles(
       {
         id: p.id,
         providerId,
+        // Given again, so the save does not depend on reading back the copy, which the check below judges.
+        key: p.key,
         name: p.name,
         model: p.model,
         priority: p.priority,
@@ -599,6 +598,12 @@ export async function ensureCliRuntimeModelProfiles(
       { skipConnectionCheck: true },
     )
   }
-  const { profileIdDigest } = resolveRuntimeModelProfiles(storage).provenance
+  const copied = resolveRuntimeModelProfiles(storage)
+  if (!copied.ok)
+    return {
+      kind: 'unresolved',
+      reason: `the models copied from the operator store cannot be used (${noUsableModelText(copied.error)})`,
+    }
+  const { profileIdDigest } = copied.value.provenance
   return { kind: 'operator_mirror', mirrored: profiles.length, profileIdDigest }
 }

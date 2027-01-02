@@ -53,6 +53,7 @@ import {
   resolveRefreshCadence,
 } from '../src/server/boundary/auth/persona-refresh-flight.ts'
 import affordanceCatalog from '../src/server/boundary/auth/login-affordances.data.json' with { type: 'json' }
+import { ok } from '../src/server/core/fx/result.ts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
 import { settledWaitFor } from './helpers/settled-locator-wait.ts'
 import { fakeRoleButtons } from './helpers/fake-sign-in-page.ts'
@@ -898,7 +899,7 @@ test('browser login on a single-page identifier+password form sends exactly one 
     beginWrites: () => () => undefined,
     mfaAbortMessage: (email: string) => `MFA required for ${email}`,
     async assertCredentialTarget(rawUrl: string) {
-      return { url: new URL(rawUrl), addresses: ['127.0.0.1'], exactAllowlisted: true }
+      return ok({ url: new URL(rawUrl), addresses: ['127.0.0.1'], exactAllowlisted: true })
     },
     async credentialFetch(): Promise<Response> {
       throw new Error('browser login must not use credentialFetch')

@@ -9,6 +9,7 @@
  */
 import assert from 'node:assert/strict'
 import type { TestContext } from 'node:test'
+import { labForkIds } from '../../src/server/core/ids/lab-ids.ts'
 import type { HostExchangeFact } from '../../src/server/host-fact-log.ts'
 import { forkableAtS0 } from './forkable-at-s0.ts'
 import type { LabForkPort } from '../../src/server/runtime/lab/lab-fork-coordinator.ts'
@@ -120,7 +121,7 @@ export async function universeProve(
         kind: 'forked',
         fork: pooledFork(
           {
-            ...{ forkId, backend: 'sqlite_s0', containerName: container },
+            ...{ forkId: labForkIds.of(forkId), backend: 'sqlite_s0', containerName: container },
             origin: await serveTarget(t, protocol, opposite(liveTwin)),
             sql: testForkSql({ engine: 'sqlite', container, file: `/data/${forkId}.db` }),
             fsSentinel: { kind: 'not_armed' },

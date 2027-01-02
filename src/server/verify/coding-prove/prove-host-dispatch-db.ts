@@ -8,6 +8,8 @@
  * A fork-dialed hop runs its arms and opens no bracket (`snapshotPortOn`: the lab DB port reads the live DB only).
  * Never branches on a route, table or column.
  */
+import type { NoOriginTurn } from '../../boundary/transport/origin-quiesce-barrier.ts'
+import type { Result } from '../../core/fx/result.ts'
 import type { PreProbeHop } from './choreography/control-arm-builders.ts'
 import { runPreProbeSpine } from './choreography/pre-probe-spine.ts'
 import { captureReadBracketPostSnapshot } from './prove-db-read-bracket.ts'
@@ -30,7 +32,7 @@ import type { RoundState } from './prove-round-state.ts'
  * The hop's host pre-probe legs: the round's pre-probe spine (persona arms on the round's jar, the anonymous ones on the
  * isolated `control` jar), run inside the DB bracket's pre-window when one opens on this hop (DJ-DBDIFF G1: the
  * bracket's own anonymous replay rides the control jar, its third-tenant peer the round's). Answers whether the hop
- * opened the write bracket.
+ * opened the write bracket; refused the hold its bracket needs, the hop must not be sent.
  */
 export async function brokerHopPreWindow(
   core: ProveHostCore,
@@ -39,7 +41,7 @@ export async function brokerHopPreWindow(
   signal: AbortSignal,
   plant: HopPlantProvenance,
   dial: HopDial,
-): Promise<DbWriteBracketOpening> {
+): Promise<Result<DbWriteBracketOpening, NoOriginTurn>> {
   // Every arm rides the hop's own universe, never the one the round ledger points at when the arm is sent.
   const inherit: HopDialSource = { kind: 'inherit', dial }
   const lanes = hostPreProbeLanes(core, state, 'round', inherit)

@@ -17,6 +17,7 @@ import '../src/server/storage/oob-relay.ts'
 import { assembleOobCustodyFromTrace } from '../src/server/verify/coding-prove/oob/causal-assembly.ts'
 import { hostOobCollectorFromBroker } from '../src/server/verify/coding-prove/oob/custody-snapshot.ts'
 import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob/custody-snapshot.ts'
+import { valueOf } from './helpers/result-arms.ts'
 
 const TARGET = 'http://127.0.0.1:4999'
 const sha256 = (v: string): string => createHash('sha256').update(v).digest('hex')
@@ -110,7 +111,9 @@ describe('carrier role comes from the broker mint custody record', () => {
       () => log.orderedExchanges(),
       OOB_DIRECT_TARGET,
     )
-    const assembled = assembleOobCustodyFromTrace('ssrf', log.orderedExchanges(), collector, runId)
+    const assembled = valueOf(
+      assembleOobCustodyFromTrace('ssrf', log.orderedExchanges(), collector, runId),
+    )
     assert.deepEqual(assembled.inertControl, {
       kind: 'selected',
       exchangeId: 'ex-control',
@@ -135,7 +138,9 @@ describe('carrier role comes from the broker mint custody record', () => {
       () => log.orderedExchanges(),
       OOB_DIRECT_TARGET,
     )
-    const assembled = assembleOobCustodyFromTrace('ssrf', log.orderedExchanges(), collector, runId)
+    const assembled = valueOf(
+      assembleOobCustodyFromTrace('ssrf', log.orderedExchanges(), collector, runId),
+    )
     assert.deepEqual(assembled.inertControl, { kind: 'live_minted', slot: 'json:url' })
     if (assembled.request.family !== 'oob_custody') assert.fail('expected an oob_custody request')
     assert.equal(assembled.request.input.inertControl, null)

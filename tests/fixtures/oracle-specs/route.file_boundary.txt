@@ -14,8 +14,8 @@
  then extract:
  each upload is a bare user.fetch in its own fsSnapshot window,
  right before the kovo.control / kovo.probe that extracts it (never both uploads in kovo.setup),
- its body text (base64 in JSON;
- raw archive bytes in a multipart upload reject request_unrecorded);
+ the archive as base64 in JSON or as a FormData file part (raw ZIP / TAR bytes;
+ a browser page upload rejects request_unrecorded);
  stored URL,
  then snapshot:
  save 'file://' + s.path with a bare user.fetch,

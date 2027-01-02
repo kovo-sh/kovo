@@ -17,7 +17,6 @@ import { BUDGET_PRESETS, LAB_DEFAULT_BUDGET_PRESET } from './scan-target.mjs'
 import { localConnection } from './setup-recovery.mjs'
 import { activeSetupRun } from './setup-lock.mjs'
 import { isPassed, loadSetupState, saveSetupState } from './setup-state.mjs'
-import { kovoCommand } from './user-command.mjs'
 import { CliError } from './util.mjs'
 
 const LOW_CAUSES = Object.freeze(['balance', 'key_limit', 'free_tier'])
@@ -156,20 +155,17 @@ const payerOf = state => providerAt(placeInUse(state) ?? wantedPlace(state)).nam
  * spend cap: the scan still starts and stops when credit runs out. An unknown balance (OpenRouter did not report it,
  * or a re-check cleared an old low warning) and an open `model_credit_low` warning (said already) say nothing.
  * @param {SetupState} state @param {number} capUsd the scan's spend cap
- * @param {(usd: string) => string} lowerCommand the exact command that runs the scan with a lower cap
  * @returns {CapCredit}
  */
-export function creditBelowCap(state, capUsd, lowerCommand) {
+export function creditBelowCap(state, capUsd) {
   const rec = state.steps.model_key
   if (rec.status !== 'done') return { kind: 'none' }
   const credit = /** @type {any} */ (rec.details.credit)
   const balanceUsd = credit !== null && typeof credit === 'object' && credit.kind === 'ok' ? credit.balanceUsd : null
   if (typeof balanceUsd !== 'number' || !Number.isFinite(balanceUsd) || balanceUsd >= capUsd) return { kind: 'none' }
-  // `--budget-usd` takes at least 0.1: whole cents at or below the balance.
-  const lower = Math.max(0.1, Math.floor(balanceUsd * 100) / 100).toFixed(2)
   const message =
     `Your ${payerOf(state)} balance ($${balanceUsd.toFixed(2)}) is below the scan's cap ($${capUsd.toFixed(2)}); the scan ` +
-    `stops when credit runs out. Add credit at ${OPENROUTER_CREDITS_URL} or lower the cap with \`${lowerCommand(lower)}\`.`
+    `stops when credit runs out. Add credit at ${OPENROUTER_CREDITS_URL}.`
   return { kind: 'below_cap', balanceUsd, capUsd, warning: { code: 'model_credit_below_cap', message } }
 }
 
@@ -182,7 +178,7 @@ export const paidProvider = (ctx, home, conn) =>
 
 /** The below-cap warning for the first (lab) scan's default cap, if any. @param {SetupState} state */
 function firstScanWarnings(state) {
-  const credit = creditBelowCap(state, BUDGET_PRESETS[LAB_DEFAULT_BUDGET_PRESET], usd => kovoCommand(['scan', '--budget-usd', usd]))
+  const credit = creditBelowCap(state, BUDGET_PRESETS[LAB_DEFAULT_BUDGET_PRESET])
   return credit.kind === 'below_cap' ? [credit.warning] : []
 }
 
@@ -194,5 +190,5 @@ function firstScanWarnings(state) {
  */
 export function scanCreditBelowCap(ctx, home, conn, capUsd) {
   if (localConnection(ctx, home).url !== conn.url) return { kind: 'none' }
-  return creditBelowCap(loadSetupState(home, ctx.now()), capUsd, usd => kovoCommand(['scan', '--budget-usd', usd]))
+  return creditBelowCap(loadSetupState(home, ctx.now()), capUsd)
 }

@@ -66,6 +66,19 @@ test('the sent headers pass for no caller headers and no plain record', () => {
   })
 })
 
+test('a copy of the sent headers passes for no plain record', () => {
+  type Plain = Readonly<Record<string, string>>
+  const refused = [
+    // @ts-expect-error a copy
+    { ...sent } satisfies Plain,
+    // @ts-expect-error a copy with a header added
+    { ...sent, accept: 'text/html' } satisfies Plain,
+    // @ts-expect-error a copy made with Object.assign
+    Object.assign({}, sent) satisfies Plain,
+  ]
+  assert.equal(refused.length, 3)
+})
+
 test('the broker makes them after its last change, with secrets redacted', () => {
   const secret = 'ownerToken4711aabb'
   const plane = scrubOutboundRequestPlane({

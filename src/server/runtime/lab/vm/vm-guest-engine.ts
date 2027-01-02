@@ -82,7 +82,8 @@ type VmRelayEnds = Pick<VmCloneRelays, 'socketDir' | 'guestForwards' | 'endHelpe
 
 /** Binds the host streams of one VM (`openCloneRelays` over the run's services, or none of them). */
 export type VmRelayOpener = (vm: {
-  readonly forkId: string
+  /** A fork's id, or the template's while it is captured. */
+  readonly vmId: string
   readonly socketBaseDir: string
   readonly overlayDir: string
 }) => Promise<VmRelayEnds>

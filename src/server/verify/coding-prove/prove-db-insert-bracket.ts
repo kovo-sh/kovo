@@ -23,7 +23,8 @@
  * is the kernel's: this module picks, sends, reads and cites, and never decides a verdict. An unbound DB port, a
  * missing round role, an incomplete read or a failed send leaves the bracket unarmed (the caller keeps its own verdict).
  * A round with every role but the guard is read all the same (`no_sibling_guard`): the two guard replays are not sent, and the
- * request cites none ({@link NO_GUARD}), so the kernel refuses it and only the sealed reads reach policy review.
+ * request cites none ({@link NO_GUARD}), so the kernel refuses it and only the sealed reads reach policy review
+ * ({@link captureUnguardedInsertReads}, which counts that expected refusal apart from a vetoed bracket).
  */
 import { ANONYMOUS_PERSONA } from '../../core/ports/kernel-host-ports.ts'
 import {
@@ -31,8 +32,10 @@ import {
   type HostDbRowSnapshotFact,
 } from '../../host-db-snapshot-log.ts'
 import type { MissingAuthnCausalRequest } from '../../kernel/causal/adapters/missing-authn-causal-adapter.ts'
+import { namesUncitedSlots } from '../../kernel/causal/adapters/authz-causal-bridge-cross-tenant.ts'
 import { isDirectSiblingRoute } from '../../kernel/causal/anon-create-entitlement.ts'
 import type { DbRowInsertBracket } from '../../kernel/causal/db-row-diff-types.ts'
+import { isErr } from '../../core/fx/result.ts'
 import type { DbScopeRead, DbSnapshotReadOutcome } from '../../runtime/lab/db-row-snapshot.ts'
 import type { evaluateDbRowInsertStage } from '../../kernel/causal/db-row-insert-stage.ts'
 import { pathOf } from '../../kernel/support/missing-authentication-anon-carriers.ts'
@@ -268,6 +271,7 @@ export async function armDbInsertBracket(
     guard.kind === 'refused' ? await send(tag, guard.exchange, persona) : NO_GUARD
   const served = await sendGuard('sibling_guard_served', control.actorPersona)
   const cursor = await openDbBracketCursor(core, state, probe.origin, signal, UNPLANTED_HOP)
+  if (isErr(cursor)) return { kind: 'unarmed', reason: 'db_insert_hold_refused' }
   const ownerBefore = await send('owner_before', readback, owner)
   if (served === null || ownerBefore === null || !(await read('sWarm0')))
     return { kind: 'unarmed', reason: 'db_insert_bracket_open_failed' }
@@ -288,7 +292,7 @@ export async function armDbInsertBracket(
   const outsiderRead = await send('outsider_readback', readback, outsider)
   if (ownerAfter === null || anonRead === null || outsiderRead === null)
     return { kind: 'unarmed', reason: 'db_insert_readback_failed' }
-  const sealed = sealedRoundLedgerOf(core, state, cursor)
+  const sealed = sealedRoundLedgerOf(core, state, cursor.value)
   if (sealed.kind === 'unarmed') return sealed
   if (sealed.raced) onCounter('coding_prove.db_row_insert.quiesce_raced')
   const moved = movedPlantOf(SLOTS.map(slot => reads.get(slot)!.byPlant))
@@ -351,12 +355,12 @@ export async function armDbInsertBracket(
   return { kind: 'armed', request, exchangeIds }
 }
 
-/** The kernel's verdict over an armed bracket, captured (confirmed AND rejected) by the causal KIS codec (synchronous). */
-export function judgeDbInsertBracket(
+/** The kernel's verdict over a bracket request, captured (confirmed AND rejected) by the causal KIS codec (synchronous). */
+function evaluateInsertRequest(
   core: ProveHostCore,
   request: MissingAuthnCausalRequest,
 ): CausalProofFacadeResult {
-  const { verdict: result } = judgeKernelWithKis(core, {
+  return judgeKernelWithKis(core, {
     family: 'missing_authentication',
     evaluate: () => core.kernel.evaluateCausalProof(request),
     veto: () => null,
@@ -364,12 +368,42 @@ export function judgeDbInsertBracket(
       kind: 'codec',
       seal: port => port.onCausalProofEvaluated(request, verdict),
     }),
-  })
+  }).verdict
+}
+
+const countVerdict = (core: ProveHostCore, result: CausalProofFacadeResult): void =>
   core.onCounter?.(
     `coding_prove.db_row_insert.${result.ok ? 'confirmed' : `vetoed.${vetoReasonOf(result)}`}`,
   )
+
+/** The kernel's verdict over an armed bracket, counted and captured (synchronous). */
+export function judgeDbInsertBracket(
+  core: ProveHostCore,
+  request: MissingAuthnCausalRequest,
+): CausalProofFacadeResult {
+  const result = evaluateInsertRequest(core, request)
+  countVerdict(core, result)
   return result
 }
+
+/**
+ * Capture the reads of a `no_sibling_guard` round for policy review; it returns no verdict, so it can never confirm. The
+ * kernel's refusal of the absent guard alone is expected and counted as such; any other answer is counted as a verdict,
+ * so another uncited exchange still reads as the host defect it is.
+ */
+export function captureUnguardedInsertReads(
+  core: ProveHostCore,
+  request: MissingAuthnCausalRequest,
+): void {
+  const result = evaluateInsertRequest(core, request)
+  if (!result.ok && refusesGuardAlone(result.unsat))
+    core.onCounter?.('coding_prove.db_row_insert.no_sibling_guard_captured')
+  else countVerdict(core, result)
+}
+
+const refusesGuardAlone = (
+  unsat: Extract<CausalProofFacadeResult, { readonly ok: false }>['unsat'],
+): boolean => namesUncitedSlots(unsat) && unsat.uncited.every(u => u.exchangeId === NO_GUARD)
 
 /** The KU-3 stage's reject code of a vetoed verdict (a primitive miss's `reason`), else the causal reject code. */
 function vetoReasonOf(

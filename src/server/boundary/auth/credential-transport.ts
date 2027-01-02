@@ -14,9 +14,16 @@ import {
 import { EgressDeniedError, isLoopbackLiteral, warnIfEnvProxyEnabled } from '../egress/gateway.ts'
 import type { EgressLoopbackProxy, EgressPolicy } from '../egress/gateway.ts'
 import type { VirtualUpstreamMap } from '../egress/gateway-virtual-upstream.ts'
+import { stampWireFailure } from '../egress/wire-stream.ts'
 import type { EgressBoundary } from '../egress/spi.ts'
 import { pinnedHostResolver } from './auth-browser-session.ts'
 import { isJwtTokenCharCode } from './auth-credential-codec.ts'
+import {
+  unansweredOf,
+  type CredentialUnanswered,
+  type NotConnected,
+  type RefusedByPolicy,
+} from './credential-unanswered.ts'
 import { createAuthLoopbackProxy } from './auth-loopback-proxy.ts'
 import {
   isCredentialAddressAdmitted,
@@ -86,10 +93,10 @@ async function fetchWithInjectedTransport(
   outerSignal?: AbortSignal,
 ): Promise<Response> {
   const controller = new AbortController()
-  const timer = setTimeout(
-    () => controller.abort(new Error(`Login request timed out after ${timeoutMs}ms.`)),
-    timeoutMs,
-  )
+  const timer = setTimeout(() => {
+    const late = new Error(`Login request timed out after ${timeoutMs}ms.`)
+    controller.abort(stampWireFailure(late, 'headers_timeout'))
+  }, timeoutMs)
   const onOuterAbort = () => controller.abort(outerSignal?.reason)
   outerSignal?.addEventListener('abort', onOuterAbort, { once: true })
   try {
@@ -109,6 +116,14 @@ function refusedLookup(err: unknown): Result<string[], HostLookupFailure> {
     if (err.code === 'dns_failed') return failure({ kind: err.code, reason: err.message })
   }
   throw err
+}
+
+/** A lookup sends nothing to the app: whatever ends it on the network, no connection came to stand. */
+function lookupFailure(error: unknown): Result<never, NotConnected | RefusedByPolicy> {
+  const why = unansweredOf(error)
+  return failure(
+    why.kind === 'refused_by_policy' ? why : { kind: 'not_connected', message: why.message },
+  )
 }
 
 export interface CredentialTransportOptions {
@@ -143,7 +158,7 @@ export class CredentialTransport {
   /**
    * Credential transport routed exclusively through `EgressGateway.egressFetch`.
    * An injected `fetchImpl` (tests/embedders) keeps the existing mock-fetch contract.
-   * Always gated by `killSwitch` (both pre-flight and live abort mid-request).
+   * Always gated by `killSwitch` (both pre-flight and live abort mid-request): its trip, and an abort of the caller, throw.
    */
   async credentialFetch(
     url: string,
@@ -152,7 +167,7 @@ export class CredentialTransport {
     signal?: AbortSignal,
     timeoutMs = this.timeoutMs,
     tenantId?: string | null,
-  ): Promise<Response> {
+  ): Promise<Result<Response, CredentialUnanswered>> {
     this.killSwitch.assertAllowed(tenantId ?? null)
     if (signal?.aborted) {
       throw signal.reason instanceof Error
@@ -163,54 +178,50 @@ export class CredentialTransport {
     const ksBound = this.killSwitch.bindSignal(baseSignal, tenantId ?? null)
     try {
       warnIfEnvProxyEnabled()
-      if (this.fetchImpl) {
-        const { fetchImpl } = this
-        const res = await fetchWithInjectedTransport(
-          fetchImpl,
-          url,
-          init,
-          timeoutMs,
-          ksBound.signal,
-        )
-        return keepLabSecureCookiesOf(res, target)
-      }
-      const hostname = normalizeHostname(stripBracketsAndZone(target.url.hostname))
-      const allowLoopback = target.exactAllowlisted
-      const labOrigin = target.labOrigin ? target.url.origin : null
-      try {
-        const res = await this.egress.fetch(
-          url,
-          { ...init, redirect: 'manual', signal: ksBound.signal },
-          {
-            pinnedAddresses: target.addresses,
-            resolveHost: this.resolveHost,
-            timeoutMs,
-            maxResponseBytes: MAX_PINNED_RESPONSE_BYTES,
-            followRedirects: false,
-            allowHttp: labOrigin !== null || (allowLoopback && isLoopbackLiteral(hostname)),
-            ...(allowLoopback ? { allowedLoopbackOnlyHosts: [hostname] } : {}),
-            // A local-lab credential origin dials its lab-network address (exact origin only, never a sibling).
-            ...(labOrigin !== null
-              ? {
-                  allowLocalLab: true,
-                  allowLocalLabOrigin: (origin: string) => origin === labOrigin,
-                }
-              : {}),
-          },
-        )
-        return keepLabSecureCookiesOf(res, target)
-      } catch (err) {
-        if (err instanceof KillSwitchTrippedError) throw err
-        if (this.killSwitch.isActive(tenantId ?? null))
-          this.killSwitch.assertAllowed(tenantId ?? null)
-        if (err instanceof EgressDeniedError) {
-          throw new PersonaAuthError('AUTH_FAILED', err.message)
-        }
-        throw err
-      }
+      const res = this.fetchImpl
+        ? await fetchWithInjectedTransport(this.fetchImpl, url, init, timeoutMs, ksBound.signal)
+        : await this.pinnedFetch(url, { ...init, signal: ksBound.signal }, target, timeoutMs)
+      return ok(keepLabSecureCookiesOf(res, target))
+    } catch (err) {
+      if (err instanceof KillSwitchTrippedError) throw err
+      if (this.killSwitch.isActive(tenantId ?? null))
+        this.killSwitch.assertAllowed(tenantId ?? null)
+      if (signal?.aborted) throw signal.reason instanceof Error ? signal.reason : err
+      return failure(unansweredOf(err))
     } finally {
       ksBound.release()
     }
+  }
+
+  private async pinnedFetch(
+    url: string,
+    init: RequestInit,
+    target: ValidatedCredentialTarget,
+    timeoutMs: number,
+  ): Promise<Response> {
+    const hostname = normalizeHostname(stripBracketsAndZone(target.url.hostname))
+    const allowLoopback = target.exactAllowlisted
+    const labOrigin = target.labOrigin ? target.url.origin : null
+    return await this.egress.fetch(
+      url,
+      { ...init, redirect: 'manual' },
+      {
+        pinnedAddresses: target.addresses,
+        resolveHost: this.resolveHost,
+        timeoutMs,
+        maxResponseBytes: MAX_PINNED_RESPONSE_BYTES,
+        followRedirects: false,
+        allowHttp: labOrigin !== null || (allowLoopback && isLoopbackLiteral(hostname)),
+        ...(allowLoopback ? { allowedLoopbackOnlyHosts: [hostname] } : {}),
+        // A local-lab credential origin dials its lab-network address (exact origin only, never a sibling).
+        ...(labOrigin !== null
+          ? {
+              allowLocalLab: true,
+              allowLocalLabOrigin: (origin: string) => origin === labOrigin,
+            }
+          : {}),
+      },
+    )
   }
 
   /**
@@ -234,13 +245,12 @@ export class CredentialTransport {
     scope: CredentialTargetScope,
     label: string,
     options: { requireResolution?: boolean } = {},
-  ): Promise<ValidatedCredentialTarget> {
-    let parsed: URL
-    try {
-      parsed = new URL(rawUrl)
-    } catch {
-      throw new PersonaAuthError('AUTH_FAILED', `${label} is not a valid URL.`)
-    }
+  ): Promise<Result<ValidatedCredentialTarget, NotConnected | RefusedByPolicy>> {
+    const refused = (why: string) =>
+      failure({ kind: 'refused_by_policy' as const, message: `${label} ${why}` })
+    const notFound = (message: string) => failure({ kind: 'not_connected' as const, message })
+    const parsed = URL.parse(rawUrl)
+    if (parsed === null) return refused('is not a valid URL.')
     const policy = resolveAuthOriginPolicy({
       profile: 'credential_fetch',
       targetUrl: parsed,
@@ -253,36 +263,31 @@ export class CredentialTransport {
       declaredRefreshUrl: undefined,
     })
     const verdict = policy.evaluateEgress({ origin: parsed.origin, method: 'GET', url: parsed })
-    if (!verdict.allowed) throw new PersonaAuthError('ORIGIN_REFUSED', `${label} ${verdict.reason}`)
+    if (!verdict.allowed) return refused(verdict.reason)
     const exactAllowlisted = policy.isExactAllowlisted(parsed.origin)
     const labOrigin = isLabCredentialOrigin(policy, requireCanonicalOrigin(parsed.origin))
     // An injected transport without an injected resolver is an embedding/test seam: Kovo
     // cannot observe or pin that transport's DNS, so resolution is the injector's contract.
     // Production (default EgressGateway) always resolves and pins.
     if (options.requireResolution === false || (this.fetchImpl && !this.resolveHostInjected)) {
-      return { url: parsed, addresses: [], exactAllowlisted, labOrigin }
+      return ok({ url: parsed, addresses: [], exactAllowlisted, labOrigin })
     }
-    const addresses = await this.resolveHost(parsed.hostname).catch((err: unknown) => {
-      if (err instanceof EgressDeniedError) throw new PersonaAuthError('AUTH_FAILED', err.message)
-      throw err
-    })
-    if (addresses.length === 0) {
-      throw new PersonaAuthError(
-        'AUTH_FAILED',
+    const looked = await this.resolveHost(parsed.hostname).then(ok, lookupFailure)
+    if (isErr(looked)) return looked
+    const addresses = looked.value
+    if (addresses.length === 0)
+      return notFound(
         `${label} host ${parsed.hostname} did not resolve; refusing to connect (no re-resolution at connect time).`,
       )
-    }
     for (const address of addresses) {
-      if (!isCredentialAddressAdmitted(address, { exactAllowlisted, labOrigin })) {
-        throw new PersonaAuthError(
-          'ORIGIN_REFUSED',
+      if (!isCredentialAddressAdmitted(address, { exactAllowlisted, labOrigin }))
+        return refused(
           labOrigin
-            ? `${label} host ${parsed.hostname} resolves to an address that is not one of a lab.`
-            : `${label} host ${parsed.hostname} resolves to a private, loopback, or metadata address.`,
+            ? `host ${parsed.hostname} resolves to an address that is not one of a lab.`
+            : `host ${parsed.hostname} resolves to a private, loopback, or metadata address.`,
         )
-      }
     }
-    return { url: parsed, addresses, exactAllowlisted, labOrigin }
+    return ok({ url: parsed, addresses, exactAllowlisted, labOrigin })
   }
 
   /**

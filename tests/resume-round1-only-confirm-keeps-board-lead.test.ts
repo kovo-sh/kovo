@@ -13,6 +13,7 @@ import type { KernelInputSnapshotV1 } from '../src/server/verify/replay/kernel-i
 import { closeScan, onPath, REVOKE, stripped } from './helpers/close-scan.ts'
 import { committedFinding } from './helpers/committed-finding.ts'
 import { ROTATE } from './helpers/review-lead-premise-fixture.ts'
+import { sealedClaim } from './helpers/sealed-claim.ts'
 
 type Scan = Awaited<ReturnType<typeof closeScan>>
 const ORACLE = 'intra_tenant_rbac'
@@ -44,7 +45,7 @@ async function resumedProved(
       confirmationCovers(
         c,
         { origin: c.origin, operationKey: canonicalLeadOperationKey('POST', path) },
-        ORACLE,
+        sealedClaim(ORACLE),
       ),
     ),
   )

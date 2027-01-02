@@ -54,6 +54,8 @@ export interface RequeueRow {
   readonly cause: RequeueCause
   /** The replaced attempt's claim; null = never claimed. */
   readonly prevClaimedAt: string | null
+  /** The claim stamp of the batch whose retest the replaced attempt had joined; absent = it was claimed with its batch. */
+  readonly prevJoinedBatch?: string
   /** The replaced attempt's verdict (failed / superseded); null = still live when replaced. */
   readonly prevSettledAt: string | null
   /** When this enqueue's pre-enqueue check was asked for; null / absent (an older row) = not known. */
@@ -155,6 +157,7 @@ export function settleRequeue(
     sha?: unknown
     state?: unknown
     claimedAt?: unknown
+    joinedBatch?: unknown
     firstEnqueuedAt?: unknown
     enqueuedAt?: unknown
     requeues?: unknown
@@ -172,6 +175,7 @@ export function settleRequeue(
     prevStatus: status,
     cause: { kind },
     prevClaimedAt: typeof e.claimedAt === 'string' ? e.claimedAt : null,
+    ...(typeof e.joinedBatch === 'string' ? { prevJoinedBatch: e.joinedBatch } : {}),
     prevSettledAt: at,
   }
   const prior = Array.isArray(e.requeues) ? (e.requeues as RequeueRow[]) : []

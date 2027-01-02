@@ -12,6 +12,7 @@
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
+import { labForkIds } from '../src/server/core/ids/lab-ids.ts'
 import type { TeardownHost } from '../src/server/core/fx/run-scope.ts'
 import { spawnDisposable } from '../src/server/runtime/disposable-handles.ts'
 import { createSqlClient } from '../src/server/runtime/lab/db-plant-read-session.ts'
@@ -249,7 +250,10 @@ describe('a fork that left a database out', () => {
       auth: { kind: 'password_env', password: ROOT_PW },
     }
     const port = labForkDbSnapshots({
-      lifetime: openForkLifetime('fork-1', async () => ({ kind: 'gone', faults: [] })),
+      lifetime: openForkLifetime(labForkIds.of('fork-1'), async () => ({
+        kind: 'gone',
+        faults: [],
+      })),
       sql: {
         ...{ kind: 'bound', connections: [billing], gaps },
         dbExecutor: { ...exec, endpoint: { kind: 'host' } },

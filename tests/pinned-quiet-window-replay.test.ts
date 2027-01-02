@@ -131,7 +131,7 @@ describe('FP-2 pinned rate-limit proof: Round 2 replay', () => {
           round,
           email: core.disposablePool.pinned.get(proof)?.values.ephemeralEmail,
         })
-        return seen.length === 2 ? timedOut : null
+        return seen.length === 2 ? { kind: 'refused', result: timedOut } : { kind: 'completed' }
       },
       settle: async () => confirmed,
     }
