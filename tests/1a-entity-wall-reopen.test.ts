@@ -51,7 +51,7 @@ describe('1. a restriction binds the entity the probe touched', () => {
   })
   const conviction = () => {
     assert.ok(CONVICTS.kind === 'submitted')
-    return call('submit_verdict', { ...(CONVICTS.args as object), violationCase: CLAIM })
+    return call('submit_verdict', { ...(CONVICTS.args as object), reasoning: CLAIM })
   }
 
   /** One run whose handler (line 1) is convicted on `restriction` (line 2), closed for real over the provider transport. */
@@ -88,7 +88,7 @@ test('2. the wall of a 25-minute run grows with every case until the registered 
 })
 
 describe('3. an acquittal of a handler its sibling convicted is asked once more', () => {
-  const convictsOn = (...cites: Cite[]) => convicts('same_entity_read_restricted', ...cites)
+  const convictsOn = (...cites: Cite[]) => convicts(...cites)
 
   test('TP: it read more than the conviction did, and its second review convicts', async t => {
     const run = await passOf(t, DOC, {
@@ -105,7 +105,7 @@ describe('3. an acquittal of a handler its sibling convicted is asked once more'
   })
 
   test('partly overlapping lines share the handler, under whichever role the acquittal cites them', async t => {
-    const wide: Cite = ['src/docs.js', 8, 16, 'restriction']
+    const wide: Cite = ['src/docs.js', 8, 16]
     const run = await passOf(t, DOC, {
       cleared: { route, review: () => acquits(wide, AUTHZ) },
       convicted: { route: HISTORY, review: () => convictsOn(READ, SCOPED_LIST) },

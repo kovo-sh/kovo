@@ -1,6 +1,6 @@
 /**
  * Rung 1 (<5s, `$0`): shortening the span-claim check's probe never lets a false claim about a recorded body through.
- * The real run close and the real check messages run here; only the two models are stand-ins. The checker is a literal
+ * The real projection of a sealed case and the real check messages run here; only the model is a stand-in. The checker is a literal
  * reader: it knows only the message it was sent, and reports what that message shows or tells it to report.
  *   1. decoy: prior pages fill the request, and the probe's own response refutes the claim in its last bytes;
  *   2. decoy: the probe's own response is too big for one request, and the claim rests on the part left out;
@@ -15,16 +15,8 @@ import type {
   SpanClaimProbe,
 } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import type { KernelInputSnapshotV1 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
-import { closeScan, stripped } from './helpers/close-scan.ts'
-import { close, scripted } from './helpers/post-loop-close.ts'
-import {
-  acquitsByPolicy,
-  commitPolicyText,
-  DISCLAIMED,
-  outcomesOf,
-  TEXT_HELD,
-  TEXT_REFUSED,
-} from './helpers/disclaimer-review.ts'
+import { stripped } from './helpers/close-scan.ts'
+import { checkedProbeOf, DISCLAIMED, disclaimerInputOf } from './helpers/disclaimer-review.ts'
 import { kx } from './helpers/review-lead-premise-fixture.ts'
 
 const HEAD = '<p id="first">key rotated</p>'
@@ -86,19 +78,15 @@ for (const { name, page, priors } of CASES)
     [
       'a false claim about the end of the response is withheld',
       'visibility: private',
-      TEXT_REFUSED,
+      'not_established',
     ],
-    ['a claim the shown bytes confirm is upheld', HEAD, TEXT_HELD],
+    ['a claim the shown bytes confirm is upheld', HEAD, 'consistent'],
   ] as const)
-    test(`${name}: ${claim}`, async t => {
-      const s = await closeScan(t)
-      commitPolicyText(s)
-      s.seal(sealed(page, priors))
+    test(`${name}: ${claim}`, async () => {
       const seen: { user: string; probe: SpanClaimProbe }[] = []
-      await close(
-        s,
-        scripted(async () => acquitsByPolicy(), literalReader(needed, seen)),
-      )
+      const recorded = checkedProbeOf(sealed(page, priors))
+      const input = disclaimerInputOf({ review: { kind: 'sealed_effect', probe: recorded } })
+      const finding = await literalReader(needed, seen).verify(input)
       assert.equal(seen.length, 1)
       const { user, probe } = seen[0]!
       assert.match(user, /The host shows at most the first \d+ characters/)
@@ -115,5 +103,5 @@ for (const { name, page, priors } of CASES)
         const { hostOmittedCharacters } = response as Shown
         assert.equal(response.text.length + (hostOmittedCharacters ?? 0), pageOf(24_000).length)
       }
-      assert.deepEqual(outcomesOf(s), outcome)
+      assert.equal(finding.kind, outcome)
     })

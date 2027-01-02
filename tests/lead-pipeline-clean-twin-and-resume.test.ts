@@ -49,21 +49,15 @@ const persona = (handle: string, privilege: 'member' | 'admin'): ApprovedRunPers
 })
 const PERSONAS = [persona('member_a', 'member'), persona('admin', 'admin')]
 
-const cite = (line: number, role: string) => ({
-  ...{ path: 'src/keys.js', startLine: line, endLine: line, role },
+const cite = (line: number) => ({
+  ...{ path: 'src/keys.js', startLine: line, endLine: line },
 })
 const CONVICTION: AttorneyInvocation = {
   kind: 'submitted',
   args: {
-    violationCase: 'The handler serves any caller, and its sibling restricts the same entity.',
-    steelmanDefense: 'The route could be open to every member.',
-    platformGlobalAuthority: 'none',
-    executedBranchData: 'tenant_private_or_state_change',
-    executedBranchPolicy: 'restricted_or_bypassed',
-    restrictionBasis: 'same_entity_read_restricted',
-    requirementBasis: 'executable_production_code',
-    label: 'EXPLICIT_RESTRICTION_VIOLATED',
-    citations: [cite(1, 'unguarded_path'), cite(2, 'restriction')],
+    reasoning: 'The handler serves any caller, and its sibling restricts the same entity.',
+    confidence: 'high',
+    citations: [cite(1), cite(2)],
   },
 }
 const CONVICTS: Argue = async () => CONVICTION

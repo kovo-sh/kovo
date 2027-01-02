@@ -25,10 +25,9 @@ import {
 
 const LIST = '/api/docs'
 const VERDICT_WORDS =
-  /EXPLICIT_|INTENTIONALLY_|INSUFFICIENT_|convict|acquit|violat|vulnerab|safe|flaw|sibling|review|role|unguarded|restrict|verdict/i
+  /EXPLICIT_|INTENTIONALLY_|INSUFFICIENT_|confidence|convict|acquit|violat|vulnerab|safe|flaw|sibling|review|role|unguarded|restrict|verdict/i
 
-const convictsOn = (...cites: Cite[]) => convicts('same_entity_read_restricted', ...cites)
-const CONVICTS = convictsOn(READ, SCOPED_LIST)
+const CONVICTS = convicts(READ, SCOPED_LIST)
 
 type Pass = Awaited<ReturnType<typeof passOf>>
 /** What the second case file of `held` adds to its first. */
@@ -84,8 +83,8 @@ describe('1. a conviction reopens once on lines it never read', () => {
     const cites = [READ, SCOPED_LIST] as const
     const others = [READ, SCOPED_LIST, AUTHZ] as const
     const shown = new Set<string>()
-    for (const own of [convictsOn(...cites), acquits(...cites)])
-      for (const sibling of [convictsOn(...others), acquits(...others), undecided(...others)]) {
+    for (const own of [convicts(...cites), acquits(...cites)])
+      for (const sibling of [convicts(...others), acquits(...others), undecided(...others)]) {
         const run = await passOf(t, DOC, {
           held: { route, review: () => own },
           sibling: { route: LIST, review: () => sibling },
@@ -147,9 +146,9 @@ describe('3. TP: a conviction given in time is never lost to its second review',
   })
 
   test('a second conviction on a line that does not exist leaves it standing', async t => {
-    const nowhere: Cite = ['src/docs.js', 900, 901, 'restriction']
+    const nowhere: Cite = ['src/docs.js', 900, 901]
     const run = await passOf(t, DOC, {
-      held: { route, review: (_b, nth) => (nth === 1 ? CONVICTS : convictsOn(READ, nowhere)) },
+      held: { route, review: (_b, nth) => (nth === 1 ? CONVICTS : convicts(READ, nowhere)) },
       sibling: { route: HISTORY, review: () => acquits(AUTHZ) },
     })
     assert.equal(run.reviews['held'], 2)

@@ -116,7 +116,6 @@ function assertAdmitted({ snapshot, wire, leads, reviews }: Reviewed, effect: st
   )
   const [review, ...others] = reviews
   assert.ok(review?.kind === 'review' && others.length === 0)
-  assert.equal(review.case.premise.effectPlane, 'state')
   return projectDefenseCaseFile(review.case.doc)
 }
 
@@ -418,16 +417,13 @@ describe('what is no change made by an anonymous write', () => {
 describe('what the span-claim check is shown', { concurrency: true }, () => {
   const FIXTURES = new URL('./fixtures/service-event-pairs/', import.meta.url)
   /** The committed lines of `path` from the one that holds `first` to the next one that holds `last`. */
-  const spanOf = (
-    role: SpanClaimSpan['role'],
-    [path, first, last]: readonly [string, string, string],
-  ): SpanClaimSpan => {
+  const spanOf = ([path, first, last]: readonly [string, string, string]): SpanClaimSpan => {
     const lines = readFileSync(new URL(path, FIXTURES), 'utf8').split('\n')
     const start = lines.findIndex(l => l.includes(first))
     const end = lines.findIndex((l, i) => i >= start && l.includes(last))
     assert.ok(start >= 0 && end >= start, `${path}: ${first}`)
     const text = lines.slice(start, end + 1).join('\n')
-    return { path, role, startLine: start + 1, endLine: end + 1, text }
+    return { path, startLine: start + 1, endLine: end + 1, text }
   }
 
   for (const [lab, kind, handler, guard, statuses] of [
@@ -472,15 +468,14 @@ describe('what the span-claim check is shown', { concurrency: true }, () => {
           review: { kind: 'sealed_effect', probe },
           violationCase: 'The handler applies the event without checking who sent it.',
           steelmanDefense: 'The route may be meant for anyone.',
-          citedSpans: [spanOf('unguarded_path', handler), spanOf('restriction', guard)],
+          citedSpans: [spanOf(handler), spanOf(guard)],
         }),
         'standard',
       ).user
       const order = [
         'CLAIMS\n',
         '\nCITED SPANS\n',
-        '\n=== role=unguarded_path ',
-        '\n=== role=restriction ',
+        `\n=== ${handler[0]}:`,
         '\nPROBE\n',
         '"anonymousWrite": {',
       ].map(part => message.indexOf(part))

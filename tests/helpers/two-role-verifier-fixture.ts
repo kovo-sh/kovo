@@ -20,7 +20,6 @@
  */
 import { UNRECORDED_REVIEW } from '../../src/server/observability/post-loop-review.ts'
 import { RunSurfaceLedger } from '../../src/server/core/coverage/run-surface-ledger.ts'
-import { SCRIPTED_SPAN_CLAIMS } from '../../scripts/lib/scripted-span-claims.mts'
 import { streamRunWireSummaries } from '../../src/server/verify/leads/run-wire-rows.ts'
 import { execFileSync } from 'node:child_process'
 import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -67,7 +66,6 @@ import { assertSandboxRuleArgv } from '../../src/server/runtime/lab/sandbox-rule
 import type { ProveForkUniversePort } from '../../src/server/verify/coding-prove/prove-host-ports.ts'
 import { createConfirmedOperationLedger } from '../../src/server/verify/leads/lead-admission.ts'
 import type { AttorneyBrief } from '../../src/server/verify/policy-corroboration/attorney-runner.ts'
-import type { SpanClaimCheck } from '../../src/server/verify/policy-corroboration/span-claim-check.ts'
 import {
   readKernelInputSnapshot,
   type KernelInputSnapshotV1,
@@ -516,7 +514,6 @@ export async function openTwoRoleRun(
       reviewer: ScriptedReviewer,
       briefs: AttorneyBrief[],
       onBind: () => void,
-      spanClaims: SpanClaimCheck = SCRIPTED_SPAN_CLAIMS,
     ): PostLoopReviewPass =>
     (s, plan, intake, wall) =>
       startTier2JudgedPass(s, plan, intake, wall, () => {
@@ -525,7 +522,6 @@ export async function openTwoRoleRun(
           kind: 'bound',
           model: 'scripted',
           port: {
-            spanClaims,
             argue: async brief => {
               briefs.push(brief)
               return { kind: 'submitted', args: reviewer(brief) }
@@ -577,13 +573,9 @@ export async function openTwoRoleRun(
     brokerRows: () => [...streamRunWireSummaries(storage, run.id, () => undefined)],
     /**
      * The run's close: settle its leads, then the one post-loop review with `reviewer` behind the attorney port. Returns
-     * every brief the reviewer was shown (`[]`: nothing was reviewable, so no reviewer was bound). The default span check
-     * never mints a source-only conviction.
+     * every brief the reviewer was shown (`[]`: nothing was reviewable, so no reviewer was bound).
      */
-    close: async (
-      reviewer: ScriptedReviewer,
-      spanClaims?: SpanClaimCheck,
-    ): Promise<readonly AttorneyBrief[]> => {
+    close: async (reviewer: ScriptedReviewer): Promise<readonly AttorneyBrief[]> => {
       const evidence = evidenceOf({ storage, trace }, run.id)
       const { leadSet } = settleRunSessionLeads({ storage, trace }, run, evidence)
       const briefs: AttorneyBrief[] = []
@@ -608,7 +600,7 @@ export async function openTwoRoleRun(
           profiles: [],
         },
       }
-      const pass = reviewWith(reviewer, briefs, () => undefined, spanClaims)
+      const pass = reviewWith(reviewer, briefs, () => undefined)
       await startPostLoopReview(
         session,
         { leadSet, evidence, timeline: UNRECORDED_REVIEW },

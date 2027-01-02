@@ -66,10 +66,10 @@ async function judged(t: TestContext, source: readonly string[], claim: string) 
   s.seal(stripped())
   assert.ok(CONVICTS.kind === 'submitted')
   const args = CONVICTS.args as Record<string, unknown>
-  const citations = [cite(1, 'unguarded_path'), cite(2, 'restriction')]
+  const citations = [cite(1), cite(2)]
   const convicts = (violationCase: string) => ({
     text: '',
-    calls: [{ name: 'submit_verdict', arguments: { ...args, violationCase, citations } }],
+    calls: [{ name: 'submit_verdict', arguments: { ...args, reasoning: violationCase, citations } }],
   })
   const { bodies, profile } = await modelServer(t, [convicts(claim)])
   await close(s, liveBinder(profile), { session: s.open() })

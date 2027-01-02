@@ -12,7 +12,6 @@
  */
 import { NOTHING_OMITTED } from '../src/server/verify/policy-corroboration/omitted-exchange-tools.ts'
 import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
-import { SCRIPTED_SPAN_CLAIMS } from '../scripts/lib/scripted-span-claims.mts'
 import { livePhase2Signal } from './helpers/branded-seams.ts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
@@ -21,7 +20,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { createSeamTrace } from '../src/server/core/ports/run-graph.ts'
-import { bothRoles, WIRE_ONLY, NO_SOURCE_FACTS } from './helpers/review-offer.ts'
+import { WIRE_ONLY, NO_SOURCE_FACTS } from './helpers/review-offer.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration/lexical-liveness.ts'
 import type { BrokerExchangeOriginLike } from '../src/server/core/dedup/origin-policy.ts'
 import { runProviderCircuit } from '../src/server/engine/run-provider-circuit.ts'
@@ -48,7 +47,7 @@ import {
   type ObservedDenialFact,
 } from '../src/server/verify/policy-corroboration/case-file.ts'
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
-import { DEFENSE_ATTORNEY_LABELS } from '../src/server/verify/policy-corroboration/verdict.ts'
+import { VERDICT_CONFIDENCES } from '../src/server/verify/policy-corroboration/verdict.ts'
 import {
   pinRepoIntake,
   type PinnedRepo,
@@ -109,15 +108,9 @@ const lead = (id: string): StoredVerificationLead =>
 const violation = {
   kind: 'submitted' as const,
   args: {
-    violationCase: 'Key rotation may be admin-only.',
-    steelmanDefense: 'Members may be intended to rotate keys.',
-    platformGlobalAuthority: 'none',
-    executedBranchData: 'tenant_private_or_state_change',
-    executedBranchPolicy: 'restricted_or_bypassed',
-    restrictionBasis: 'same_entity_read_restricted',
-    requirementBasis: 'executable_production_code',
-    label: 'EXPLICIT_RESTRICTION_VIOLATED',
-    citations: bothRoles({ path: 'src/keys.js', startLine: 2, endLine: 2 }),
+    reasoning: 'Key rotation may be admin-only.',
+    confidence: 'high',
+    citations: [{ path: 'src/keys.js', startLine: 2, endLine: 2 }],
   },
 }
 
@@ -172,7 +165,6 @@ test('2. a hanging lead and a faulted lead never erase a sibling verdict', async
   const recorded: string[] = []
   let given = 0
   const attorney: AttorneyPort = {
-    spanClaims: SCRIPTED_SPAN_CLAIMS,
     // `hang` ignores its signal entirely: the pass must still settle at the wall.
     argue: brief => {
       if (brief.leadId === 'hang') return new Promise(() => undefined)
@@ -321,7 +313,6 @@ test('4. Phase 2 starts on a fresh provider circuit and settles at its wall with
 
   // A lead that never returns cannot hold the pass past its wall, nor erase the sibling's verdict.
   const attorney: AttorneyPort = {
-    spanClaims: SCRIPTED_SPAN_CLAIMS,
     argue: brief =>
       brief.leadId === 'hang' ? new Promise(() => undefined) : Promise.resolve(violation),
   }
@@ -609,7 +600,7 @@ test('6. observed denials: actor + same-tenant peers of every rank, one per rout
     base.reasonCode!,
   ])
     assert.ok(!text.includes(leak), `case file leaks ${leak}`)
-  for (const label of DEFENSE_ATTORNEY_LABELS)
+  for (const label of VERDICT_CONFIDENCES)
     assert.ok(!text.includes(label), `case file leaks ${label}`)
   assert.ok(
     !projectDefenseCaseFile(docOf(base, [])).includes('observed denials'),

@@ -325,7 +325,7 @@ describe('F-12: the span check asks for a tool call on the wire', () => {
       return 'answered'
     })
     const check = run.spanCheck()
-    for (const input of [INPUT, { ...INPUT, steelmanDefense: 'The driver escapes it.' }])
+    for (const input of [INPUT, { ...INPUT }])
       assert.deepEqual(await check.verify(input, run.signal, UNWATCHED_FACT_CHECK), DISCLAIMED)
     assert.deepEqual(
       run.bodies.map(b => b.tool_choice),

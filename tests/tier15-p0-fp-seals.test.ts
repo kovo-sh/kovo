@@ -13,11 +13,10 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
-import { bothRoles, offerOf, WIRE_ONLY } from './helpers/review-offer.ts'
+import { offerOf, WIRE_ONLY } from './helpers/review-offer.ts'
 import { observedDenialIndexOf } from '../src/server/orchestration/judged-observed-denials.ts'
 import { NOTHING_OMITTED } from '../src/server/verify/policy-corroboration/omitted-exchange-tools.ts'
 import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
-import type { StoredVerificationLead } from '../src/server/storage/repos/verification-leads.ts'
 import { selectWireLeads } from '../src/server/verify/leads/lead-admission.ts'
 import type { AttorneyBrief } from '../src/server/verify/policy-corroboration/attorney-runner.ts'
 import {
@@ -44,8 +43,7 @@ import { wirePeerDenialsOf } from '../src/server/verify/policy-corroboration/wir
 import { submitVerdictTool } from '../src/server/verify/policy-corroboration/submit-verdict.ts'
 import { createVerdictSubmissions } from '../src/server/verify/policy-corroboration/verdict-submissions.ts'
 import {
-  DEFENSE_ATTORNEY_LABELS,
-  type LabelPermutation,
+  VERDICT_CONFIDENCES,
 } from '../src/server/verify/policy-corroboration/verdict.ts'
 import type {
   KernelInputSnapshotV1,
@@ -69,9 +67,6 @@ const PERSONAS: readonly KisPersona[] = [
   { handle: 'custom_a', role: null, tenantRef: 't-a' },
   { handle: 'member_b', role: 'member', tenantRef: 't-b' },
 ]
-const EVIDENCE_PERSONAS = new Map(
-  PERSONAS.map(p => [p.handle, { privilege: p.role, tenantRef: p.tenantRef }]),
-)
 
 /** One recorded exchange; `who: 'anonymous'` is the reserved handle a prove round seals with no flag. */
 function fact(
@@ -563,57 +558,27 @@ test('F9: comments, docstrings and bare punctuation never verify as executable s
   assert.equal(check(1, 3), 'verified')
 })
 
-test('F10: a conviction that admitted the access is open can never be flipped into a verdict', async t => {
+test('F10: a malformed call settles nothing, and the corrected one is a verdict', async t => {
   const repo = await pinned(t, { 'keys.js': 'if (!owner) deny()\n' })
-  const [a, b, c] = DEFENSE_ATTORNEY_LABELS
-  const labels: LabelPermutation = [a!, b!, c!]
+  const offer = offerOf(VERDICT_CONFIDENCES)
   const brief: AttorneyBrief = {
     leadId: 'lead-1',
     system: '',
     caseFile: '',
     priorBodies: [],
     ...NOTHING_OMITTED,
-    verdictTool: submitVerdictTool(offerOf(labels)),
-    ...offerOf(labels),
+    verdictTool: submitVerdictTool(offer),
+    ...offer,
   }
   const conviction = {
-    violationCase: 'Rotation is owner-only.',
-    steelmanDefense: 'Members may be meant to rotate.',
-    platformGlobalAuthority: 'none',
-    executedBranchData: 'tenant_private_or_state_change',
-    executedBranchPolicy: 'restricted_or_bypassed',
-    restrictionBasis: 'same_entity_read_restricted',
-    requirementBasis: 'executable_production_code',
-    label: 'EXPLICIT_RESTRICTION_VIOLATED',
-    citations: bothRoles({ path: 'keys.js', startLine: 1, endLine: 1 }),
+    reasoning: 'Rotation is owner-only.',
+    confidence: 'high',
+    citations: [{ path: 'keys.js', startLine: 1, endLine: 1 }],
   }
-  const converse = (...calls: readonly object[]) => {
-    const submissions = createVerdictSubmissions(brief, { repo, liveness: LEXICAL_SPAN_LIVENESS })
-    return calls.map(args => submissions.submit(1, JSON.stringify(args)))
-  }
-  for (const [admission, convictingValue] of [
-    [{ platformGlobalAuthority: 'checked_and_held' }, 'bypassed_or_misapplied'],
-    [{ executedBranchData: 'public_lookup_or_form_defaults' }, 'tenant_private_or_state_change'],
-    [{ executedBranchPolicy: 'explicitly_open_branch' }, 'restricted_or_bypassed'],
-    [{ restrictionBasis: 'different_entity_only' }, 'same_entity_read_restricted'],
-  ] as const) {
-    const [first, flipped] = converse({ ...conviction, ...admission }, conviction)
-    assert.ok(first!.kind === 'rejected')
-    assert.ok(!first!.toolResult.includes(convictingValue), 'the passing value is never coached')
-    assert.ok(flipped!.kind === 'accepted', 'the conversation ends')
-    assert.ok(flipped!.invocation.kind === 'no_verdict')
-    assert.match(flipped!.invocation.detail, /^sticky_contradiction: /)
-  }
-  const open = { ...conviction, label: 'INTENTIONALLY_OPEN_OR_UNSPECIFIED' }
-  const [, acquitted] = converse(
-    { ...conviction, platformGlobalAuthority: 'checked_and_held' },
-    { ...open, platformGlobalAuthority: 'checked_and_held' },
-  )
-  assert.equal(acquitted!.invocation.kind, 'submitted', 'an acquittal still settles')
-  // A merely malformed call admits nothing: the corrected conviction is a verdict.
-  const [malformed, corrected] = converse({ ...conviction, restrictionBasis: 'x' }, conviction)
-  assert.equal(malformed!.kind, 'rejected')
-  assert.deepEqual(corrected, {
+  const submissions = createVerdictSubmissions(brief, { repo, liveness: LEXICAL_SPAN_LIVENESS })
+  const submit = (args: object) => submissions.submit(1, JSON.stringify(args))
+  assert.equal(submit({ ...conviction, confidence: 'certain' }).kind, 'rejected')
+  assert.deepEqual(submit(conviction), {
     kind: 'accepted',
     invocation: { kind: 'submitted', args: conviction },
   })

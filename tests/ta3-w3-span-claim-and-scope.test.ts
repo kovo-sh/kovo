@@ -14,17 +14,12 @@ import {
 import { disclaimerInputOf } from './helpers/disclaimer-review.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import {
-  defenseAttorneySystemPromptOf,
-  defenseCaseDocOf,
-  projectDefenseCaseFile,
-} from '../src/server/verify/policy-corroboration/case-file.ts'
+import { defenseCaseDocOf, projectDefenseCaseFile } from '../src/server/verify/policy-corroboration/case-file.ts'
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
 import {
   decodeSpanClaimReport,
   spanClaimProbeOf,
 } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
-import { WIRE_READING_GUIDE } from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
 import type {
   KernelInputSnapshotV1,
   KisFact,
@@ -140,22 +135,5 @@ describe('2. the decode', () => {
         .kind
     assert.equal(decoded('contradicted'), 'contradicted')
     assert.equal(decoded('consistent'), 'contradicted')
-  })
-})
-
-describe('3. one data-scope rule for every wire review', () => {
-  const RULES = [
-    'A restriction by tenant, by a data scope inside one schema (organization, office, branch, department or team), by ' +
-      'ownership or by authentication needs no role.',
-    'config_tenant is the tenant the test harness configured for a persona.',
-    'config_tenant alone never shows which data scope a persona belongs to.',
-    'A claim with no recorded exchange has no actor to establish.',
-    // The role rule beside it is as strict as before.
-    'rank or tier the wire does not establish for the actor of a recorded exchange, answer INSUFFICIENT_EVIDENCE.',
-  ]
-
-  test('the guide states it, and the wire reviewer reads the guide', () => {
-    for (const rule of RULES) assert.ok(flat(WIRE_READING_GUIDE).includes(rule), rule)
-    assert.ok(defenseAttorneySystemPromptOf().includes(WIRE_READING_GUIDE))
   })
 })

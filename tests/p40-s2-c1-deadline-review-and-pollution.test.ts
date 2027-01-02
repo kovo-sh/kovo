@@ -9,7 +9,6 @@
  * (b) A grant recorded elsewhere in the run pollutes a sealed round only when it touches the round's actor or object; one
  *     inside the round's own window always does.
  */
-import { SCRIPTED_SPAN_CLAIMS } from '../scripts/lib/scripted-span-claims.mts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
@@ -124,7 +123,6 @@ async function scan(t: TestContext, deadline: 'passed' | 'ahead'): Promise<Scan>
 function attorney(): { binder: Tier2AttorneyBinder; bound: AbortSignal[] } {
   const bound: AbortSignal[] = []
   const port: AttorneyPort = {
-    spanClaims: SCRIPTED_SPAN_CLAIMS,
     argue: async () => ({ kind: 'no_verdict', detail: 'scripted abstain' }),
   }
   const binder: Tier2AttorneyBinder = input => {

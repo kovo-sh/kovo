@@ -10,7 +10,6 @@
  *   cites settles `abstain.no_citation`. An uncited acquittal is asked once for its line, then settles
  *   `abstain.acquittal_uncited`; a cited one ends the conversation at once.
  */
-import { SCRIPTED_SPAN_CLAIMS } from '../scripts/lib/scripted-span-claims.mts'
 import { brandPhase1AbortSignal } from '../src/server/core/lifecycle/phase-signals.ts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
@@ -18,7 +17,6 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
-import { bothRoles } from './helpers/review-offer.ts'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { createSeamTrace } from '../src/server/core/ports/run-graph.ts'
 import { type Tier2AttorneyBinder } from '../src/server/orchestration/run-session-judged.ts'
@@ -27,10 +25,7 @@ import { settleRunSessionLeads } from '../src/server/orchestration/run-session-l
 import { Store } from '../src/server/store.ts'
 import type { AttorneyPort } from '../src/server/verify/policy-corroboration/attorney-runner.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration/lexical-liveness.ts'
-import {
-  pinRepoIntake,
-  type SpanCitation,
-} from '../src/server/verify/policy-corroboration/span-attestor.ts'
+import { type SpanCitation } from '../src/server/verify/policy-corroboration/span-attestor.ts'
 import { createVerdictSubmissions } from '../src/server/verify/policy-corroboration/verdict-submissions.ts'
 import { saveKernelInputSnapshot } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { ORIGIN, strippedSnapshotRow } from './helpers/review-lead-premise-fixture.ts'
@@ -116,17 +111,11 @@ async function fixture(t: TestContext) {
   return { storage, runId: run.id, session, events }
 }
 
-const verdict = (citations: readonly SpanCitation[], label = 'EXPLICIT_RESTRICTION_VIOLATED') =>
+const verdict = (citations: readonly SpanCitation[], confidence = 'high') =>
   JSON.stringify({
-    violationCase: 'Rotation is owner-only.',
-    steelmanDefense: 'Members may be allowed to rotate.',
-    platformGlobalAuthority: 'none',
-    executedBranchData: 'tenant_private_or_state_change',
-    executedBranchPolicy: 'restricted_or_bypassed',
-    restrictionBasis: 'same_entity_read_restricted',
-    requirementBasis: 'executable_production_code',
-    label,
-    citations: citations.flatMap(bothRoles),
+    reasoning: 'Rotation is owner-only.',
+    confidence,
+    citations,
   })
 
 /**
@@ -139,7 +128,6 @@ const scripted = (
 ): Tier2AttorneyBinder => {
   return input => {
     const port: AttorneyPort = {
-      spanClaims: SCRIPTED_SPAN_CLAIMS,
       argue: async brief => {
         const submissions = createVerdictSubmissions(brief, {
           repo: input.repo,
@@ -177,7 +165,7 @@ test('TP recovery: one out-of-EOF span gets the file line count and the correcte
   assert.equal(log.consumed, 2)
   assert.equal(log.toolResults.length, 1)
   const [feedback] = log.toolResults
-  assert.match(feedback!, /^submit_verdict rejected \(span_unverified\): 2 of 4 cited spans/)
+  assert.match(feedback!, /^submit_verdict rejected \(span_unverified\): 1 of 2 cited spans/)
   assert.ok(
     feedback!.includes(
       'src/keys.js:40-42: line_range (src/keys.js has 4 lines at the intake commit)',
@@ -206,7 +194,7 @@ test('clean-twin: a fabricated span that still fails on the one resubmission abs
     log.toolResults[0]!.includes('src/admin-guard.js:1-3: not_a_committed_file'),
     log.toolResults[0],
   )
-  assert.deepEqual(outcomesOf(events), { 'abstain.no_restriction_span': 1 })
+  assert.deepEqual(outcomesOf(events), { 'abstain.span_unverified': 1 })
   const abstained = events.find(e => e.kind === 'policy.tier2_judged.lead_abstained')!
   assert.match(JSON.stringify(abstained.detail), /src\/keys\.js:9-9: line_range/)
   assert.equal(storage.listPolicyCorroboratedAssessmentsForRun(runId).length, 0)
@@ -216,7 +204,7 @@ test('no span retry when the host gate abstains for another reason, nor when the
   {
     const { session, events } = await fixture(t)
     const log = { toolResults: [] as string[], consumed: 0 }
-    const script = [verdict([PAST_EOF], 'INSUFFICIENT_EVIDENCE'), verdict([GUARD])]
+    const script = [verdict([PAST_EOF], 'low'), verdict([GUARD])]
     await runJudgedPass(session, scripted(script, log))
     assert.deepEqual([log.consumed, log.toolResults.length], [1, 0])
     assert.deepEqual(outcomesOf(events), { 'abstain.label_insufficient_evidence': 1 })
@@ -232,7 +220,7 @@ test('no span retry when the host gate abstains for another reason, nor when the
   }
 })
 
-test('an uncited conviction is asked for both roles: cited it judges, never cited it abstains (0 FP)', async t => {
+test('an uncited conviction is asked for a citation: cited it judges, never cited it abstains (0 FP)', async t => {
   const run = async (script: readonly string[]) => {
     const { storage, runId, session, events } = await fixture(t)
     const log = { toolResults: [] as string[], consumed: 0 }
@@ -244,7 +232,7 @@ test('an uncited conviction is asked for both roles: cited it judges, never cite
   assert.equal(cited.log.toolResults.length, 1)
   assert.match(
     cited.log.toolResults[0]!,
-    /^submit_verdict rejected \(missing_citation_role: unguarded_path\)/,
+    /^submit_verdict rejected \(no_citation\)/,
   )
   assert.deepEqual([cited.outcomes, cited.persisted], [{ judged: 1 }, 1])
 
@@ -256,13 +244,13 @@ test('an uncited conviction is asked for both roles: cited it judges, never cite
   assert.deepEqual([never.outcomes, never.persisted], [{ 'abstain.no_citation': 1 }, 0])
 
   // An acquittal owes a cited line too: cited it acquits at once, never cited it settles nothing.
-  const OPEN = 'INTENTIONALLY_OPEN_OR_UNSPECIFIED'
+  const OPEN = 'open'
   const acquitted = await run([verdict([GUARD], OPEN), verdict([GUARD])])
   assert.deepEqual([acquitted.log.consumed, acquitted.log.toolResults.length], [1, 0])
   assert.deepEqual(acquitted.outcomes, { 'abstain.label_intentionally_open': 1 })
 
   const uncited = await run([verdict([], OPEN), verdict([], OPEN), verdict([GUARD])])
   assert.deepEqual([uncited.log.consumed, uncited.log.toolResults.length], [2, 1])
-  assert.match(uncited.log.toolResults[0]!, /^submit_verdict held \(acquittal_uncited\)/)
+  assert.match(uncited.log.toolResults[0]!, /^submit_verdict rejected \(acquittal_uncited\)/)
   assert.deepEqual([uncited.outcomes, uncited.persisted], [{ 'abstain.acquittal_uncited': 1 }, 0])
 })

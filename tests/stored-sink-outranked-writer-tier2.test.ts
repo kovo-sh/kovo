@@ -19,10 +19,7 @@ import { seriousnessOf } from '../src/server/orchestration/judging-money.ts'
 import type { StoredVerificationLead } from '../src/server/storage/repos/verification-leads.ts'
 import { classifyKernelRejectCode } from '../src/server/verify/leads/reject-lattice.ts'
 import { reviewerFactsOf } from '../src/server/verify/policy-corroboration/blindness.ts'
-import {
-  defenseAttorneySystemPromptOf,
-  projectDefenseCaseFile,
-} from '../src/server/verify/policy-corroboration/case-file.ts'
+import { projectDefenseCaseFile } from '../src/server/verify/policy-corroboration/case-file.ts'
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
 import type { CitedSpan } from '../src/server/verify/policy-corroboration/span-attestor.ts'
 import { spanClaimProbeOf } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
@@ -36,16 +33,11 @@ import {
   oneReviewPerProbeExchange,
   selectUnifiedReviewCandidates,
 } from '../src/server/verify/policy-corroboration/unified-intake.ts'
+import type { ReviewPremise } from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
 import {
-  ADJUDICATION_FACT_SPECS,
-  basisConvicts,
-  RESTRICTION_BASES,
-  type ReviewPremise,
-} from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
-import {
-  DEFENSE_ATTORNEY_LABELS,
+  VERDICT_CONFIDENCES,
   settleTier2Assessment,
-  type LabelPermutation,
+  type ConfidenceOrder,
 } from '../src/server/verify/policy-corroboration/verdict.ts'
 import type {
   KernelInputSnapshotV1,
@@ -53,13 +45,7 @@ import type {
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { repoPath } from './helpers/branded-seams.ts'
 import { leadWitness, leadWitnessesOf } from './helpers/lead-witness.ts'
-import {
-  bothRoles,
-  NO_SOURCE_FACTS,
-  offerOf,
-  WIRE_ONLY,
-  WRITE_PREMISE,
-} from './helpers/review-offer.ts'
+import { NO_SOURCE_FACTS, offerOf, WIRE_ONLY } from './helpers/review-offer.ts'
 import {
   PRIVILEGED as CODE,
   sealed,
@@ -160,34 +146,6 @@ test('a fired clean twin or an unsealed execution opens no lead', async () => {
   }
 })
 
-test('the prompt states the stored-script standard once, for both labels, without a role', () => {
-  const prompt = defenseAttorneySystemPromptOf().replace(/\s+/g, ' ')
-  const rule = /STORED SCRIPT\. ([^]*?) CREATES\./.exec(prompt)?.[1]
-  assert.ok(rule)
-  assert.equal(prompt.split('STORED SCRIPT.').length, 2)
-  const [convict, acquit, ...more] = rule.split(/(?<=\.) /)
-  assert.deepEqual(more, [])
-  assert.match(convict!, /EXPLICIT_RESTRICTION_VIOLATED if .*accidental escaping defect/)
-  assert.match(convict!, /restrictionBasis unescaped_stored_sink/)
-  assert.match(
-    convict!,
-    /untrusted upload served inline .* neither a forced download nor isolation/,
-  )
-  assert.match(
-    convict!,
-    /paths of the probe and the control differ, dispatches both to the same handler/,
-  )
-  assert.match(acquit!, /INTENTIONALLY_OPEN_OR_UNSPECIFIED if .*intentional HTML.*editor/)
-  assert.match(acquit!, /or an HTML or SVG author or preview handler/)
-  assert.match(acquit!, /restrictionBasis none/)
-  assert.doesNotMatch(rule, /nosniff/i, 'no header exempts an upload the host saw run')
-  assert.doesNotMatch(
-    rule,
-    /privileged|admin|owner|manager|rank/i,
-    'no role the case file withholds',
-  )
-})
-
 /** What the intake decides about the one lead of `snapshot`. */
 function intakeOf(snapshot: KernelInputSnapshotV1, lead: StoredVerificationLead) {
   const [intake] = selectUnifiedReviewCandidates(
@@ -223,7 +181,6 @@ test('the lead is reviewed on its sealed execution, which the case file states i
     probeExchangeId: snapshot.claims.probe,
   })
   assert.equal(review.bearing, 'fact_not_decisive')
-  assert.equal(review.premise.effectPlane, 'stored_sink_execution')
   assert.deepEqual(review.premise.operation, { kind: 'decoded', effect: 'read' })
   assert.ok(seriousnessOf(review) > 0)
 
@@ -316,26 +273,18 @@ test('clean twin: a round whose writer outranks its viewer has no live effect an
 
 const SPAN = { path: 'src/posts.js', startLine: 3, endLine: 5 }
 const REPLY = {
-  violationCase: 'The page writes the stored text into its markup without encoding it.',
-  steelmanDefense: 'The field may be an editor in which trusted users author markup.',
-  platformGlobalAuthority: 'none',
-  executedBranchData: 'tenant_private_or_state_change',
-  requirementBasis: 'executable_production_code',
-  citations: bothRoles(SPAN),
+  reasoning: 'The page writes the stored text into its markup without encoding it.',
+  citations: [SPAN],
 }
 const ESCAPING = {
   ...REPLY,
-  executedBranchPolicy: 'restricted_or_bypassed',
-  restrictionBasis: 'unescaped_stored_sink',
-  label: 'EXPLICIT_RESTRICTION_VIOLATED',
+  confidence: 'high',
 }
 const EDITOR = {
   ...REPLY,
-  executedBranchPolicy: 'explicitly_open_branch',
-  restrictionBasis: 'none',
-  label: 'INTENTIONALLY_OPEN_OR_UNSPECIFIED',
+  confidence: 'open',
 }
-const LABELS = DEFENSE_ATTORNEY_LABELS as LabelPermutation
+const LABELS = VERDICT_CONFIDENCES as ConfidenceOrder
 
 /** The production decode of `args` and the mint behind it, every citation verified and the claim check content. */
 function settledOn(args: object, premise: ReviewPremise, thinWire: ThinWireSettlement) {
@@ -357,7 +306,6 @@ function settledOn(args: object, premise: ReviewPremise, thinWire: ThinWireSettl
         span,
         executableText: span.text,
       })),
-      spanClaim: { kind: 'consistent' },
     },
   })
 }
@@ -371,41 +319,4 @@ test('TP twin: on the sealed execution an escaping defect convicts; an intended 
   assert.equal(convicted.ciExitPolicy, 0)
   const acquitted = settledOn(EDITOR, review.premise, thinWire)
   assert.equal(acquitted.tier === 'abstain' && acquitted.reason, 'label_intentionally_open')
-
-  // No access-control basis says anything about how the page escapes its input.
-  for (const restrictionBasis of RESTRICTION_BASES.filter(b => b !== 'unescaped_stored_sink')) {
-    const decoded = decodeSubmitVerdict(
-      { ...ESCAPING, restrictionBasis },
-      offerOf(LABELS, review.premise),
-    )
-    assert.ok(decoded.kind === 'fact_rejected', restrictionBasis)
-    const describesOpenAccess =
-      ADJUDICATION_FACT_SPECS.restrictionBasis.values[restrictionBasis].convicts === 'never'
-    assert.equal(
-      decoded.reason,
-      describesOpenAccess
-        ? 'restriction_contradicts_restriction_basis'
-        : 'restriction_basis_not_offered',
-      restrictionBasis,
-    )
-  }
-})
-
-test('decoy pin: an escaping basis never convicts an access-control review, read or write', () => {
-  for (const effect of ['read', 'write'] as const) {
-    const premise: ReviewPremise = { ...WRITE_PREMISE, operation: { kind: 'decoded', effect } }
-    const decoded = decodeSubmitVerdict(ESCAPING, offerOf(LABELS, premise))
-    assert.ok(decoded.kind === 'fact_rejected', effect)
-    assert.equal(decoded.fault, 'not_offered')
-    assert.equal(decoded.reason, 'restriction_basis_not_offered')
-    assert.equal(basisConvicts('unescaped_stored_sink', premise), false)
-    assert.equal(basisConvicts('same_entity_read_restricted', premise), true)
-  }
-})
-
-test('the reviewer is told that an intentional editor is no stored sink', () => {
-  assert.match(
-    defenseAttorneySystemPromptOf().replace(/\s+/g, ' '),
-    /never an intentional HTML, CMS, widget or template editor/,
-  )
 })

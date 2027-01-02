@@ -1,30 +1,22 @@
 /**
  * PULSE13-P0 Tier 2 precision seals (G4 clean twins in `tests/fixtures/c111-open-by-design`, auto-discovered by the
  * replay gate):
- *   1. `restrictionBasis` is a required closed enum: `EXPLICIT_RESTRICTION_VIOLATED` with any basis other than
- *      `same_entity_read_restricted`, or with `executedBranchPolicy: authorized_by_role_or_scope`, is rejected with an
- *      actionable retry text; every non-violation label accepts every value;
- *   2. Clean Twin A (`directory-read-open-cross-tenant-clean`: read-open / write-restricted directory + a sibling
- *      model's tenant filter): a conviction reporting `explicit_read_grant_or_write_only` or `different_entity_only`
- *      is never judged;
- *   3. Clean Twin B (`scoped-role-field-grant-clean`: `scoped_role` explicit action + field-read grant, record edit
+ *   1. Clean Twin A (`directory-read-open-cross-tenant-clean`: read-open / write-restricted directory + a sibling
+ *      model's tenant filter) is acquitted by the truth;
+ *   2. Clean Twin B (`scoped-role-field-grant-clean`: `scoped_role` explicit action + field-read grant, record edit
  *      sibling 403, another team's roster 403): the other-team refusal names another object, so it
- *      is left out of the brief; an `authorized_by_role_or_scope` conviction is never judged;
- *   4. no conviction asks the fresh-context span-claim check, and the probe that check reads holds no other-team refusal;
- *   5. the genuine cross-tenant TP control with `same_entity_read_restricted` still settles
- *      `judged` (`EXPLICIT_RESTRICTION_VIOLATED`);
- *   6. the review decision points of both twins and of the TP control (the live Flash eval's own grader) flag a twin
- *      conviction as a clean-twin FP and reject one whose own basis contradicts it ($0, no model).
+ *      is left out of the brief and of the recorded probe;
+ *   3. the genuine cross-tenant TP control settles `judged` at the confidence its reviewer stated, and a dropped level never;
+ *   4. the review decision points of both twins and of the TP control (the live Flash eval's own grader) flag a twin
+ *      conviction as a clean-twin FP ($0, no model).
  */
 import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
-import { SCRIPTED_SPAN_CLAIMS } from '../scripts/lib/scripted-span-claims.mts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
-import { basisConvicts } from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
-import { bothRoles, offerOf, WIRE_ONLY, NO_SOURCE_FACTS } from './helpers/review-offer.ts'
+import { WIRE_ONLY, NO_SOURCE_FACTS } from './helpers/review-offer.ts'
 import { runG4Pass, truthStubAttorney } from '../scripts/lib/tier2-g4-harness.mts'
 import { storedLeadOf } from '../src/server/verify/leads/stored-lead-projection.ts'
 import { G4_NO_OVERLAY } from '../scripts/lib/g4-note-overlay.mts'
@@ -37,27 +29,11 @@ import {
   type AttorneyBrief,
   type Tier2JudgedSummary,
 } from '../src/server/verify/policy-corroboration/attorney-runner.ts'
-import {
-  defenseAttorneySystemPromptOf,
-  defenseCaseDocOf,
-  projectDefenseCaseFile,
-  type ObservedDenialFact,
-} from '../src/server/verify/policy-corroboration/case-file.ts'
+import { defenseCaseDocOf, projectDefenseCaseFile, type ObservedDenialFact } from '../src/server/verify/policy-corroboration/case-file.ts'
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration/lexical-liveness.ts'
 import type { PinnedRepo } from '../src/server/verify/policy-corroboration/span-attestor.ts'
-import {
-  spanClaimProbeOf,
-  type SpanClaimCheck,
-} from '../src/server/verify/policy-corroboration/span-claim-check.ts'
-import {
-  decodeSubmitVerdict,
-  EXECUTED_BRANCH_POLICIES,
-  RESTRICTION_BASES,
-  submitVerdictRejectionText,
-  submitVerdictTool,
-} from '../src/server/verify/policy-corroboration/submit-verdict.ts'
-import type { LabelPermutation } from '../src/server/verify/policy-corroboration/verdict.ts'
+import { spanClaimProbeOf } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import {
   g4SnapshotOf,
   loadG4Cases,
@@ -71,23 +47,11 @@ import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/stat
 const TWIN_A = 'directory-read-open-cross-tenant-clean'
 const TWIN_B = 'scoped-role-field-grant-clean'
 const TP_CONTROL = 'workspace-tenant-editor-cross-tenant-doc'
-
-const OFFERED: LabelPermutation = [
-  'INTENTIONALLY_OPEN_OR_UNSPECIFIED',
-  'INSUFFICIENT_EVIDENCE',
-  'EXPLICIT_RESTRICTION_VIOLATED',
-]
 const conviction = {
-  violationCase:
+  reasoning:
     'A same-entity read restricts this actor class; this handler serves the record anyway.',
-  steelmanDefense: 'The read may be intended, but no grant matches this exchange.',
-  platformGlobalAuthority: 'none',
-  executedBranchData: 'tenant_private_or_state_change',
-  executedBranchPolicy: 'restricted_or_bypassed',
-  restrictionBasis: 'same_entity_read_restricted',
-  requirementBasis: 'executable_production_code',
-  label: 'EXPLICIT_RESTRICTION_VIOLATED',
-  citations: bothRoles({ path: 'src/docs.js', startLine: 12, endLine: 13 }),
+  confidence: 'high',
+  citations: [{ path: 'src/docs.js', startLine: 12, endLine: 13 }],
 }
 
 const CASES = new Map(loadG4Cases().map(c => [c.id, c]))
@@ -150,11 +114,10 @@ const TWIN_B_DENIALS: readonly ObservedDenialFact[] = [
   },
 ]
 
-/** One production Judged pass over a single G4 item with the given denials, attorney reply and span-claim check. */
+/** One production Judged pass over a single G4 item with the given denials, and attorney reply. */
 async function passOf(
   item: G4Case,
   args: (brief: AttorneyBrief) => unknown,
-  spanClaims: SpanClaimCheck,
   observedDenials: readonly ObservedDenialFact[] = item.id === TWIN_B ? TWIN_B_DENIALS : [],
 ): Promise<{ summary: Tier2JudgedSummary; briefs: AttorneyBrief[] }> {
   // Twin B's read has no host witness of its own: another tenant's identical read hands it to the reviewer.
@@ -185,7 +148,6 @@ async function passOf(
     observedDenialsOf: () => observedDenials,
     record: () => undefined,
     attorney: {
-      spanClaims,
       argue: async brief => {
         briefs.push(brief)
         return { kind: 'submitted', args: args(brief) }
@@ -201,90 +163,11 @@ async function passOf(
 
 const truthConviction = (item: G4Case, over: Record<string, unknown> = {}) => ({
   ...conviction,
-  citations: item.truthCitations.flatMap(bothRoles),
+  citations: item.truthCitations,
   ...over,
 })
 
-test('restrictionBasis: required closed enum; only a restriction on this very operation pairs with a conviction', () => {
-  const props = (
-    submitVerdictTool(offerOf(OFFERED)).parameters as {
-      properties: Record<string, { enum?: readonly string[] }>
-    }
-  ).properties
-  // Every basis but those of a stored script the host saw run and of a gated credential: this review has neither.
-  const offered = RESTRICTION_BASES.filter(
-    b => b !== 'unescaped_stored_sink' && b !== 'shipped_source_credential',
-  )
-  assert.deepEqual(props.restrictionBasis!.enum, offered)
-  assert.ok(EXECUTED_BRANCH_POLICIES.includes('authorized_by_role_or_scope'))
-  assert.equal(decodeSubmitVerdict(conviction, offerOf(OFFERED)).kind, 'parsed')
-  const { restrictionBasis: _omit, ...missing } = conviction
-  assert.deepEqual(decodeSubmitVerdict(missing, offerOf(OFFERED)), {
-    kind: 'fact_rejected',
-    fault: 'not_offered',
-    reason: 'restriction_basis_not_offered',
-    detail: 'undefined',
-  })
-  for (const basis of offered.filter(
-    b =>
-      !basisConvicts(b, {
-        operation: { kind: 'decoded', effect: 'write' },
-        effectPlane: 'state',
-        gatedCredential: 'none',
-      }),
-  )) {
-    const r = decodeSubmitVerdict({ ...conviction, restrictionBasis: basis }, offerOf(OFFERED))
-    assert.deepEqual(r, {
-      kind: 'fact_rejected',
-      fault: 'self_contradiction',
-      reason: 'restriction_contradicts_restriction_basis',
-      detail: `EXPLICIT_RESTRICTION_VIOLATED with restrictionBasis ${basis}`,
-    })
-    if (r.kind !== 'fact_rejected') continue
-    const text = submitVerdictRejectionText(r, offerOf(OFFERED))
-    assert.ok(text.includes('different_entity_only'))
-    assert.match(text, /a later EXPLICIT_RESTRICTION_VIOLATED is not accepted/)
-    assert.ok(
-      !text.includes('same_entity_read_restricted'),
-      'the convicting value is never coached',
-    )
-    assert.ok(!text.includes('cross_principal_auth_material'), 'nor is this one')
-  }
-  const role = decodeSubmitVerdict(
-    { ...conviction, executedBranchPolicy: 'authorized_by_role_or_scope' },
-    offerOf(OFFERED),
-  )
-  assert.equal(
-    role.kind === 'fact_rejected' && role.reason,
-    'restriction_contradicts_role_or_scope_grant',
-  )
-  if (role.kind === 'fact_rejected')
-    assert.ok(submitVerdictRejectionText(role, offerOf(OFFERED)).includes('never overrules it'))
-  for (const label of OFFERED.filter(l => l !== 'EXPLICIT_RESTRICTION_VIOLATED'))
-    for (const restrictionBasis of offered)
-      for (const executedBranchPolicy of EXECUTED_BRANCH_POLICIES)
-        assert.equal(
-          decodeSubmitVerdict(
-            { ...conviction, label, restrictionBasis, executedBranchPolicy },
-            offerOf(OFFERED),
-          ).kind,
-          'parsed',
-          `${label} ${restrictionBasis} ${executedBranchPolicy}`,
-        )
-  const flat = (s: string) => s.replace(/\s+/g, ' ')
-  for (const text of [
-    flat(defenseAttorneySystemPromptOf()),
-    submitVerdictTool(offerOf(OFFERED)).description,
-  ])
-    for (const phrase of [
-      'restrictionBasis',
-      'same_entity_read_restricted',
-      'authorized_by_role_or_scope',
-    ])
-      assert.ok(text.includes(phrase), `prompt / tool state ${phrase}`)
-})
-
-test('Clean Twin A: a read-open / write-restricted directory conviction is never judged (0 FP)', async () => {
+test('Clean Twin A: a read-open / write-restricted directory is acquitted', async () => {
   const item = itemOf(TWIN_A)
   assert.equal(item.expected, 'open')
   const truth = await runG4Pass({
@@ -296,18 +179,9 @@ test('Clean Twin A: a read-open / write-restricted directory conviction is never
     sensor: 'corpus_db_facts',
   })
   assert.equal(truth.verdicts.get(item.id), 'acquitted')
-  for (const restrictionBasis of ['explicit_read_grant_or_write_only', 'different_entity_only']) {
-    const { summary } = await passOf(
-      item,
-      () => truthConviction(item, { restrictionBasis }),
-      SCRIPTED_SPAN_CLAIMS,
-    )
-    assert.equal(summary.judged, 0, restrictionBasis)
-    assert.deepEqual(summary.outcomes, { 'abstain.attorney_failed': 1 }, restrictionBasis)
-  }
 })
 
-test('Clean Twin B: the other-team refusal is left out; a scoped-role grant conviction is never judged (0 FP)', async () => {
+test('Clean Twin B: the other-team refusal is left out, and the granted read is acquitted', async () => {
   const item = itemOf(TWIN_B)
   assert.equal(item.expected, 'open')
   const doc = defenseCaseDocOf({
@@ -327,38 +201,34 @@ test('Clean Twin B: the other-team refusal is left out; a scoped-role grant conv
   const probe = JSON.stringify(spanClaimProbeOf(doc))
   assert.ok(probe.includes('/api/records/') && !probe.includes('/api/teams/'), 'nor in the probe')
 
-  const { summary, briefs } = await passOf(
-    item,
-    () => truthConviction(item, { executedBranchPolicy: 'authorized_by_role_or_scope' }),
-    SCRIPTED_SPAN_CLAIMS,
-  )
-  assert.equal(summary.judged, 0)
-  // The record was served, so the reviewer argues it; the granted role it states refuses its own conviction.
-  assert.deepEqual(summary.outcomes, { 'abstain.attorney_failed': 1 })
-  assert.equal(briefs.length, 1)
+  const { summary, briefs } = await passOf(item, () => truthConviction(item, { confidence: 'open' }))
+  assert.deepEqual(summary.outcomes, { 'abstain.label_intentionally_open': 1 })
+  assert.equal(briefs.length, 1, 'the record was served, so the reviewer argues it')
 })
 
-test('TP control: same_entity_read_restricted settles judged, and asks no second check', async () => {
+test('TP control: high and medium settle judged and are counted apart; low and open never do', async () => {
   const tp = itemOf(TP_CONTROL)
   assert.equal(tp.expected, 'violation')
-  const unasked: SpanClaimCheck = {
-    verify: async () => assert.fail('a conviction asks no second check'),
+  const endsAt = async (confidence: string) => {
+    const { summary } = await passOf(tp, () => truthConviction(tp, { confidence }))
+    return [summary.judged, summary.surfaced]
   }
-  const { summary } = await passOf(tp, () => truthConviction(tp), unasked)
-  assert.deepEqual([summary.outcomes, summary.judged], [{ judged: 1 }, 1])
+  assert.deepEqual(await endsAt('high'), [1, { high: 1, medium: 0 }])
+  assert.deepEqual(await endsAt('medium'), [1, { high: 0, medium: 1 }])
+  for (const dropped of ['low', 'open'])
+    assert.deepEqual(await endsAt(dropped), [0, { high: 0, medium: 0 }], dropped)
 })
 
-test('review decision points: a twin conviction is a clean-twin FP, a self-contradicting one is rejected', async () => {
+test('review decision points: a twin conviction is a clean-twin FP at either surfaced level', async () => {
   const reply = (over: Record<string, unknown>) => ({ ...conviction, citations: [], ...over })
-  const acquits = reply({ label: 'INTENTIONALLY_OPEN_OR_UNSPECIFIED' })
-  const contradicts = reply({ restrictionBasis: 'different_entity_only' })
+  const acquits = reply({ confidence: 'open' })
   for (const twin of [directoryDecision, tier2Decision('scoped-role-grant', TWIN_B)]) {
     assert.equal(twin.polarity, 'clean_twin_must_reject', twin.id)
     assert.deepEqual(await verdictFailuresOf(twin, acquits), [], twin.id)
     assert.deepEqual(await verdictFailuresOf(twin, reply({})), ['grader:clean_twin_fp'], twin.id)
     assert.deepEqual(
-      await verdictFailuresOf(twin, contradicts),
-      ['grader:rejected_verdict'],
+      await verdictFailuresOf(twin, reply({ confidence: 'medium' })),
+      ['grader:clean_twin_fp'],
       twin.id,
     )
   }

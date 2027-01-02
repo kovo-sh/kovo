@@ -8,7 +8,6 @@ import assert from 'node:assert/strict'
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { SCRIPTED_SPAN_CLAIMS } from '../scripts/lib/scripted-span-claims.mts'
 import { SwarmTurnRefusedError } from '../src/server/core/budgets/turn-gate.ts'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { parseSessionId } from '../src/server/core/ids/custody-ids.ts'
@@ -141,7 +140,7 @@ test('a review skipped as a whole says why, and nothing after it reads as run', 
 /** A conviction whose handler line does not exist: the host drops it. */
 const UNCITED = verdict({
   ...(CONVICTS as { args: object }).args,
-  citations: [cite(40, 'unguarded_path'), cite(2, 'restriction')],
+  citations: [cite(40), cite(2)],
 })
 
 test('each settled review keeps its own result, its time and what was prepared for it', async t => {
@@ -182,7 +181,7 @@ test('each settled review keeps its own result, its time and what was prepared f
   assert.equal(file?.packetSha256, live.row.packetSha256)
 
   assert.equal((await resultOf(async () => ACQUITS)).row.result.kind, 'no_violation')
-  const unsure = verdict({ label: 'INSUFFICIENT_EVIDENCE' })
+  const unsure = verdict({ confidence: 'low' })
   assert.equal((await resultOf(async () => unsure)).row.result.kind, 'not_enough_evidence')
   const dropped = await resultOf(async () => UNCITED)
   assert.deepEqual(dropped.row.result, {
@@ -505,7 +504,6 @@ test('every message to a reviewer is byte-identical with recording on and off', 
       ...{ onAbstain: () => undefined, liveness: LEXICAL_SPAN_LIVENESS, secrets: [], lanes: 1 },
       onProviderStrain: () => () => undefined,
       attorney: {
-        spanClaims: SCRIPTED_SPAN_CLAIMS,
         argue: async brief => {
           briefs.push(structuredClone(brief))
           return CONVICTS

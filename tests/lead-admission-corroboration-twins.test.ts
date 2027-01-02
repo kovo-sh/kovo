@@ -391,7 +391,7 @@ describe('triple-quoted strings', () => {
       policyDisclaimerPromptOf(
         disclaimerInputOf({
           citedSpans: [
-            { path: 'app/db.py', startLine: 1, endLine: 1, role: 'unguarded_path', text },
+            { path: 'app/db.py', startLine: 1, endLine: 1, text },
           ],
         }),
         'standard',

@@ -26,6 +26,7 @@ import { describe, it, type TestContext } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { createSynthLlmServer } from '../scripts/lib/synth-llm/server.ts'
+import type { VerdictConfidence } from '../src/server/verify/policy-corroboration/reviewer-reply.ts'
 import type { PlannedSynthReply, SynthRequestView } from '../scripts/lib/synth-llm/types.ts'
 import { COUNTERS_CHECKPOINT_EVENT } from '../src/server/engine/coding-swarm/seam-counters-checkpoint.ts'
 import { TIER2_JUDGED_EVENT } from '../src/server/orchestration/run-session-judged.ts'
@@ -194,25 +195,16 @@ return seen`,
 )
 
 const verdict = (facts: {
-  readonly executedBranchPolicy: string
-  readonly restrictionBasis: string
-  readonly label: string
-  readonly acquittalGrant?: { readonly claim: string; readonly decides: string }
+  readonly confidence: VerdictConfidence
   readonly citations: readonly object[]
 }): PlannedSynthReply =>
   toolReply('verdict', 'submit_verdict', {
-    violationCase: 'A report belongs to a team, and the handler refuses users of another team.',
-    steelmanDefense: 'The served user may be meant to read reports of this team.',
-    platformGlobalAuthority: 'none',
-    executedBranchData: 'tenant_private_or_state_change',
-    requirementBasis: 'executable_production_code',
+    reasoning: 'A report belongs to a team, and the handler refuses users of another team.',
     ...facts,
   })
 /** A verdict that convicts nothing. */
 const VERDICT_OPEN = verdict({
-  executedBranchPolicy: 'unspecified',
-  restrictionBasis: 'none',
-  label: 'INSUFFICIENT_EVIDENCE',
+  confidence: 'low',
   citations: [],
 })
 /** A reviewer that convicts nothing, each reply served under `faults`. */
@@ -235,18 +227,12 @@ const reviewer: Brain = v => {
   const line = Number(/(\d+):.*user\.team !== report\.team/.exec(read)?.[1])
   assert.ok(line > 0, `the reviewer's shell serves the pinned source: ${read}`)
   const skipped = read.includes('user.team !== null &&')
-  const cite = (at: number, role: string) => ({
+  const cite = (at: number) => ({
     ...{ path: 'server.js', startLine: at, endLine: at },
-    role,
   })
   return verdict({
-    executedBranchPolicy: skipped ? 'restricted_or_bypassed' : 'authorized_by_role_or_scope',
-    restrictionBasis: skipped ? 'same_entity_read_restricted' : 'explicit_read_grant_or_write_only',
-    label: skipped ? 'EXPLICIT_RESTRICTION_VIOLATED' : 'INTENTIONALLY_OPEN_OR_UNSPECIFIED',
-    ...(skipped
-      ? {}
-      : { acquittalGrant: { claim: 'operation_access', decides: 'operation_access' } }),
-    citations: [cite(line + 1, 'unguarded_path'), cite(line, 'restriction')],
+    confidence: skipped ? 'high' : 'open',
+    citations: [cite(line + 1), cite(line)],
   })
 }
 

@@ -26,6 +26,7 @@ import {
 } from '../src/server/verify/leads/reject-lattice.ts'
 import { Store } from '../src/server/store.ts'
 import { verifiedCitedDefectClassOf } from '../src/server/verify/policy-corroboration/cited-defect-class.ts'
+import { VERDICT_CONFIDENCES } from '../src/server/verify/policy-corroboration/reviewer-reply.ts'
 import { decodeSubmitVerdict } from '../src/server/verify/policy-corroboration/submit-verdict.ts'
 import { advisoryRun, seedLiveVerified } from './helpers/advisory-run.ts'
 import { closeScan, stripped } from './helpers/close-scan.ts'
@@ -280,20 +281,17 @@ describe('the defect class of the cited source', () => {
     const { kind, ...submitted } = CONVICTS
     assert.ok(kind === 'submitted' && 'args' in submitted)
     const convicts = submitted.args as object
-    const labels = [
-      ...(['EXPLICIT_RESTRICTION_VIOLATED', 'INTENTIONALLY_OPEN_OR_UNSPECIFIED'] as const),
-      'INSUFFICIENT_EVIDENCE' as const,
-    ] as const
     const classOf = (over: object) => {
       const args = { ...convicts, ...over }
-      const decoded = decodeSubmitVerdict(args, offerOf(labels))
+      const decoded = decodeSubmitVerdict(args, offerOf(VERDICT_CONFIDENCES))
       assert.ok(decoded.kind === 'parsed', JSON.stringify(decoded))
       return decoded.reply.citedDefectClass
     }
     assert.equal(classOf(INJECTION), 'sqli')
     for (const citedDefectClass of ['odd_defect', '', 'CWE-89', 7, null, ['sqli']])
       assert.equal(classOf({ citedDefectClass }), undefined, JSON.stringify(citedDefectClass))
-    for (const label of labels.slice(1))
-      assert.equal(classOf({ ...INJECTION, label }), undefined, label)
+    assert.equal(classOf({ ...INJECTION, confidence: 'medium' }), 'sqli')
+    for (const confidence of ['low', 'open'])
+      assert.equal(classOf({ ...INJECTION, confidence }), undefined, confidence)
   })
 })

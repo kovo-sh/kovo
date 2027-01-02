@@ -7,7 +7,6 @@
  *   3. session-open Phase-0 catalog routes are kept beside the live-discovered ones;
  *   4. the recorded count is what the case file shows, never an indexed refusal of an object the probe did not name.
  */
-import { SCRIPTED_SPAN_CLAIMS } from '../scripts/lib/scripted-span-claims.mts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -23,7 +22,6 @@ import { runJudgedPass, type JudgedPassSession } from './helpers/judged-pass.ts'
 import type { AttorneyPort } from '../src/server/verify/policy-corroboration/attorney-runner.ts'
 import { recordWireExchange, type WireExchange } from '../src/server/verify/exchange-recorder.ts'
 import { saveKernelInputSnapshot } from '../src/server/verify/replay/kernel-input-snapshot.ts'
-import { pinRepoIntake } from '../src/server/verify/policy-corroboration/span-attestor.ts'
 import { ORIGIN, strippedSnapshotRow } from './helpers/review-lead-premise-fixture.ts'
 import { realRunStore } from './helpers/real-run-store.ts'
 
@@ -145,7 +143,6 @@ async function judge(
     },
   } as unknown as JudgedPassSession
   const attorney: AttorneyPort = {
-    spanClaims: SCRIPTED_SPAN_CLAIMS,
     argue: brief => {
       cases.push(brief.caseFile)
       return Promise.resolve({ kind: 'no_verdict', detail: 'stub abstains' })

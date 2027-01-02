@@ -17,10 +17,7 @@ import { stageEReadingOf } from '../src/server/verify/leads/stage-e-reading.ts'
 import { projectDefenseCaseFile } from '../src/server/verify/policy-corroboration/case-file.ts'
 import { credentialTakeoverEffectOf } from '../src/server/verify/policy-corroboration/credential-takeover-effect.ts'
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
-import {
-  canonicalSealedEffectKeyOf,
-  sealedEffectAxisOf,
-} from '../src/server/verify/policy-corroboration/sealed-effect-claims.ts'
+import { canonicalSealedEffectKeyOf } from '../src/server/verify/policy-corroboration/sealed-effect-claims.ts'
 import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 import {
   thinWireEffectOf,
@@ -44,13 +41,7 @@ import { tier2CvssOf } from '../src/server/verify/tier2-cvss-facts.ts'
 import { repoPath } from './helpers/branded-seams.ts'
 import { leadWitness, leadWitnessesOf } from './helpers/lead-witness.ts'
 import { ORIGIN } from './helpers/review-lead-premise-fixture.ts'
-import {
-  bothRoles,
-  NO_SOURCE_FACTS,
-  SENSOR_SAW_MUTATION,
-  WIRE_ONLY,
-  WRITE_PREMISE,
-} from './helpers/review-offer.ts'
+import { NO_SOURCE_FACTS, SENSOR_SAW_MUTATION, WIRE_ONLY, WRITE_PREMISE } from './helpers/review-offer.ts'
 
 const [ACTOR, TARGET] = ['member-a', 'member-b']
 const PASSWORD = 'kv-pass-9c41e7d203'
@@ -216,7 +207,6 @@ describe('an attested takeover', () => {
     const intake = intakeOf(snapshot)
     assert.ok(intake.kind === 'review', JSON.stringify(intake))
     assert.deepEqual(intake.case.effect, WITNESS)
-    assert.equal(intake.case.premise.effectPlane, 'state')
     const text = projectDefenseCaseFile(intake.case.doc)
     assert.match(text, /account sign-in with a value the probe wrote/)
     assert.ok(!text.includes(PASSWORD))
@@ -238,7 +228,6 @@ describe('an attested takeover', () => {
     const delta = { kind: 'state_delta', plane: 'db_row', changed: ['x'] } as const
     const other = { ...delta, probeExchangeId: 'write' }
     assert.equal(seriousnessOf({ effect: WITNESS }), seriousnessOf({ effect: other }))
-    assert.equal(sealedEffectAxisOf(WITNESS), 'state')
     // Two kinds of effect on one exchange are two questions.
     assert.notEqual(
       canonicalSealedEffectKeyOf(LEAD, WITNESS, 'none'),
@@ -389,13 +378,11 @@ describe('the verdict', () => {
       ...{ spanId: 's', path: repoPath('src/a.ts'), startLine: 1, endLine: 1, commitSha: 'c' },
       ...{ fileSha256: 'f', spanSha256: 's', text: 't' },
     }
-    const citations = bothRoles({ path: 'src/a.ts', startLine: 1, endLine: 1 })
+    const citations = [{ path: 'src/a.ts', startLine: 1, endLine: 1 }]
     const reply = {
-      ...{ violationCase: 'v', steelmanDefense: 's', platformGlobalAuthority: 'none' },
-      ...{ executedBranchData: 'tenant_private_or_state_change', restrictionBasis, citations },
-      executedBranchPolicy: 'restricted_or_bypassed',
-      requirementBasis: 'executable_production_code',
-      label: 'EXPLICIT_RESTRICTION_VIOLATED',
+      ...{ reasoning: 'v' },
+      ...{ citations },
+      confidence: 'high',
     } as unknown as Extract<SettleInput['outcome'], { kind: 'replied' }>['reply']
     const settled = settleTier2Assessment({
       ...{ operation: 'op', packetSha256: '', intakeCommitSha: 'c', premise: WRITE_PREMISE },
@@ -403,7 +390,7 @@ describe('the verdict', () => {
       preWriteOwner: { exchangeId: 'x1', references: [], actor: 'is_owner' },
       probeResponse: { kind: 'none' },
       outcome: {
-        ...{ kind: 'replied', reply, spanClaim: { kind: 'consistent' } },
+        ...{ kind: 'replied', reply },
         checks: citations.map(() => ({ kind: 'verified', span, executableText: span.text })),
       },
     })

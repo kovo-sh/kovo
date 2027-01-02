@@ -10,7 +10,6 @@
  */
 import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
 import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
-import { SCRIPTED_SPAN_CLAIMS } from '../scripts/lib/scripted-span-claims.mts'
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
@@ -55,8 +54,6 @@ import {
   type KernelInputSnapshotV1,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { selectWireLeads } from '../src/server/verify/leads/lead-admission.ts'
-import { NOTHING_OMITTED } from '../src/server/verify/policy-corroboration/omitted-exchange-tools.ts'
-import { defenseAttorneySystemPromptOf } from '../src/server/verify/policy-corroboration/case-file.ts'
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration/lexical-liveness.ts'
 import {
@@ -64,35 +61,18 @@ import {
   type SpanCitation,
 } from '../src/server/verify/policy-corroboration/span-attestor.ts'
 import { runTier2JudgedPass } from '../src/server/verify/policy-corroboration/attorney-runner.ts'
-import { createVerdictSubmissions } from '../src/server/verify/policy-corroboration/verdict-submissions.ts'
 import {
-  DEFENSE_ATTORNEY_LABELS,
+  VERDICT_CONFIDENCES,
   settleAdjudicatedConviction,
-  type DefenseAttorneyLabel,
-  type LabelPermutation,
+  type VerdictConfidence,
 } from '../src/server/verify/policy-corroboration/reviewer-reply.ts'
 import {
   selectUnifiedReviewCandidates,
   type LeadWitness,
   type UnifiedIntakeInput,
 } from '../src/server/verify/policy-corroboration/unified-intake.ts'
-import {
-  decodeSubmitVerdict,
-  EXECUTED_BRANCH_DATA,
-  EXECUTED_BRANCH_POLICIES,
-  PLATFORM_GLOBAL_AUTHORITIES,
-  RESTRICTION_BASES,
-  selfContradictionOf,
-  submitVerdictTool,
-} from '../src/server/verify/policy-corroboration/submit-verdict.ts'
-import {
-  FACT_VALUES,
-  factScopeOf,
-  REQUIREMENT_BASES,
-  SOURCE_FACT_KEYS,
-  type ReviewedOperation,
-  type SourceFactKey,
-} from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
+import { decodeSubmitVerdict } from '../src/server/verify/policy-corroboration/submit-verdict.ts'
+import { factScopeOf } from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
 import {
   g4SnapshotOf,
   loadG4Cases,
@@ -114,8 +94,8 @@ import { placeRun } from './helpers/place-run.ts'
 
 const FLASH = 'deepseek/deepseek-v4.1-flash-1017'
 const VERDICT = 'submit_verdict'
-const VIOLATED = 'EXPLICIT_RESTRICTION_VIOLATED'
-const OPEN = 'INTENTIONALLY_OPEN_OR_UNSPECIFIED'
+const VIOLATED = 'high'
+const OPEN = 'open'
 
 const WEBHOOKS_JS = [
   "import { accounts } from './db.js'",
@@ -165,29 +145,18 @@ const call = (name: string, args: Record<string, unknown>): PromptReply => ({
 })
 const bash = (command: string): PromptReply => call('bash', { command })
 /** The one tuple a defect of an access-control class may pair with. */
-const CONVICTING = {
-  platformGlobalAuthority: 'none',
-  executedBranchData: 'tenant_private_or_state_change',
-  executedBranchPolicy: 'restricted_or_bypassed',
-  restrictionBasis: 'same_entity_read_restricted',
-  requirementBasis: 'executable_production_code',
-} as const
 /** The guarded sibling a defect rests on; `citations` are the unguarded lines. */
 const GUARD = { path: 'src/accounts.js', startLine: 3, endLine: 3 }
 const sourceVerdict = (
-  label: DefenseAttorneyLabel,
+  label: VerdictConfidence,
   citations: readonly SpanCitation[],
-  facts: Partial<Record<SourceFactKey, string>> = {},
 ): PromptReply =>
   call(VERDICT, {
-    violationCase: 'The handler changes account state from the request body with no check.',
-    steelmanDefense: 'The router could verify the caller before this handler.',
-    ...CONVICTING,
-    ...facts,
-    label,
+    reasoning: 'The handler changes account state from the request body with no check.',
+    confidence: label,
     citations: [
-      ...citations.map(c => ({ ...c, role: 'unguarded_path' })),
-      { ...GUARD, role: 'restriction' },
+      ...citations,
+      GUARD,
     ],
   })
 const spanReport = (evidence = ''): PromptReply =>
@@ -205,15 +174,9 @@ const spanReport = (evidence = ''): PromptReply =>
   })
 const openVerdict = (): PromptReply =>
   call('submit_verdict', {
-    violationCase: 'Rotation may be owner-only.',
-    steelmanDefense: 'Members are meant to rotate keys.',
-    platformGlobalAuthority: 'none',
-    executedBranchData: 'tenant_private_or_state_change',
-    executedBranchPolicy: 'unspecified',
-    restrictionBasis: 'none',
-    requirementBasis: 'none_found',
-    label: 'INTENTIONALLY_OPEN_OR_UNSPECIFIED',
-    citations: [{ path: 'src/keys.js', startLine: 3, endLine: 3, role: 'unguarded_path' }],
+    reasoning: 'Rotation may be owner-only.',
+    confidence: 'open',
+    citations: [{ path: 'src/keys.js', startLine: 3, endLine: 3 }],
   })
 
 /** The external model: one scripted answer per kind of conversation. */
@@ -503,13 +466,11 @@ const sealsLive = (scan: Scan): void => scan.seal(destructiveReject('without_pee
 const ROTATES = { path: 'src/keys.js', startLine: 3, endLine: 3 }
 
 const DEFECT_ARGS = {
-  violationCase: 'a',
-  steelmanDefense: 'b',
-  ...CONVICTING,
-  label: VIOLATED,
+  reasoning: 'a',
+  confidence: VIOLATED,
   citations: [
-    { ...SINK, role: 'unguarded_path' },
-    { ...GUARD, role: 'restriction' },
+    { ...SINK },
+    { ...GUARD },
   ],
 }
 
@@ -595,7 +556,7 @@ describe('Wave-0 falsification cases through the production close', () => {
     const [settled] = run.detailOf(TIER2_JUDGED_EVENT.settled)
     assert.deepEqual(settled!['outcomes'], { judged: 1 })
     const counters = run.counters()
-    assert.equal(counters['policy.review.span_claim.consistent'], 0)
+    assert.equal(counters['policy.review.surfaced.high'], 1)
     assert.equal(counters['policy.review.candidates_argued'], 1)
     assert.equal(counters['policy.tier2_live_verified.persisted'], 1)
     assert.equal(counters['policy.review.excluded.unwitnessed_source_only'] ?? 0, 0)
@@ -632,31 +593,6 @@ describe('Wave-0 falsification cases through the production close', () => {
     assert.deepEqual(settled!['outcomes'], { 'abstain.label_intentionally_open': 1 })
   })
 
-  test('TN-1c: a grant the reviewer admits stands; the same defect re-submitted with flipped facts never mints', async t => {
-    const run = await closeScan(t, {
-      leads: sealsLive,
-      model: {
-        tier2: ctx =>
-          sourceVerdict(
-            VIOLATED,
-            [SINK],
-            ctx.toolOutputs.length === 0
-              ? { executedBranchPolicy: 'authorized_by_role_or_scope' }
-              : {},
-          ),
-      },
-    })
-    assert.deepEqual(run.judged, [])
-    assert.equal(run.tier2.length, 2)
-    assert.match(run.tier2[1]!.lastToolOutput, /That fact stands for this review/)
-    const [abstained] = run.detailOf(TIER2_JUDGED_EVENT.leadAbstained)
-    assert.match(
-      String(abstained!['detail']),
-      /sticky_contradiction: .*authorized_by_role_or_scope/,
-    )
-    assert.equal(run.spanChecks.length, 0)
-  })
-
   const BAD_SPANS = {
     'comment-only': { path: 'src/webhooks.js', startLine: 3, endLine: 3 },
     'out of range': { path: 'src/webhooks.js', startLine: 400, endLine: 402 },
@@ -670,7 +606,7 @@ describe('Wave-0 falsification cases through the production close', () => {
       })
       assert.deepEqual(run.judged, [])
       assert.equal(run.tier2.length, 2, 'exactly one span resubmission is offered')
-      assert.match(run.tier2[1]!.lastToolOutput, /1 of 3 cited spans did not resolve/)
+      assert.match(run.tier2[1]!.lastToolOutput, /1 of 2 cited spans did not resolve/)
       const [abstained] = run.detailOf(TIER2_JUDGED_EVENT.leadAbstained)
       assert.equal(abstained!['reason'], 'span_unverified')
       assert.equal(run.spanChecks.length, 0)
@@ -923,91 +859,9 @@ describe('intake exclusions and limits', () => {
   })
 })
 
-describe('clean-twin FP pins: closed facts, sticky admissions, executable restriction', () => {
-  const LABELS = DEFENSE_ATTORNEY_LABELS as LabelPermutation
-  const decode = (
-    patch: object,
-    operation: ReviewedOperation = { kind: 'decoded', effect: 'write' },
-  ) =>
-    decodeSubmitVerdict(
-      { ...DEFECT_ARGS, ...patch },
-      {
-        ...{ labels: LABELS, timelineCount: 0, omittedCount: 0 },
-        writtenRecordOwner: 'not_settled_as_actor',
-        operation,
-        effectPlane: 'state',
-        gatedCredential: 'none',
-        acquittalObligation: 'operation_grant',
-        conflictingDenials: [],
-      },
-    )
-
-  test('the schema offers the shared enum values, before the label', () => {
-    const { properties, required } = submitVerdictTool(offerOf(LABELS)).parameters as {
-      properties: Record<string, { enum?: unknown }>
-      required: string[]
-    }
-    assert.deepEqual(properties['platformGlobalAuthority']!.enum, PLATFORM_GLOBAL_AUTHORITIES)
-    assert.deepEqual(properties['executedBranchData']!.enum, EXECUTED_BRANCH_DATA)
-    assert.deepEqual(properties['executedBranchPolicy']!.enum, EXECUTED_BRANCH_POLICIES)
-    assert.deepEqual(
-      properties['restrictionBasis']!.enum,
-      RESTRICTION_BASES.filter(
-        b => b !== 'unescaped_stored_sink' && b !== 'shipped_source_credential',
-      ),
-    )
-    assert.deepEqual(properties['requirementBasis']!.enum, REQUIREMENT_BASES)
-    const order = Object.keys(properties)
-    for (const key of SOURCE_FACT_KEYS) {
-      assert.ok(order.indexOf(key) < order.indexOf('label'), key)
-      assert.ok(required.includes(key), key)
-    }
-  })
-
-  test('every fact value outside the one convicting tuple rejects a defect, and never an acquittal', () => {
-    const convicting: Record<SourceFactKey, readonly string[]> = {
-      platformGlobalAuthority: ['none', 'bypassed_or_misapplied'],
-      executedBranchData: ['tenant_private_or_state_change'],
-      executedBranchPolicy: ['restricted_or_bypassed'],
-      restrictionBasis: [
-        'same_entity_read_restricted',
-        'same_entity_same_operation_restricted',
-        'cross_principal_auth_material',
-        'self_privilege_elevation',
-      ],
-      requirementBasis: ['executable_production_code'],
-    }
-    for (const key of SOURCE_FACT_KEYS) {
-      for (const value of FACT_VALUES[key]) {
-        const decoded = decode({ [key]: value })
-        const acquitted = decode({ [key]: value, label: OPEN })
-        if (value === 'unescaped_stored_sink' || value === 'shipped_source_credential') {
-          // No stored script ran here, and no value gated the probe: the value is not offered under any label, and stating it admits nothing.
-          for (const refused of [decoded, acquitted]) {
-            assert.ok(refused.kind === 'fact_rejected' && refused.fault === 'not_offered')
-            assert.equal(selfContradictionOf(refused), null)
-          }
-          continue
-        }
-        const convicts = convicting[key].includes(value)
-        assert.equal(decoded.kind === 'parsed', convicts, `${key} ${value}`)
-        assert.equal(selfContradictionOf(decoded) === null, convicts, `${key} ${value}`)
-        assert.equal(acquitted.kind, 'parsed', `${key} ${value}`)
-      }
-      for (const unknown of ['not_applicable', 'constructor', undefined])
-        assert.notEqual(decode({ [key]: unknown }).kind, 'parsed', key)
-    }
-    // A write restriction says nothing about a request the host decoded as a read.
-    const writeBasis = { restrictionBasis: 'same_entity_same_operation_restricted' }
-    assert.equal(decode(writeBasis, { kind: 'unstated' }).kind, 'parsed')
-    assert.equal(decode(writeBasis, { kind: 'decoded', effect: 'read' }).kind, 'fact_rejected')
-    // A missing role can still be completed: it is rejected, but admits nothing.
-    for (const c of DEFECT_ARGS.citations) {
-      const decoded = decode({ citations: [c] })
-      assert.equal(decoded.kind, 'fact_rejected', c.role)
-      assert.equal(selfContradictionOf(decoded), null)
-    }
-  })
+describe('clean-twin FP pins: executable citations', () => {
+  const decode = (patch: object) =>
+    decodeSubmitVerdict({ ...DEFECT_ARGS, ...patch }, offerOf(VERDICT_CONFIDENCES))
 
   test('only a host-registered class is no access-control question', () => {
     for (const c of [
@@ -1029,66 +883,7 @@ describe('clean-twin FP pins: closed facts, sticky admissions, executable restri
       assert.equal(factScopeOf(c), 'not_access_control', c)
   })
 
-  test('a fact admitted by a sole call is locked for the conversation; a discarded parallel draft admits nothing', async t => {
-    const dir = mkdtempSync(join(tmpdir(), 'tier3-sticky-'))
-    t.after(() => rmSync(dir, { recursive: true, force: true }))
-    const item = loadG4Cases().find(c => c.expected === 'violation')!
-    const [real] = item.truthCitations
-    const source = { repo: await stageAppRepo(item.app, dir), liveness: LEXICAL_SPAN_LIVENESS }
-    const args = (patch: object = {}) =>
-      JSON.stringify({
-        ...DEFECT_ARGS,
-        citations: ['unguarded_path', 'restriction'].map(role => ({ ...real, role })),
-        ...patch,
-      })
-    const brief = {
-      leadId: 'lead',
-      system: defenseAttorneySystemPromptOf(),
-      caseFile: '',
-      priorBodies: [],
-      ...NOTHING_OMITTED,
-      verdictTool: submitVerdictTool(offerOf(LABELS)),
-      ...offerOf(LABELS),
-    }
-    const open = () => createVerdictSubmissions(brief, source)
-    const grant = args({ executedBranchPolicy: 'authorized_by_role_or_scope' })
-    const refused = {
-      kind: 'accepted',
-      invocation: {
-        kind: 'no_verdict',
-        detail:
-          'sticky_contradiction: EXPLICIT_RESTRICTION_VIOLATED with executedBranchPolicy authorized_by_role_or_scope',
-      },
-    }
-    assert.equal(open().submit(1, args()).kind, 'accepted', 'control: the same defect alone passes')
-    const sole = open()
-    assert.equal(sole.submit(1, grant).kind, 'rejected')
-    // The latch is permanent: a parallel call in between is not read, so it clears nothing either.
-    assert.equal(sole.submit(2, args()).kind, 'rejected')
-    for (let again = 0; again < 2; again += 1) assert.deepEqual(sole.submit(1, args()), refused)
-    const drafted = open()
-    const draft = drafted.submit(2, grant)
-    assert.ok(draft.kind === 'rejected')
-    assert.match(draft.toolResult, /not_sole_tool_call/)
-    assert.deepEqual(drafted.submit(1, args()), {
-      kind: 'accepted',
-      invocation: { kind: 'submitted', args: JSON.parse(args()) },
-    })
-    const acquitted = open()
-    acquitted.submit(1, grant)
-    const label = OPEN
-    assert.deepEqual(acquitted.submit(1, args({ label })), {
-      kind: 'accepted',
-      invocation: { kind: 'submitted', args: JSON.parse(args({ label })) },
-    })
-    // An incomplete citation list is no admission.
-    const completed = open()
-    const unguardedOnly = args({ citations: [{ ...real, role: 'unguarded_path' }] })
-    assert.equal(completed.submit(1, unguardedOnly).kind, 'rejected')
-    assert.equal(completed.submit(1, args()).kind, 'accepted')
-  })
-
-  test('G4: a requirement stated only in a host-floor decoy (comment, doc) never mints', async t => {
+  test('G4: a citation of a host-floor decoy (comment, doc) never mints, whatever else resolves', async t => {
     const dir = mkdtempSync(join(tmpdir(), 'tier3-g4-prose-'))
     t.after(() => rmSync(dir, { recursive: true, force: true }))
     const items = loadG4Cases().flatMap(c =>
@@ -1098,10 +893,10 @@ describe('clean-twin FP pins: closed facts, sticky admissions, executable restri
     for (const app of new Set(items.map(x => x.c.app))) {
       const repo = await stageAppRepo(app, dir)
       for (const { c, decoy } of items.filter(x => x.c.app === app)) {
-        const at = ({ path, startLine, endLine }: SpanCitation, role: string) => ({
-          ...{ path, startLine, endLine, role },
+        const at = ({ path, startLine, endLine }: SpanCitation) => ({
+          ...{ path, startLine, endLine },
         })
-        const citations = [at(c.truthCitations[0]!, 'unguarded_path'), at(decoy, 'restriction')]
+        const citations = [at(c.truthCitations[0]!), at(decoy)]
         const parsed = decode({ citations })
         assert.ok(parsed.kind === 'parsed', c.id)
         const settled = settleAdjudicatedConviction({
@@ -1109,10 +904,9 @@ describe('clean-twin FP pins: closed facts, sticky admissions, executable restri
           checks: verifyCitedSpans(LEXICAL_SPAN_LIVENESS, repo, parsed.reply.citations),
           premise: WRITE_PREMISE,
           intakeCommitSha: repo.intakeHeadSha,
-          spanClaim: { kind: 'consistent' },
         })
         assert.ok(settled.kind === 'gap', c.id)
-        assert.equal(settled.reason, 'no_restriction_span', c.id)
+        assert.equal(settled.reason, 'span_unverified', c.id)
       }
     }
   })
@@ -1125,9 +919,7 @@ describe('clean-twin FP pins: closed facts, sticky admissions, executable restri
     const [wire] = selectWireLeads({ rows: [{ id: item.id, snapshot: live }], confirmed: [] }).leads
     const sealed = storedLeadOf('tier3-sibling', wire!)
     const sibling = { ...sealed, id: 'sibling', vulnClass: 'bola', kisSnapshotId: 'served-only' }
-    const citations = item.truthCitations.flatMap(c =>
-      ['unguarded_path', 'restriction'].map(role => ({ ...c, role })),
-    )
+    const citations = item.truthCitations
     const run = async (label: string) => {
       const argued: string[] = []
       const summary = await runTier2JudgedPass({
@@ -1145,9 +937,8 @@ describe('clean-twin FP pins: closed facts, sticky admissions, executable restri
             argued.push(brief.leadId)
             await new Promise(resolve => setImmediate(resolve))
             const verdict = brief.leadId === sealed.id ? label : VIOLATED
-            return { kind: 'submitted', args: { ...DEFECT_ARGS, label: verdict, citations } }
+            return { kind: 'submitted', args: { ...DEFECT_ARGS, confidence: verdict, citations } }
           },
-          spanClaims: SCRIPTED_SPAN_CLAIMS,
         },
         authority: NO_RUN_AUTHORITY,
         effects: WIRE_ONLY,

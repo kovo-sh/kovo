@@ -14,40 +14,24 @@ import { join } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
 import { TIER2_JUDGED_EVENT } from '../src/server/orchestration/run-session-judged.ts'
 import { projectReposDir } from '../src/server/remediation/github-repo-sync-api.ts'
-import { defenseAttorneySystemPromptOf } from '../src/server/verify/policy-corroboration/case-file.ts'
-import {
-  decodeSubmitVerdict,
-  submitVerdictTool,
-} from '../src/server/verify/policy-corroboration/submit-verdict.ts'
+import { decodeSubmitVerdict } from '../src/server/verify/policy-corroboration/submit-verdict.ts'
 import type { ThinWireSettlement } from '../src/server/verify/policy-corroboration/thin-wire-effect.ts'
-import {
-  ADJUDICATION_FACT_SPECS,
-  CONVICTING_BASES_TEXT,
-  type ReviewPremise,
-} from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
+import { type ReviewPremise } from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
 import {
   settleTier2Assessment,
-  type LabelPermutation,
+  type ConfidenceOrder,
   type SettleInput,
 } from '../src/server/verify/policy-corroboration/verdict.ts'
 import type { KernelInputSnapshotV1 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { repoPath } from './helpers/branded-seams.ts'
 import { closeScan, stripped } from './helpers/close-scan.ts'
 import { close, scripted, verdict } from './helpers/post-loop-close.ts'
-import {
-  SERVED_RECORD,
-  bothRoles,
-  LIVE_EFFECT,
-  offerOf,
-  WRITE_PREMISE,
-} from './helpers/review-offer.ts'
+import { SERVED_RECORD, LIVE_EFFECT, offerOf, WRITE_PREMISE } from './helpers/review-offer.ts'
 import { kx } from './helpers/review-lead-premise-fixture.ts'
-
-const BASIS = 'cross_principal_auth_material'
-const LABELS: LabelPermutation = [
-  'EXPLICIT_RESTRICTION_VIOLATED',
-  'INTENTIONALLY_OPEN_OR_UNSPECIFIED',
-  'INSUFFICIENT_EVIDENCE',
+const LABELS: ConfidenceOrder = [
+  'high',
+  'open',
+  'low', 'medium',
 ]
 const READ_PREMISE: ReviewPremise = {
   ...WRITE_PREMISE,
@@ -59,15 +43,9 @@ const CHANGED: ThinWireSettlement = {
   bearing: 'wire_only',
 }
 const CONVICTION = {
-  violationCase: 'The handler checks nothing, and the sign-in code accepts the value it touches.',
-  steelmanDefense: 'No sibling handler guards this entity.',
-  platformGlobalAuthority: 'none',
-  executedBranchData: 'tenant_private_or_state_change',
-  executedBranchPolicy: 'restricted_or_bypassed',
-  restrictionBasis: BASIS,
-  requirementBasis: 'executable_production_code',
-  label: 'EXPLICIT_RESTRICTION_VIOLATED',
-  citations: bothRoles({ path: 'src/a.ts', startLine: 1, endLine: 1 }),
+  reasoning: 'The handler checks nothing, and the sign-in code accepts the value it touches.',
+  confidence: 'high',
+  citations: [{ path: 'src/a.ts', startLine: 1, endLine: 1 }],
 }
 
 interface Case {
@@ -99,7 +77,6 @@ function settledOf({ args, premise = READ_PREMISE, thinWire, owner }: Case): str
         span,
         executableText: span.text,
       })),
-      spanClaim: { kind: 'not_asked', detail: 'convicted' },
     },
   })
   return settled.tier === 'judged' ? 'judged' : settled.reason
@@ -110,7 +87,7 @@ describe('1. the decoder and the mint', () => {
     const reads = ['a password hash', 'an API secret', 'a session token', 'a second-factor secret']
     for (const what of reads)
       assert.equal(
-        settledOf({ args: { violationCase: `The read serves ${what} of another account.` } }),
+        settledOf({ args: { reasoning: `The read serves ${what} of another account.` } }),
         'judged',
         what,
       )
@@ -144,13 +121,13 @@ describe('1. the decoder and the mint', () => {
   test('CLEAN: an administrator whose role check the branch runs', () => {
     assert.equal(
       settledOf({
-        args: { executedBranchPolicy: 'authorized_by_role_or_scope' },
+        args: {},
         premise: WRITE_PREMISE,
       }),
       'restriction_contradicts_role_or_scope_grant',
     )
     assert.equal(
-      settledOf({ args: { platformGlobalAuthority: 'checked_and_held' }, premise: WRITE_PREMISE }),
+      settledOf({ args: {}, premise: WRITE_PREMISE }),
       'restriction_contradicts_platform_global_authority',
     )
   })
@@ -158,12 +135,12 @@ describe('1. the decoder and the mint', () => {
   test('CLEAN: an ordinary record with no guarded sibling, and authority no executable code establishes', () => {
     for (const restrictionBasis of ['none', 'different_entity_only'])
       assert.equal(
-        settledOf({ args: { restrictionBasis } }),
+        settledOf({ args: {} }),
         'restriction_contradicts_restriction_basis',
       )
     for (const requirementBasis of ['non_executable_text_only', 'none_found'])
       assert.equal(
-        settledOf({ args: { requirementBasis } }),
+        settledOf({ args: {} }),
         'restriction_contradicts_requirement_basis',
       )
     const [unguarded] = CONVICTION.citations
@@ -218,10 +195,10 @@ async function closedOver(t: TestContext, owner: string) {
   const identity = ['-c', 'user.email=qa@kovo.test', '-c', 'user.name=qa']
   execFileSync('git', ['-C', repo, ...identity, 'commit', '-qam', 'keys'], { stdio: 'ignore' })
   s.seal(changesKeyOf(owner))
-  const cite = (line: number, role: string) => ({
-    ...{ path: 'src/keys.js', startLine: line, endLine: line, role },
+  const cite = (line: number) => ({
+    ...{ path: 'src/keys.js', startLine: line, endLine: line },
   })
-  const citations = [cite(1, 'unguarded_path'), cite(2, 'restriction')]
+  const citations = [cite(1), cite(2)]
   await close(
     s,
     scripted(async () => verdict({ ...CONVICTION, citations })),
@@ -237,19 +214,4 @@ describe('2. the real run close', () => {
   test("CLEAN: the actor's own key abstains", async t => {
     assert.deepEqual(await closedOver(t, MEMBER), { 'abstain.actor_owns_record': 1 })
   })
-})
-
-test('3. every text names the convicting bases of the one table', () => {
-  const flat = (text: string): string => text.replace(/\s+/g, ' ')
-  const system = flat(defenseAttorneySystemPromptOf())
-  const tool = submitVerdictTool(offerOf(LABELS)).description
-  for (const text of [system, tool])
-    assert.ok(text.includes(`restrictionBasis other than ${CONVICTING_BASES_TEXT}, and`))
-  for (const [basis, { convicts, means }] of Object.entries(
-    ADJUDICATION_FACT_SPECS.restrictionBasis.values,
-  )) {
-    assert.equal(CONVICTING_BASES_TEXT.includes(basis), convicts !== 'never', basis)
-    assert.ok(system.includes(`${basis} (${flat(means)})`), basis)
-  }
-  assert.ok(system.includes("[redacted] in the case file is the host's own mark"))
 })

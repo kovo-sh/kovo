@@ -222,7 +222,6 @@ describe('a default credential in a committed configuration file', () => {
     assert.ok(credential)
     const gapOn = (path: string): string | null =>
       shippedCredentialGapOf(
-        { restrictionBasis: 'shipped_source_credential' },
         verifyCitedSpans(LEXICAL_SPAN_LIVENESS, repo, [{ path, startLine: 1, endLine: 2 }]),
         credential,
       )

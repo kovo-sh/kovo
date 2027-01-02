@@ -16,41 +16,32 @@ import {
   caseRouteOf,
   sameResourceSiblingsOf,
 } from '../src/server/verify/policy-corroboration/sibling-policy-reopen.ts'
-import {
-  decodeSubmitVerdict,
-  submitVerdictRejectionText,
-  type SubmitVerdictRejection,
-} from '../src/server/verify/policy-corroboration/submit-verdict.ts'
+import { decodeSubmitVerdict, submitVerdictRejectionText } from '../src/server/verify/policy-corroboration/submit-verdict.ts'
 import type { LiveEffectWitness } from '../src/server/verify/policy-corroboration/thin-wire-effect.ts'
 import {
-  DEFENSE_ATTORNEY_LABELS,
+  VERDICT_CONFIDENCES,
   settleTier2Assessment,
-  type LabelPermutation,
+  type ConfidenceOrder,
   type SettleInput,
 } from '../src/server/verify/policy-corroboration/verdict.ts'
 import type { ReviewPremise } from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
-import { bothRoles, LIVE_EFFECT, offerOf, WRITE_PREMISE } from './helpers/review-offer.ts'
+import { LIVE_EFFECT, offerOf, WRITE_PREMISE } from './helpers/review-offer.ts'
 
-const LABELS = DEFENSE_ATTORNEY_LABELS as LabelPermutation
+const LABELS = VERDICT_CONFIDENCES as ConfidenceOrder
 const READ_PREMISE: ReviewPremise = {
   ...WRITE_PREMISE,
   operation: { kind: 'decoded', effect: 'read' },
 }
-const SAME_OPERATION = 'same_entity_same_operation_restricted'
-const READ_SCOPE = 'same_entity_read_restricted'
 const CITE = { path: 'src/items.ts', startLine: 1, endLine: 2 }
 const ARGS = {
-  violationCase: 'The sibling checks the role; this handler does not.',
-  steelmanDefense: 'It may be meant for every member.',
-  platformGlobalAuthority: 'none',
-  executedBranchData: 'tenant_private_or_state_change',
-  executedBranchPolicy: 'restricted_or_bypassed',
-  restrictionBasis: READ_SCOPE,
-  requirementBasis: 'executable_production_code',
-  label: 'EXPLICIT_RESTRICTION_VIOLATED',
-  citations: bothRoles(CITE),
+  reasoning: 'The sibling checks the role; this handler does not.',
+  confidence: 'high',
+  citations: [CITE],
 }
 const SOURCE = 'res.json({ callbackUrl: hook.callbackUrl })\nitem.assign(req.body)'
+const CHANGED: LiveEffectWitness = {
+  ...{ kind: 'state_delta', probeExchangeId: 'p', plane: 'http_readback', changed: ['role'] },
+}
 const OWNED = { exchangeId: 'x1', references: [], actor: 'is_owner' } as const
 
 const settle = ({
@@ -80,7 +71,6 @@ const settle = ({
       kind: 'replied',
       reply: parse.reply,
       checks: ARGS.citations.map(() => ({ kind: 'verified', span, executableText: source })),
-      spanClaim: { kind: 'not_asked', detail: 'convicted' },
     },
   })
 }
@@ -117,7 +107,7 @@ describe('1. a read convicts only on the data it disclosed', () => {
 
   test('TP: a write, and a GET whose harm the host saw on the wire, owe no such evidence', () => {
     assert.equal(
-      reasonOf(settle({ premise: WRITE_PREMISE, args: { restrictionBasis: SAME_OPERATION } })),
+      reasonOf(settle({ premise: WRITE_PREMISE, args: {} })),
       'judged',
     )
     const owed = (kind: LiveEffectWitness['kind'], premise = READ_PREMISE) =>
@@ -139,7 +129,6 @@ describe("2. a write to the actor's own record names its defect", () => {
       premise: WRITE_PREMISE,
       owner: OWNED,
       args: {
-        restrictionBasis: SAME_OPERATION,
         ...(citedDefectClass === undefined ? {} : { citedDefectClass }),
       },
     })
@@ -175,7 +164,7 @@ describe("2. a write to the actor's own record names its defect", () => {
           settle({
             premise: WRITE_PREMISE,
             owner: { ...OWNED, actor },
-            args: { restrictionBasis: SAME_OPERATION },
+            args: {},
           }),
         ),
         'judged',
@@ -184,17 +173,17 @@ describe("2. a write to the actor's own record names its defect", () => {
   })
 
   test('the reviewer is told while it can still answer, and only for such a write', () => {
-    const offer = { ...offerOf(LABELS), writtenRecordOwner: writtenRecordOwnerOf(OWNED) }
-    const call = { ...ARGS, restrictionBasis: SAME_OPERATION }
+    const offer = { ...offerOf(LABELS), writtenRecordOwner: writtenRecordOwnerOf(OWNED, CHANGED) }
+    const call = { ...ARGS }
     for (const stated of [{}, { citedDefectClass: 'bola' }, { citedDefectClass: 'odd_defect' }]) {
       const parse = decodeSubmitVerdict({ ...call, ...stated }, offer)
-      assert.ok(parse.kind === 'fact_rejected' && parse.fault === 'missing_defect_class')
-      const text = submitVerdictRejectionText(parse as SubmitVerdictRejection, offer)
+      assert.ok(parse.kind === 'malformed' && parse.reason === 'own_record_defect_unstated')
+      const text = submitVerdictRejectionText(parse, offer)
       assert.match(text, /citedDefectClass/)
     }
     const kindOf = (args: object, over = offer) => decodeSubmitVerdict(args, over).kind
     assert.equal(kindOf({ ...call, citedDefectClass: 'mass_assignment' }), 'parsed')
-    assert.equal(kindOf({ ...call, label: 'INSUFFICIENT_EVIDENCE' }), 'parsed')
+    assert.equal(kindOf({ ...call, confidence: 'low' }), 'parsed')
     assert.equal(kindOf(call, offerOf(LABELS) as typeof offer), 'parsed')
   })
 })

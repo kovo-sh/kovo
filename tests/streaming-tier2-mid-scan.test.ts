@@ -62,7 +62,7 @@ const DONE: LiveRunSessionClose = {
   sweep: null,
 }
 const EDGES = { backend: backendOf(() => ''), profiles: [] }
-const ACQUITS = verdict({ citations: [cite(1, 'unguarded_path')] })
+const ACQUITS = verdict({ citations: [cite(1)] })
 
 const ROUTES = [
   { method: 'GET', pathTemplate: '/api/orgs/{orgId}/api-keys' },
@@ -456,7 +456,7 @@ describe('4. one pass, streamed, at the close or offline', () => {
       assert.equal(others.length, 0)
       const { leads, judged, argued, outcomes, spanClaims, observedDenialCount } = end
       return {
-        ...{ leads, judged, argued, outcomes, spanClaims, observedDenialCount },
+        ...{ leads, judged, argued, outcomes, observedDenialCount },
         rows: rows(s).map(r => [r.operationKey, r.citedSpans.map(c => [c.path, c.startLine])]),
       }
     }

@@ -1,10 +1,4 @@
-/**
- * A host error of a review (a thrown sandbox, provider or budget fault) settles `faulted.lead_fault`, never an abstain the
- * model gave; a conviction never asks the span-claim check, and what that check reads always holds the probe. Its own fault is
- * `1-span-claim-probe-size-and-fault.test.ts`.
- */
-import { UNWATCHED_FACT_CHECK } from '../src/server/observability/post-loop-verdict-records.ts'
-import { SCRIPTED_SPAN_CLAIMS } from '../scripts/lib/scripted-span-claims.mts'
+
 import { defenseCaseDocOf } from '../src/server/verify/policy-corroboration/case-file.ts'
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
 import { disclaimerInputOf } from './helpers/disclaimer-review.ts'
@@ -29,7 +23,6 @@ import {
 } from '../src/server/verify/policy-corroboration/policy-disclaimer-check.ts'
 import {
   spanClaimProbeOf,
-  type SpanClaimCheckInput,
   type SpanClaimReview,
 } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
@@ -38,7 +31,7 @@ import {
   loadG4Cases,
   stageAppRepo,
 } from './fixtures/c111-open-by-design/g4-corpus.mts'
-import { bothRoles, NO_SOURCE_FACTS, WIRE_ONLY } from './helpers/review-offer.ts'
+import { NO_SOURCE_FACTS, WIRE_ONLY } from './helpers/review-offer.ts'
 
 const SCRATCH = mkdtempSync(join(tmpdir(), 'kovo-w2-02-'))
 after(() => rmSync(SCRATCH, { recursive: true, force: true }))
@@ -52,26 +45,19 @@ const lead = storedLeadOf(
 )
 
 const CONVICTION = {
-  violationCase: 'A same-entity read restricts this actor class; this handler serves it anyway.',
-  steelmanDefense: 'The read may be intended, but no grant matches it.',
-  platformGlobalAuthority: 'none',
-  executedBranchData: 'tenant_private_or_state_change',
-  executedBranchPolicy: 'restricted_or_bypassed',
-  restrictionBasis: 'same_entity_read_restricted',
-  requirementBasis: 'executable_production_code',
-  label: 'EXPLICIT_RESTRICTION_VIOLATED',
-  citations: item.truthCitations.flatMap(bothRoles),
+  reasoning: 'A same-entity read restricts this actor class; this handler serves it anyway.',
+  confidence: 'high',
+  citations: item.truthCitations,
 } as const
 
 const submits: AttorneyPort['argue'] = async () => ({ kind: 'submitted', args: CONVICTION })
 
-/** One production pass over that case: its summary, what the span-claim check read, and the persisted verdicts. */
+/** One production pass over that case: its summary, and the persisted verdicts. */
 async function passOf(
   argue: AttorneyPort['argue'],
   signal: AbortSignal = new AbortController().signal,
   patch: Partial<Pick<Tier2JudgedPass, 'snapshotOf'>> = {},
 ) {
-  const checked: SpanClaimCheckInput[] = []
   const persisted: string[] = []
   const abstained: string[] = []
   const summary = await runTier2JudgedPass({
@@ -87,18 +73,12 @@ async function passOf(
     onAbstain: o => void abstained.push(o.kind),
     attorney: {
       argue,
-      spanClaims: {
-        verify: input => {
-          checked.push(input)
-          return SCRIPTED_SPAN_CLAIMS.verify(input, signal, UNWATCHED_FACT_CHECK)
-        },
-      },
     },
     liveness: LEXICAL_SPAN_LIVENESS,
     random: { kind: 'seeded', seed: 7 },
     ...patch,
   })
-  return { summary, checked, persisted, abstained }
+  return { summary, persisted, abstained }
 }
 
 const throws = async (): Promise<never> => {
@@ -114,10 +94,7 @@ describe('HostReviewFault', () => {
       { kind: 'host_fault', stage: 'attorney', detail: 'run budget exhausted' },
     ])
     assert.deepEqual([persisted, abstained], [[], []], 'nothing is settled')
-    assert.deepEqual(summary.spanClaims, {
-      ...{ consistent: 0, contradicted: 0 },
-      ...{ not_established: 0, decode_failed: 0 },
-    })
+    assert.deepEqual(summary.surfaced, { high: 0, medium: 0 })
   })
 
   test('a model that gives no verdict still abstains', async () => {
@@ -132,7 +109,7 @@ describe('HostReviewFault', () => {
   test('a conviction is judged without a check', async () => {
     const convicted = await passOf(submits)
     assert.deepEqual(convicted.persisted, ['judged'], JSON.stringify(convicted.summary.outcomes))
-    assert.deepEqual([convicted.summary.faulted, convicted.checked], [0, []])
+    assert.deepEqual([convicted.summary.faulted, convicted.summary.surfaced], [0, { high: 1, medium: 0 }])
   })
 
   test('a fault the attorney port reports itself settles the same way', async () => {
@@ -182,7 +159,7 @@ describe('the probe of a span-claim check', () => {
     const run = await passOf(submits, undefined, {
       snapshotOf: () => ({ ...live, facts }),
     })
-    assert.deepEqual([run.summary.argued, run.checked, run.persisted], [0, [], []])
+    assert.deepEqual([run.summary.argued, run.persisted], [0, []])
     assert.equal(run.summary.leads, 1, JSON.stringify(run.summary.outcomes))
   })
 

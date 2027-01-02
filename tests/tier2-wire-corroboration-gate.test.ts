@@ -8,22 +8,13 @@
  *   4. a rejection the wire cannot carry further keeps its ordinary `REJECTED` verdict, hint and recipe.
  */
 import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
-import { SCRIPTED_SPAN_CLAIMS } from '../scripts/lib/scripted-span-claims.mts'
 import { repoPath } from './helpers/branded-seams.ts'
 import assert from 'node:assert/strict'
-import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
-import {
-  NOT_ASKED,
-  SERVED_RECORD,
-  bothRoles,
-  LIVE_EFFECT,
-  WIRE_ONLY,
-  NO_SOURCE_FACTS,
-} from './helpers/review-offer.ts'
+import { SERVED_RECORD, LIVE_EFFECT, WIRE_ONLY, NO_SOURCE_FACTS } from './helpers/review-offer.ts'
 import { storedLeadOf } from '../src/server/verify/leads/stored-lead-projection.ts'
 import { ORACLE_REJECT_CODE_REGISTRIES } from '../src/server/verify/leads/reject-codes/registry.ts'
 import {
@@ -32,10 +23,6 @@ import {
 } from '../src/server/engine/coding-swarm/kovo-run-prove-text.ts'
 import { proveDispositionOf } from '../src/server/engine/coding-swarm/prove-rejection-disposition.ts'
 import type { ProofScriptOutcome } from '../src/server/core/ports/kovo-scan-runtime.ts'
-import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
-import type { StoredVerificationLead } from '../src/server/storage/repos/verification-leads.ts'
-import { Store } from '../src/server/store.ts'
-import { runAxisHostOrder } from '../src/server/verify/coding-prove/prove-host-order.ts'
 import { selectWireLeads } from '../src/server/verify/leads/lead-admission.ts'
 import {
   runTier2JudgedPass,
@@ -46,27 +33,20 @@ import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration
 import type { SpanClaimFinding } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import {
   settleTier2Assessment,
-  type DefenseAttorneyReply,
+  type ReviewerReply,
 } from '../src/server/verify/policy-corroboration/verdict.ts'
 import {
   thinWireEffectOf,
   type ThinWireSettlement,
 } from '../src/server/verify/policy-corroboration/thin-wire-effect.ts'
 import { wirePeerDenialsOf } from '../src/server/verify/policy-corroboration/wire-facts.ts'
-import {
-  captureTenancyCanarySnapshot,
-  saveKernelInputSnapshot,
-  type KernelInputSnapshotV1,
-  type KisCanary,
-  type KisFact,
-} from '../src/server/verify/replay/kernel-input-snapshot.ts'
+import { type KernelInputSnapshotV1, type KisCanary, type KisFact } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import {
   g4SnapshotOf,
   loadG4Cases,
   stageAppRepo,
   type G4Case,
 } from './fixtures/c111-open-by-design/g4-corpus.mts'
-import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 import { reviewedAmong } from './helpers/lead-witness.ts'
 import { rankedAbove } from './helpers/wire-dominance.ts'
@@ -200,21 +180,10 @@ test('(1) TP twin: an AuthZ round refused on its shape stays live', () => {
 
 test('settleTier2Assessment: no live effect, no judged verdict, on a fully valid reply', () => {
   const reply = {
-    violationCase: 'v',
-    steelmanDefense: 's',
-    platformGlobalAuthority: 'none' as const,
-    executedBranchData: 'tenant_private_or_state_change' as const,
-    executedBranchPolicy: 'restricted_or_bypassed' as const,
-    restrictionBasis: 'same_entity_read_restricted' as const,
-    requirementBasis: 'executable_production_code' as const,
+    reasoning: 'v',
     effectDataClass: 'metadata' as const,
-    policyDisclaimerCitations: [],
-    addressedDenials: [],
-    acquittalGrant: { kind: 'unstated' } as const,
-    primaryEntity: { kind: 'unstated' } as const,
-    missingFact: null,
-    label: 'EXPLICIT_RESTRICTION_VIOLATED' as const,
-    citations: bothRoles({ path: 'src/a.ts', startLine: 1, endLine: 1 }),
+    confidence: 'high' as const,
+    citations: [{ path: 'src/a.ts', startLine: 1, endLine: 1 }],
   }
   const span = {
     spanId: 'x',
@@ -234,14 +203,10 @@ test('settleTier2Assessment: no live effect, no judged verdict, on a fully valid
       span,
       executableText: span.text,
     })),
-    spanClaim: NOT_ASKED,
   }
   const premise = {
     operation: { kind: 'decoded', effect: 'read' },
-    effectPlane: 'state',
     gatedCredential: 'none',
-    acquittalObligation: 'operation_grant',
-    conflictingDenials: [],
   } as const
   const base = {
     ...{ operation: 'op', packetSha256: '', outcome, premise, intakeCommitSha: 'c' },
@@ -271,7 +236,7 @@ test('settleTier2Assessment: no live effect, no judged verdict, on a fully valid
 
   // The mint re-checks the whole conviction itself, over a live effect: the same conjuncts Tier 3 requires.
   const reasonOf = (over: {
-    readonly reply?: Partial<DefenseAttorneyReply>
+    readonly reply?: Partial<ReviewerReply>
     readonly spanClaim?: SpanClaimFinding
     readonly intakeCommitSha?: string
     readonly effect?: 'read' | 'write'
@@ -281,7 +246,6 @@ test('settleTier2Assessment: no live effect, no judged verdict, on a fully valid
       outcome: {
         ...outcome,
         reply: { ...reply, ...over.reply },
-        spanClaim: over.spanClaim ?? outcome.spanClaim,
       },
       premise: { ...premise, operation: { kind: 'decoded', effect: over.effect ?? 'read' } },
       intakeCommitSha: over.intakeCommitSha ?? 'c',
@@ -289,19 +253,19 @@ test('settleTier2Assessment: no live effect, no judged verdict, on a fully valid
     })
     return settled.tier === 'abstain' ? settled.reason : settled.tier
   }
-  const writeBasis = { restrictionBasis: 'same_entity_same_operation_restricted' } as const
+  const writeBasis = {} as const
   const unguardedOnly = reply.citations.map(c => ({ ...c, role: 'unguarded_path' as const }))
   assert.equal(
-    reasonOf({ reply: { platformGlobalAuthority: 'checked_and_held' } }),
+    reasonOf({ reply: {} }),
     'fact_rejected',
   )
   assert.equal(reasonOf({ reply: writeBasis }), 'fact_rejected')
   assert.equal(reasonOf({ reply: writeBasis, effect: 'write' }), 'judged')
-  assert.equal(reasonOf({ reply: { violationCase: ' ' } }), 'blank_argument')
+  assert.equal(reasonOf({ reply: { reasoning: ' ' } }), 'blank_argument')
   assert.equal(reasonOf({ reply: { citations: unguardedOnly } }), 'no_restriction_span')
   assert.equal(reasonOf({ intakeCommitSha: 'elsewhere' }), 'span_unverified')
   // A conviction owes no second-model check, so what such a check says decides nothing about it.
-  assert.equal(reasonOf({ spanClaim: { kind: 'contradicted', detail: 'd' } }), 'judged')
+  assert.equal(reasonOf({}), 'judged')
 })
 
 // ------------------------------------------------------------------------------------------------
@@ -345,7 +309,6 @@ async function passOf(
     observedDenialsOf: () => [],
     record: () => undefined,
     attorney: {
-      spanClaims: SCRIPTED_SPAN_CLAIMS,
       argue: async brief => {
         calls += 1
         return { kind: 'submitted', args: args(brief) }
@@ -360,15 +323,9 @@ async function passOf(
 }
 
 const conviction = (item: G4Case) => ({
-  violationCase: 'A same-entity read restricts this actor class; the handler serves it anyway.',
-  steelmanDefense: 'The read may be intended, but no grant matches this exchange.',
-  platformGlobalAuthority: 'none',
-  executedBranchData: 'tenant_private_or_state_change',
-  executedBranchPolicy: 'restricted_or_bypassed',
-  restrictionBasis: 'same_entity_read_restricted',
-  requirementBasis: 'executable_production_code',
-  label: 'EXPLICIT_RESTRICTION_VIOLATED',
-  citations: item.truthCitations.flatMap(bothRoles),
+  reasoning: 'A same-entity read restricts this actor class; the handler serves it anyway.',
+  confidence: 'high',
+  citations: item.truthCitations,
 })
 
 test('runner: neither a public object nor a served-only write costs an attorney call', async () => {

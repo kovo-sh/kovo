@@ -8,7 +8,6 @@
  * binder never binds without an LLM turn source, a sandbox backend, or a resolvable attorney profile.
  */
 import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
-import { SCRIPTED_SPAN_CLAIMS } from '../scripts/lib/scripted-span-claims.mts'
 import { brandPhase1AbortSignal } from '../src/server/core/lifecycle/phase-signals.ts'
 import { livePhase2Signal } from './helpers/branded-seams.ts'
 import assert from 'node:assert/strict'
@@ -17,7 +16,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync 
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
-import { bothRoles, offerOf } from './helpers/review-offer.ts'
+import { offerOf } from './helpers/review-offer.ts'
 import { determineExitCodeFromSarif } from '../scripts/lib/cli-exit-code.ts'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { buildTier2AttorneyConfig } from '../src/server/core/config/schema.ts'
@@ -138,21 +137,14 @@ async function fixture(t: TestContext) {
 
 const stub = (citations: readonly SpanCitation[], cases: string[] = []): Tier2AttorneyBinder => {
   const port: AttorneyPort = {
-    spanClaims: SCRIPTED_SPAN_CLAIMS,
     argue: async brief => {
       cases.push(brief.caseFile)
       return {
         kind: 'submitted',
         args: {
-          violationCase: 'Rotation may be admin-only.',
-          steelmanDefense: 'Members may rotate.',
-          platformGlobalAuthority: 'none',
-          executedBranchData: 'tenant_private_or_state_change',
-          executedBranchPolicy: 'restricted_or_bypassed',
-          restrictionBasis: 'same_entity_read_restricted',
-          requirementBasis: 'executable_production_code',
-          label: 'EXPLICIT_RESTRICTION_VIOLATED',
-          citations: citations.flatMap(bothRoles),
+          reasoning: 'Rotation may be admin-only.',
+          confidence: 'high',
+          citations: citations,
         },
       }
     },
@@ -202,18 +194,12 @@ test('Tier 2 Judged persists a git-pinned verdict and exports it under policy_co
   assert.deepEqual(
     {
       leadId: judgedFacts[0]!.detail['leadId'],
-      violationCase: judgedFacts[0]!.detail['violationCase'],
-      executedBranchPolicy: judgedFacts[0]!.detail['executedBranchPolicy'],
-      restrictionBasis: judgedFacts[0]!.detail['restrictionBasis'],
-      requirementBasis: judgedFacts[0]!.detail['requirementBasis'],
+      reasoning: judgedFacts[0]!.detail['violationCase'],
       packetSha256: judgedFacts[0]!.detail['packetSha256'],
     },
     {
       leadId: stored!.leadId,
-      violationCase: 'Rotation may be admin-only.',
-      executedBranchPolicy: 'restricted_or_bypassed',
-      restrictionBasis: 'same_entity_read_restricted',
-      requirementBasis: 'executable_production_code',
+      reasoning: 'Rotation may be admin-only.',
       packetSha256: stored!.packetSha256,
     },
   )
@@ -300,20 +286,13 @@ test('the pass wall never cuts the shared seal; a plain git failure is a repo_un
 test('an abstained lead emits policy.tier2_judged.lead_abstained with its full detail and writes 0 findings', async t => {
   const { storage, runId, session, events } = await fixture(t)
   const findingsBefore = storage.queryFindings(runId).length
-  const citations = bothRoles({ path: 'src/keys.js', startLine: 3, endLine: 3 })
+  const citations = [{ path: 'src/keys.js', startLine: 3, endLine: 3 }]
   const port: AttorneyPort = {
-    spanClaims: SCRIPTED_SPAN_CLAIMS,
     argue: async () => ({
       kind: 'submitted',
       args: {
-        violationCase: 'Rotation may be admin-only.',
-        steelmanDefense: 'Rotation may be open to members.',
-        platformGlobalAuthority: 'none',
-        executedBranchData: 'tenant_private_or_state_change',
-        executedBranchPolicy: 'restricted_or_bypassed',
-        restrictionBasis: 'same_entity_read_restricted',
-        requirementBasis: 'executable_production_code',
-        label: 'INSUFFICIENT_EVIDENCE',
+        reasoning: 'Rotation may be admin-only.',
+        confidence: 'low',
         citations,
       },
     }),
@@ -329,8 +308,8 @@ test('an abstained lead emits policy.tier2_judged.lead_abstained with its full d
   assert.equal(abstained.length, 1)
   const d = abstained[0]!.detail
   assert.equal(d.reason, 'label_insufficient_evidence')
-  assert.equal(d.detail, 'INSUFFICIENT_EVIDENCE')
-  assert.equal(d.label, 'INSUFFICIENT_EVIDENCE')
+  assert.equal(d.detail, 'low')
+  assert.equal(d.label, 'low')
   assert.equal(d.steelmanDefense, 'Rotation may be open to members.')
   assert.deepEqual(d.citations, citations)
   assert.match(String(d.packetSha256), /^[0-9a-f]{64}$/)
@@ -350,7 +329,6 @@ test('an abstained lead emits policy.tier2_judged.lead_abstained with its full d
  */
 const scriptedLoop = (script: readonly string[], toolResults: string[]): Tier2AttorneyBinder => {
   const port: AttorneyPort = {
-    spanClaims: SCRIPTED_SPAN_CLAIMS,
     argue: async brief => {
       let rejected: AttorneyInvocation | null = null
       for (const raw of script) {
@@ -376,15 +354,9 @@ const CITE = { path: 'src/keys.js', startLine: 3, endLine: 3 }
 test('submit_verdict: alphabetical key order judges; an invalid call is a tool error the attorney resubmits after', async t => {
   // Provider serializers may emit keys alphabetically (citations, label, steelmanDefense): never a malformed reply.
   const alphabetical = JSON.stringify({
-    citations: bothRoles(CITE),
-    platformGlobalAuthority: 'none',
-    executedBranchData: 'tenant_private_or_state_change',
-    executedBranchPolicy: 'restricted_or_bypassed',
-    restrictionBasis: 'same_entity_read_restricted',
-    requirementBasis: 'executable_production_code',
-    label: 'EXPLICIT_RESTRICTION_VIOLATED',
-    violationCase: 'Rotation may be admin-only.',
-    steelmanDefense: 'Members may rotate.',
+    citations: [CITE],
+    confidence: 'high',
+    reasoning: 'Rotation may be admin-only.',
   })
   {
     const { session, events } = await fixture(t)
@@ -400,25 +372,13 @@ test('submit_verdict: alphabetical key order judges; an invalid call is a tool e
     const toolResults: string[] = []
     const script = [
       JSON.stringify({
-        violationCase: 'v',
-        steelmanDefense: 'x',
-        platformGlobalAuthority: 'none',
-        executedBranchData: 'tenant_private_or_state_change',
-        executedBranchPolicy: 'restricted_or_bypassed',
-        restrictionBasis: 'same_entity_read_restricted',
-        requirementBasis: 'executable_production_code',
-        label: 'VIOLATED',
-        citations: bothRoles(CITE),
+        reasoning: 'v',
+        confidence: 'VIOLATED',
+        citations: [CITE],
       }),
       JSON.stringify({
-        violationCase: 'Rotation may be admin-only.',
-        steelmanDefense: 'x',
-        platformGlobalAuthority: 'none',
-        executedBranchData: 'tenant_private_or_state_change',
-        executedBranchPolicy: 'restricted_or_bypassed',
-        restrictionBasis: 'same_entity_read_restricted',
-        requirementBasis: 'executable_production_code',
-        label: 'EXPLICIT_RESTRICTION_VIOLATED',
+        reasoning: 'Rotation may be admin-only.',
+        confidence: 'high',
         citations: [{ file: 'src/keys.js', line: 3 }],
       }),
       alphabetical,
@@ -426,7 +386,7 @@ test('submit_verdict: alphabetical key order judges; an invalid call is a tool e
     await runJudgedPass(session, scriptedLoop(script, toolResults))
     assert.equal(toolResults.length, 2)
     assert.match(toolResults[0]!, /^submit_verdict rejected \(label_not_offered: VIOLATED\)/)
-    for (const label of ['INTENTIONALLY_OPEN_OR_UNSPECIFIED', 'EXPLICIT_RESTRICTION_VIOLATED'])
+    for (const label of ['open', 'EXPLICIT_RESTRICTION_VIOLATED'])
       assert.ok(toolResults[0]!.includes(label), label)
     assert.match(toolResults[1]!, /citation_malformed: citations\[0\]/)
     assert.match(toolResults[1]!, /"startLine"/)
@@ -440,27 +400,15 @@ test('submit_verdict: alphabetical key order judges; an invalid call is a tool e
     const toolResults: string[] = []
     const script = [
       JSON.stringify({
-        violationCase: 'Rotation may be admin-only.',
-        steelmanDefense: '  ',
-        platformGlobalAuthority: 'none',
-        executedBranchData: 'tenant_private_or_state_change',
-        executedBranchPolicy: 'restricted_or_bypassed',
-        restrictionBasis: 'same_entity_read_restricted',
-        requirementBasis: 'executable_production_code',
-        label: 'EXPLICIT_RESTRICTION_VIOLATED',
-        citations: bothRoles(CITE),
+        reasoning: 'Rotation may be admin-only.',
+        confidence: 'high',
+        citations: [CITE],
       }),
       '{"steelmanDefense": ',
       JSON.stringify({
-        violationCase: 'Rotation may be admin-only.',
-        steelmanDefense: 'x',
-        platformGlobalAuthority: 'none',
-        executedBranchData: 'tenant_private_or_state_change',
-        executedBranchPolicy: 'restricted_or_bypassed',
-        restrictionBasis: 'same_entity_read_restricted',
-        requirementBasis: 'executable_production_code',
-        label: 'EXPLICIT_RESTRICTION_VIOLATED',
-        citations: bothRoles(CITE),
+        reasoning: 'Rotation may be admin-only.',
+        confidence: 'high',
+        citations: [CITE],
         severity: 'high',
       }),
     ]
@@ -479,15 +427,9 @@ test('submit_verdict: alphabetical key order judges; an invalid call is a tool e
     const toolResults: string[] = []
     const script = [
       JSON.stringify({
-        violationCase: 'Rotation may be admin-only.',
-        steelmanDefense: 'The platform admin flag is checked on this branch.',
-        platformGlobalAuthority: 'checked_and_held',
-        executedBranchData: 'tenant_private_or_state_change',
-        executedBranchPolicy: 'restricted_or_bypassed',
-        restrictionBasis: 'same_entity_read_restricted',
-        requirementBasis: 'executable_production_code',
-        label: 'EXPLICIT_RESTRICTION_VIOLATED',
-        citations: bothRoles(CITE),
+        reasoning: 'Rotation may be admin-only.',
+        confidence: 'high',
+        citations: [CITE],
       }),
     ]
     await runJudgedPass(session, scriptedLoop(script, toolResults))
@@ -504,21 +446,15 @@ test('submit_verdict: alphabetical key order judges; an invalid call is a tool e
 
 test('decodeSubmitVerdict: key order is never read; steelman, label allowlist and citation shape still fail closed', () => {
   const offered = [
-    'INSUFFICIENT_EVIDENCE',
-    'EXPLICIT_RESTRICTION_VIOLATED',
-    'INTENTIONALLY_OPEN_OR_UNSPECIFIED',
+    'low',
+    'high',
+    'open', 'medium',
   ] as const
   const ok = decodeSubmitVerdict(
     {
-      platformGlobalAuthority: 'none',
-      executedBranchData: 'tenant_private_or_state_change',
-      executedBranchPolicy: 'restricted_or_bypassed',
-      restrictionBasis: 'same_entity_read_restricted',
-      requirementBasis: 'executable_production_code',
-      label: 'INSUFFICIENT_EVIDENCE',
-      citations: bothRoles(CITE),
-      violationCase: 'v',
-      steelmanDefense: 'Open by design.',
+      confidence: 'low',
+      citations: [CITE],
+      reasoning: 'v',
     },
     offerOf(offered),
   )
@@ -528,47 +464,29 @@ test('decodeSubmitVerdict: key order is never read; steelman, label allowlist an
     return r.kind === 'malformed' ? r.reason : 'parsed'
   }
   assert.equal(
-    reasonOf({ violationCase: 'v', label: 'INSUFFICIENT_EVIDENCE', citations: bothRoles(CITE) }),
+    reasonOf({ reasoning: 'v', confidence: 'low', citations: [CITE] }),
     'steelman_not_string',
   )
   assert.equal(
     reasonOf({
-      violationCase: 'v',
-      steelmanDefense: '',
-      platformGlobalAuthority: 'none',
-      executedBranchData: 'tenant_private_or_state_change',
-      executedBranchPolicy: 'restricted_or_bypassed',
-      restrictionBasis: 'same_entity_read_restricted',
-      requirementBasis: 'executable_production_code',
-      label: 'INSUFFICIENT_EVIDENCE',
-      citations: bothRoles(CITE),
+      reasoning: 'v',
+      confidence: 'low',
+      citations: [CITE],
     }),
     'steelman_not_string',
   )
   assert.equal(
     reasonOf({
-      violationCase: 'v',
-      steelmanDefense: 'x',
-      platformGlobalAuthority: 'none',
-      executedBranchData: 'tenant_private_or_state_change',
-      executedBranchPolicy: 'restricted_or_bypassed',
-      restrictionBasis: 'same_entity_read_restricted',
-      requirementBasis: 'executable_production_code',
-      label: 'NOPE',
-      citations: bothRoles(CITE),
+      reasoning: 'v',
+      confidence: 'NOPE',
+      citations: [CITE],
     }),
     'label_not_offered',
   )
   assert.equal(
     reasonOf({
-      violationCase: 'v',
-      steelmanDefense: 'x',
-      platformGlobalAuthority: 'none',
-      executedBranchData: 'tenant_private_or_state_change',
-      executedBranchPolicy: 'restricted_or_bypassed',
-      restrictionBasis: 'same_entity_read_restricted',
-      requirementBasis: 'executable_production_code',
-      label: 'INSUFFICIENT_EVIDENCE',
+      reasoning: 'v',
+      confidence: 'low',
       citations: [{ path: 'a' }],
     }),
     'citation_malformed',

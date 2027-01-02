@@ -15,7 +15,7 @@
  */
 import {
   settleAdjudicatedConviction,
-  type AdjudicatedOutcome,
+  type AttorneyOutcome,
 } from '../src/server/verify/policy-corroboration/reviewer-reply.ts'
 import { repoPath } from './helpers/branded-seams.ts'
 import { WRITE_PREMISE } from './helpers/review-offer.ts'
@@ -42,7 +42,7 @@ import type {
 } from '../src/shared/brands.ts'
 import type { FindingSink } from '../src/server/verify/finding-sink.ts'
 import type { JudgedAssessment } from '../src/server/verify/policy-corroboration/verdict.ts'
-import type { DefenseAttorneyReply } from '../src/server/verify/policy-corroboration/reviewer-reply.ts'
+import type { ReviewerReply } from '../src/server/verify/policy-corroboration/reviewer-reply.ts'
 import type {
   CitedSpan,
   SpanVerification,
@@ -112,7 +112,7 @@ export function tier3IsolationTypeChecks(
     tier: 'judged',
     ciExitPolicy: 0,
     label: judged.label,
-    steelmanDefense: judged.steelmanDefense,
+    reasoning: judged.reasoning,
     citedSpans: judged.citedSpans,
     packetSha256: judged.packetSha256,
   }
@@ -312,51 +312,38 @@ const verified = (s: CitedSpan): SpanVerification => ({
   span: s,
   executableText: s.text,
 })
-const reply = (over: Partial<DefenseAttorneyReply> = {}): DefenseAttorneyReply => ({
-  violationCase:
+const reply = (over: Partial<ReviewerReply> = {}): ReviewerReply => ({
+  reasoning:
     'The handler mutates account state from the request body without a signature check.',
-  steelmanDefense:
-    'Checked the router mounts and the auth middleware; this route is exempted from both.',
-  platformGlobalAuthority: 'none',
-  executedBranchData: 'tenant_private_or_state_change',
-  executedBranchPolicy: 'restricted_or_bypassed',
-  restrictionBasis: 'same_entity_read_restricted',
-  requirementBasis: 'executable_production_code',
   effectDataClass: 'metadata',
-  policyDisclaimerCitations: [],
-  addressedDenials: [],
-  acquittalGrant: { kind: 'unstated' },
-  primaryEntity: { kind: 'unstated' },
-  missingFact: null,
-  label: 'EXPLICIT_RESTRICTION_VIOLATED',
+  confidence: 'high',
   citations: [
-    { path: 'src/routes/hook.ts', startLine: 42, endLine: 68, role: 'unguarded_path' },
-    { path: 'src/routes/accounts.ts', startLine: 42, endLine: 68, role: 'restriction' },
+    { path: 'src/routes/hook.ts', startLine: 42, endLine: 68 },
+    { path: 'src/routes/accounts.ts', startLine: 42, endLine: 68 },
   ],
   ...over,
 })
-type Replied = Extract<AdjudicatedOutcome, { kind: 'replied' }>
-const settle = ({ reply, checks, spanClaim }: Replied) =>
+type Replied = Extract<AttorneyOutcome, { kind: 'replied' }>
+const settle = ({ reply, checks }: Replied) =>
   settleAdjudicatedConviction({
     reply,
     checks,
-    spanClaim,
     premise: WRITE_PREMISE,
     intakeCommitSha: COMMIT,
   })
 const replied = (
-  over: Partial<DefenseAttorneyReply> = {},
+  over: Partial<ReviewerReply> = {},
   checks: readonly SpanVerification[] = [
     verified(span('src/routes/hook.ts')),
     verified(span('src/routes/accounts.ts')),
   ],
-  spanClaim: Replied['spanClaim'] = { kind: 'consistent' },
-): Replied => ({ kind: 'replied', reply: reply(over), checks, spanClaim })
+): Replied => ({ kind: 'replied', reply: reply(over), checks })
 
 describe('settleAdjudicatedConviction (the shared conviction gate)', () => {
   it('convicts on the full conjunction, with every verified span', () => {
     assert.deepEqual(settle(replied()), {
       kind: 'convicted',
+      confidence: 'high',
       spans: [span('src/routes/hook.ts'), span('src/routes/accounts.ts')],
     })
   })
@@ -367,12 +354,11 @@ describe('settleAdjudicatedConviction (the shared conviction gate)', () => {
       return r.kind === 'gap' ? r.reason : r.kind
     }
     assert.equal(
-      reason(replied({ label: 'INTENTIONALLY_OPEN_OR_UNSPECIFIED' })),
+      reason(replied({ confidence: 'open' })),
       'label_intentionally_open',
     )
-    assert.equal(reason(replied({ label: 'INSUFFICIENT_EVIDENCE' })), 'label_insufficient_evidence')
-    assert.equal(reason(replied({ violationCase: '   ' })), 'blank_argument')
-    assert.equal(reason(replied({ steelmanDefense: '   ' })), 'empty_steelman')
+    assert.equal(reason(replied({ confidence: 'low' })), 'label_insufficient_evidence')
+    assert.equal(reason(replied({ reasoning: '   ' })), 'blank_argument')
     assert.equal(reason(replied({ citations: [] }, [])), 'no_citation')
     const rejected: SpanVerification = {
       kind: 'rejected',
@@ -381,35 +367,26 @@ describe('settleAdjudicatedConviction (the shared conviction gate)', () => {
     }
     const restriction = verified(span('src/routes/accounts.ts'))
     assert.equal(reason(replied({}, [rejected, restriction])), 'span_unverified')
-    // Only a verified `restriction` span shows the check is required: prose never does, whatever else resolves.
     assert.equal(
       reason(replied({}, [verified(span('src/routes/hook.ts')), rejected])),
-      'no_restriction_span',
+      'span_unverified',
     )
     const unguarded = { path: 'src/routes/hook.ts', startLine: 42, endLine: 68 } as const
     assert.equal(
       reason(
-        replied({ citations: [{ ...unguarded, role: 'unguarded_path' }] }, [
+        replied({ citations: [{ ...unguarded }] }, [
           verified(span('src/routes/hook.ts')),
         ]),
       ),
-      'no_restriction_span',
+      'span_unverified',
     )
     // The gate re-checks the facts itself: a defect outside the convicting tuple never mints.
-    for (const over of [
-      { platformGlobalAuthority: 'checked_and_held' },
-      { executedBranchPolicy: 'authorized_by_role_or_scope' },
-      { requirementBasis: 'non_executable_text_only' },
-      { restrictionBasis: 'not_applicable' as never },
-    ] as const)
-      assert.equal(reason(replied(over)), 'fact_rejected', JSON.stringify(over))
     // A span resolved at any other commit than the review's pinned intake commit never verifies.
     assert.equal(
       reason(replied({}, [verified(span('src/routes/hook.ts', 'd'.repeat(40))), restriction])),
       'span_unverified',
     )
-    // A conviction owes no second-model check, so what such a check says decides nothing about it.
-    assert.equal(reason(replied({}, undefined, { kind: 'contradicted', detail: 'x' })), 'convicted')
+    assert.equal(reason(replied({ confidence: 'medium' })), 'convicted')
   })
 })
 

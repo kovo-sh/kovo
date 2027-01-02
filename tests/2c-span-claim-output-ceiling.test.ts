@@ -13,14 +13,8 @@ import {
   type ProviderCallPurpose,
 } from '../src/server/provider-runtime-policy.ts'
 import { SPAN_CLAIM_TOOL_NAME } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
-import { closeScan, stripped } from './helpers/close-scan.ts'
-import {
-  acquitsByPolicy,
-  commitPolicyText,
-  DISCLAIMS,
-  outcomesOf,
-  TEXT_HELD,
-} from './helpers/disclaimer-review.ts'
+import { ACQUITS, closeScan, stripped } from './helpers/close-scan.ts'
+import { checkLive, DISCLAIMED, DISCLAIMS } from './helpers/disclaimer-review.ts'
 import { close, liveBinder, modelServer } from './helpers/post-loop-close.ts'
 
 /** The recorded run's profile row; every cut check stopped at exactly its `maxTokens`. */
@@ -70,29 +64,21 @@ describe('the output ceiling per call purpose', () => {
   })
 })
 
-test('on the wire: a real close asks for the floor on the check and the stored ceiling on the review', async t => {
+test('on the wire: the floor is asked for on the check and the stored ceiling on the review', async t => {
   const s = await closeScan(t)
-  commitPolicyText(s)
   s.seal(stripped())
+  assert.ok(ACQUITS.kind === 'submitted')
   const { bodies, profile } = await modelServer(t, [
     {
       text: '',
-      calls: [
-        { name: 'submit_verdict', arguments: acquitsByPolicy().args as Record<string, unknown> },
-      ],
+      calls: [{ name: 'submit_verdict', arguments: ACQUITS.args as Record<string, unknown> }],
     },
-    {
-      text: '',
-      calls: [{ name: SPAN_CLAIM_TOOL_NAME, arguments: DISCLAIMS }],
-    },
+    { text: '', calls: [{ name: SPAN_CLAIM_TOOL_NAME, arguments: DISCLAIMS }] },
   ])
-  await close(
-    s,
-    liveBinder({
-      ...profile,
-      ...RECORDED_PROFILE,
-    }),
-  )
+  const recorded = { ...profile, ...RECORDED_PROFILE }
+  const session = s.open()
+  await close(s, liveBinder(recorded), { session, asReviewEnds: s.pauseAfter })
+  assert.deepEqual(await checkLive(s, recorded), DISCLAIMED)
   const sent = bodies.map(body => {
     const { max_output_tokens, tools } = JSON.parse(body) as {
       readonly max_output_tokens: number
@@ -104,5 +90,4 @@ test('on the wire: a real close asks for the floor on the check and the stored c
     { isCheck: false, max_output_tokens: RECORDED_PROFILE.maxTokens },
     { isCheck: true, max_output_tokens: SPAN_CLAIM_OUTPUT_FLOOR_TOKENS },
   ])
-  assert.deepEqual(outcomesOf(s), TEXT_HELD)
 })

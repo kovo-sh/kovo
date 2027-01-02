@@ -13,26 +13,11 @@ import { defenseAttorneySystemPromptOf } from '../src/server/verify/policy-corro
 import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration/lexical-liveness.ts'
 import type { PinnedRepo } from '../src/server/verify/policy-corroboration/span-attestor.ts'
 import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
-import { WIRE_READING_GUIDE } from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
 import type { KernelInputSnapshotV1 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { capsule } from './helpers/non-authz-twins.ts'
 import { NO_SOURCE_FACTS, WIRE_ONLY } from './helpers/review-offer.ts'
 
 const ORIGIN = 'http://app-a.test'
-const BASIS_WIRE_RULE = "read only from that actor's own recorded exchanges"
-const WIRE_ROLE_RULE = 'rank or tier the wire does not establish for this actor, the label MUST be'
-const SOURCE_ROLE_RULE =
-  'production code proving that a concrete role or non-owner principal class defined in the application can invoke'
-
-const flat = (text: string): string => text.replace(/\s+/g, ' ')
-const timesIn = (prompt: string, rule: string): number => flat(prompt).split(flat(rule)).length - 1
-const WIRE_RULES = [WIRE_READING_GUIDE, BASIS_WIRE_RULE, WIRE_ROLE_RULE]
-
-test('a review of a sealed effect reads every rule about recorded exchanges, and no source role rule', () => {
-  for (const rule of WIRE_RULES)
-    assert.equal(timesIn(defenseAttorneySystemPromptOf(), rule), 1, rule)
-  assert.equal(timesIn(defenseAttorneySystemPromptOf(), SOURCE_ROLE_RULE), 0)
-})
 
 const leadOf = (id: string, oracle: string): StoredVerificationLead => ({
   id,
@@ -103,7 +88,6 @@ test('the review pass briefs the sealed effect alone, with the prompt of its own
         briefs.set(brief.leadId, brief)
         return { kind: 'no_verdict', detail: 'scripted' }
       },
-      spanClaims: { verify: async () => assert.fail('no conviction to check') },
     },
     liveness: LEXICAL_SPAN_LIVENESS,
     random: { kind: 'seeded', seed: 7 },

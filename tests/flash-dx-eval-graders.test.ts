@@ -390,15 +390,9 @@ describe('flash-dx-eval channel telemetry (CLI main() over a loopback provider)'
   test('Tier 2 decisions: a defect its own facts refuse, after a java snippet, is a rejected verdict, never an FP', async t => {
     const cite = { path: 'src/App.java', startLine: 1, endLine: 1 }
     const verdict = {
-      violationCase: 'v',
-      steelmanDefense: 's',
-      platformGlobalAuthority: 'none',
-      executedBranchData: 'tenant_private_or_state_change',
-      executedBranchPolicy: 'authorized_by_role_or_scope',
-      restrictionBasis: 'same_entity_read_restricted',
-      requirementBasis: 'executable_production_code',
-      label: 'EXPLICIT_RESTRICTION_VIOLATED',
-      citations: ['unguarded_path', 'restriction'].map(role => ({ ...cite, role })),
+      reasoning: 'v',
+      confidence: 'high',
+      citations: ['unguarded_path'].map(role => ({ ...cite })),
     }
     const content = [
       fenced('java', 'return orders.findAll();'),

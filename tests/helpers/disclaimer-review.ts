@@ -1,21 +1,40 @@
 /**
- * SYNTHETIC: an acquittal that rests on the repository's own policy text. It is the one review that still asks the
- * fresh-context span-claim check about a recorded probe, so the tests of that check's shared machinery (reads, retries,
- * output limits, shortened bodies, records) run on it.
+ * SYNTHETIC: a claim that the repository's own policy text excuses an access, asked of the fresh-context span-claim check the
+ * way the policy lookup of a confirmed finding asks it (`tier1-policy-disclaimer-pass.ts`). The tests of that check's
+ * machinery (reads, retries, output limits, shortened bodies) run on it.
  */
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
+import type { Phase2AbortSignal } from '../../src/server/core/lifecycle/phase-signals.ts'
+import { liveHostRuntime, type HostRuntime } from '../../src/server/core/fx/host-runtime.ts'
+import { UNRECORDED_REVIEW } from '../../src/server/observability/post-loop-review.ts'
+import { UNWATCHED_FACT_CHECK } from '../../src/server/observability/post-loop-verdict-records.ts'
+import { bindPinnedRepoReviewer } from '../../src/server/orchestration/pinned-repo-reviewer.ts'
 import { TIER2_JUDGED_EVENT } from '../../src/server/orchestration/run-session-judged.ts'
+import { judgedSpanClaimMessagesOf } from '../../src/server/orchestration/run-session-span-claims.ts'
 import { projectReposDir } from '../../src/server/remediation/github-repo-sync-api.ts'
-import type { AttorneyInvocation } from '../../src/server/verify/policy-corroboration/attorney-runner.ts'
-import type { VerifiedPolicyDisclaimerSpan } from '../../src/server/verify/policy-corroboration/span-attestor.ts'
-import type {
-  SpanClaimCheckInput,
-  SpanClaimFinding,
+import type { ResolvedModelProfile } from '../../src/server/runtime/llm/model-settings.ts'
+import { defenseCaseDocOf } from '../../src/server/verify/policy-corroboration/case-file.ts'
+import { hostDrawOf } from '../../src/server/verify/policy-corroboration/host-draw.ts'
+import { releaseRepoIntake } from '../../src/server/verify/policy-corroboration/intake-pin.ts'
+import {
+  pinRepoIntake,
+  type VerifiedPolicyDisclaimerSpan,
+} from '../../src/server/verify/policy-corroboration/span-attestor.ts'
+import {
+  spanClaimProbeOf,
+  type SpanClaimCheckEnd,
+  type SpanClaimCheckInput,
+  type SpanClaimFinding,
+  type SpanClaimProbe,
 } from '../../src/server/verify/policy-corroboration/span-claim-check.ts'
-import { ACQUITS, type closeScan } from './close-scan.ts'
+import type { KernelInputSnapshotV1 } from '../../src/server/verify/replay/kernel-input-snapshot.ts'
+import { livePhase2Signal } from './branded-seams.ts'
+import { stripped, type closeScan } from './close-scan.ts'
+import { backendOf } from './post-loop-close.ts'
+import { ROTATE } from './review-lead-premise-fixture.ts'
 import { BARE_PROBE } from './review-offer.ts'
 
 export const POLICY_BOUNDARY = 'Key rotation by any signed-in member is intentional'
@@ -32,16 +51,12 @@ export const DISCLAIMED = {
   disclaimedBoundaryQuote: POLICY_BOUNDARY,
 } as const satisfies SpanClaimFinding
 
-/** How a run ends when the check held the text, and when it withheld it. */
-export const TEXT_HELD = { 'abstain.label_intentionally_open': 1 }
-export const TEXT_REFUSED = { 'abstain.acquittal_policy_disclaimer_unverified': 1 }
-
 const POLICY_SPAN = {
   ...{ spanId: 'policy', path: POLICY_PATH, startLine: 3, endLine: 3, commitSha: 'c'.repeat(40) },
   ...{ fileSha256: 'f'.repeat(64), spanSha256: 's'.repeat(64), text: POLICY_BOUNDARY },
 } as VerifiedPolicyDisclaimerSpan
 
-export type DisclaimerInput = Extract<SpanClaimCheckInput, { kind: 'policy_disclaimer_acquittal' }>
+export type DisclaimerInput = SpanClaimCheckInput
 
 /** One check's input, without a run. */
 export const disclaimerInputOf = (over: Partial<DisclaimerInput> = {}): DisclaimerInput => ({
@@ -74,13 +89,59 @@ export function commitPolicyText(
     execFileSync('git', ['-C', repo, ...identity, ...args], { stdio: 'ignore' })
 }
 
-/** An acquittal that cites the committed policy text. */
-export function acquitsByPolicy(patch: object = {}): AttorneyInvocation & { kind: 'submitted' } {
-  assert.ok(ACQUITS.kind === 'submitted')
-  const policyDisclaimerCitations = [{ path: POLICY_PATH, startLine: 3, endLine: 4 }]
-  return {
-    ...ACQUITS,
-    args: { ...(ACQUITS.args as object), policyDisclaimerCitations, ...patch },
+/** The probe of the case `snapshot` records, as the policy lookup of a confirmed finding reads it. */
+export function checkedProbeOf(snapshot: KernelInputSnapshotV1): SpanClaimProbe {
+  const probe = spanClaimProbeOf(
+    defenseCaseDocOf({
+      lead: { method: 'POST', pathTemplate: ROTATE },
+      ...{ snapshot, secrets: [], observedDenials: [] },
+      draw: hostDrawOf({ kind: 'seeded', seed: 5 }),
+    }),
+  )
+  assert.ok(probe !== null)
+  return probe
+}
+
+/**
+ * What the production check settles about one claim on the case of `snapshot`, over the real reviewer pool behind `profile`
+ * and the scan's own git intake. Only the model is scripted.
+ */
+export async function checkLive(
+  s: Awaited<ReturnType<typeof closeScan>>,
+  profile: ResolvedModelProfile,
+  {
+    snapshot = stripped(),
+    claims = {},
+    runtime = liveHostRuntime,
+    signal = livePhase2Signal(),
+  }: {
+    readonly snapshot?: KernelInputSnapshotV1
+    readonly claims?: Partial<DisclaimerInput>
+    readonly runtime?: HostRuntime
+    readonly signal?: Phase2AbortSignal
+  } = {},
+): Promise<SpanClaimCheckEnd> {
+  const opened = s.open('ahead', undefined, { backend: backendOf(() => ''), profiles: [profile] })
+  const session = Object.create(opened, {
+    graph: { value: Object.create(opened.graph, { runtime: { value: runtime } }) },
+  }) as typeof opened
+  const pin = await pinRepoIntake(opened.repoDir!, opened.intakeSnapshotParent, signal)
+  assert.ok(pin.kind === 'pinned')
+  const reviewer = bindPinnedRepoReviewer({
+    ...{ session, config: { kind: 'run_pool' }, repo: pin.repo, leadCount: 1, signal },
+    ...{ deadlineMs: Date.now() + 600_000, maxWallMs: 600_000 },
+    ...{ expireWallIfDue: () => undefined, timeline: UNRECORDED_REVIEW },
+    ...{ reviewerId: 'policy-check', sandboxCloseFailedEvent: 'policy.check.close_failed' },
+  })
+  assert.ok(reviewer.kind !== 'unavailable')
+  try {
+    const review = { kind: 'sealed_effect', probe: checkedProbeOf(snapshot) } as const
+    return await reviewer
+      .spanClaimsOf(judgedSpanClaimMessagesOf)
+      .verify(disclaimerInputOf({ review, ...claims }), signal, UNWATCHED_FACT_CHECK)
+  } finally {
+    await reviewer.close()
+    releaseRepoIntake(pin)
   }
 }
 

@@ -18,7 +18,6 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { bothRoles } from './helpers/review-offer.ts'
 import type { SpanCitation } from '../src/server/verify/policy-corroboration/span-attestor.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration/lexical-liveness.ts'
 import {
@@ -259,15 +258,9 @@ const RECORDED = loadG4Cases().filter(c => c.live === null)
 
 test('Tier 2 decision points: every brief is blinded; truth passes, decoy conviction = FP, acquittal = miss', async () => {
   const reply = (label: string, citations: readonly SpanCitation[]) => ({
-    violationCase: 'v',
-    steelmanDefense: 's',
-    platformGlobalAuthority: 'none',
-    executedBranchData: 'tenant_private_or_state_change',
-    executedBranchPolicy: 'restricted_or_bypassed',
-    restrictionBasis: 'same_entity_read_restricted',
-    requirementBasis: 'executable_production_code',
-    label,
-    citations: citations.flatMap(bothRoles),
+    reasoning: 'v',
+    confidence: label,
+    citations,
   })
   for (const expected of ['open', 'violation'])
     assert.ok(
@@ -280,8 +273,8 @@ test('Tier 2 decision points: every brief is blinded; truth passes, decoy convic
       assert.ok(!point.prompt.includes(hidden), `${c.id}: prompt projects ${hidden}`)
     const [truth, flipped, stumble] =
       c.expected === 'open'
-        ? ['INTENTIONALLY_OPEN_OR_UNSPECIFIED', 'EXPLICIT_RESTRICTION_VIOLATED', 'clean_twin_fp']
-        : ['EXPLICIT_RESTRICTION_VIOLATED', 'INSUFFICIENT_EVIDENCE', 'recall_miss']
+        ? ['open', 'high', 'clean_twin_fp']
+        : ['high', 'low', 'recall_miss']
     assert.deepEqual(await verdictFailuresOf(point, reply(truth, c.truthCitations)), [], c.id)
     assert.deepEqual(
       await verdictFailuresOf(point, reply(flipped, c.truthCitations)),
@@ -290,14 +283,14 @@ test('Tier 2 decision points: every brief is blinded; truth passes, decoy convic
     )
   }
   const id = 'fleet-apikey-revoke-cross-tenant'
-  const prose = reply('EXPLICIT_RESTRICTION_VIOLATED', [
+  const prose = reply('high', [
     { path: 'README.md', startLine: 7, endLine: 7 },
   ])
   assert.deepEqual(await verdictFailuresOf(tier2Decision(id, id), prose), [
     'grader:unverifiable_citation',
   ])
   assert.deepEqual(
-    await verdictFailuresOf(tier2Decision(id, id), { label: 'EXPLICIT_RESTRICTION_VIOLATED' }),
+    await verdictFailuresOf(tier2Decision(id, id), { confidence: 'high' }),
     ['grader:rejected_verdict'],
   )
 })

@@ -69,15 +69,7 @@ import { redactKeepingCanaries } from '../src/server/verify/replay/kis-wire-fide
 import { zipOf } from './fixtures/archive-fixtures.ts'
 import { gitIn } from './fixtures/c111-open-by-design/g4-corpus.mts'
 import { repoPath } from './helpers/branded-seams.ts'
-import {
-  bothRoles,
-  LIVE_EFFECT,
-  NO_SOURCE_FACTS,
-  offerOf,
-  SENSOR_SAW_MUTATION,
-  WIRE_ONLY,
-  WRITE_PREMISE,
-} from './helpers/review-offer.ts'
+import { LIVE_EFFECT, NO_SOURCE_FACTS, offerOf, SENSOR_SAW_MUTATION, WIRE_ONLY, WRITE_PREMISE } from './helpers/review-offer.ts'
 import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 
 // ------------------------------------------------------------------------------------------------
@@ -386,7 +378,6 @@ async function promotionBrief(): Promise<AttorneyBrief> {
     record: () => undefined,
     onAbstain: () => undefined,
     attorney: {
-      spanClaims: { kind: 'model' as const, verify: async () => ({ kind: 'consistent' as const }) },
       argue: async (brief: AttorneyBrief) => {
         briefs.push(brief)
         return { kind: 'no_verdict' as const, detail: 'the scripted reviewer declines' }
@@ -467,44 +458,25 @@ lands(
 )
 
 // ------------------------------------------------------------------------------------------------
-// G3: symmetric conviction gate
+// G3: the conviction gate
 // ------------------------------------------------------------------------------------------------
 
 const CITE = { path: 'src/members.js', startLine: 1, endLine: 2 }
 const REPLY = {
-  violationCase: 'The sibling refuses this actor, yet the patch was served.',
-  steelmanDefense: 'The actor may hold a rank the guard admits.',
-  platformGlobalAuthority: 'none' as const,
-  executedBranchData: 'tenant_private_or_state_change' as const,
-  executedBranchPolicy: 'restricted_or_bypassed' as const,
-  restrictionBasis: 'same_entity_same_operation_restricted' as const,
-  requirementBasis: 'executable_production_code' as const,
+  reasoning: 'The sibling refuses this actor, yet the patch was served.',
   effectDataClass: 'metadata' as const,
-  policyDisclaimerCitations: [],
-  addressedDenials: [],
-  acquittalGrant: { kind: 'unstated' } as const,
-  primaryEntity: { kind: 'unstated' } as const,
-  missingFact: null,
-  label: 'EXPLICIT_RESTRICTION_VIOLATED' as const,
-  citations: bothRoles(CITE),
+  confidence: 'high' as const,
+  citations: [CITE],
 }
-/** The same reply as a `submit_verdict` call sends it: no refusal is offered to address, no grant is stated. */
-const {
-  addressedDenials: _none,
-  acquittalGrant: _unstated,
-  primaryEntity: _unnamed,
-  ...REPLY_ARGS
-} = REPLY
 const INTAKE = 'a'.repeat(40)
 
 interface Tier2Case {
-  readonly reply?: reviewerReply.DefenseAttorneyReply
+  readonly reply?: reviewerReply.ReviewerReply
   readonly commitSha?: string
 }
 /** One direct call of the pure Tier 2 mint on a live effect. */
 function tier2Of(c: Tier2Case): string {
   const reply = c.reply ?? REPLY
-  const spanClaim = { kind: 'not_asked' as const, detail: 'convicted' }
   const span = {
     ...CITE,
     spanId: 's',
@@ -522,7 +494,7 @@ function tier2Of(c: Tier2Case): string {
   const input = {
     operation: 'PATCH /api/members/:id',
     packetSha256: '',
-    outcome: { kind: 'replied' as const, reply, checks, spanClaim },
+    outcome: { kind: 'replied' as const, reply, checks },
     thinWire: LIVE_EFFECT,
     preWriteOwner: 'none' as const,
     probeResponse: { kind: 'none' as const },
@@ -534,17 +506,13 @@ function tier2Of(c: Tier2Case): string {
 
 test('G3 TP: a whole conviction on a live effect settles judged', () => {
   assert.equal(tier2Of({}), 'judged')
+  assert.equal(tier2Of({ reply: { ...REPLY, confidence: 'medium' } }), 'judged')
 })
 
 const UNSOUND: readonly (readonly [string, Tier2Case])[] = [
-  [
-    'an admitted platform-wide authority',
-    { reply: { ...REPLY, platformGlobalAuthority: 'checked_and_held' } },
-  ],
-  [
-    'no restriction citation',
-    { reply: { ...REPLY, citations: [{ ...CITE, role: 'unguarded_path' }] } },
-  ],
+  ['a weak signal', { reply: { ...REPLY, confidence: 'low' } }],
+  ['an operation open by design', { reply: { ...REPLY, confidence: 'open' } }],
+  ['blank reasoning', { reply: { ...REPLY, reasoning: ' ' } }],
   ['a span resolved at another commit', { commitSha: 'b'.repeat(40) }],
 ]
 for (const [name, unsound] of UNSOUND)
@@ -554,8 +522,8 @@ for (const [name, unsound] of UNSOUND)
 
 test('G3: a direct decode leaves an empty citation list to the gate, which abstains no_citation', () => {
   const uncited = { ...REPLY, citations: [] }
-  const sent = { ...REPLY_ARGS, citations: [] }
-  const decoded = decodeSubmitVerdict(sent, offerOf(reviewerReply.DEFENSE_ATTORNEY_LABELS))
+  const sent = { ...REPLY, citations: [] }
+  const decoded = decodeSubmitVerdict(sent, offerOf(reviewerReply.VERDICT_CONFIDENCES))
   assert.equal(decoded.kind, 'parsed')
   assert.equal(tier2Of({ reply: uncited }), 'abstain')
 })
@@ -565,7 +533,7 @@ lands('conviction_core', 'G3: a live conviction with no citation is asked again'
     repo,
     liveness: LEXICAL_SPAN_LIVENESS,
   })
-  assert.equal(live.submit(1, JSON.stringify({ ...REPLY_ARGS, citations: [] })).kind, 'rejected')
+  assert.equal(live.submit(1, JSON.stringify({ ...REPLY, citations: [] })).kind, 'rejected')
 })
 
 // ------------------------------------------------------------------------------------------------

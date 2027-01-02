@@ -1,7 +1,7 @@
 /**
  * Rung 1 (<5s, `$0`, loopback only): one oversized page, or one broken review, never costs a run its settled verdicts.
  *   1. recorded bodies over the inline length are cut and marked `cut` in the span-claim check's message; a probe of
- *      short bodies stays verbatim, and a real close over the real provider transport settles such a lead;
+ *      short bodies stays verbatim, and the real check over the real provider transport settles such a claim;
  *   2. a lead whose review faults is named on the pass's end event, and its siblings' verdicts are kept.
  */
 import assert from 'node:assert/strict'
@@ -24,19 +24,11 @@ import { closeScan, onPath, REVOKE, stripped } from './helpers/close-scan.ts'
 import {
   close,
   CONVICTS,
-  liveBinder,
   modelServer,
   scripted,
   type Scan,
 } from './helpers/post-loop-close.ts'
-import {
-  acquitsByPolicy,
-  commitPolicyText,
-  DISCLAIMED,
-  DISCLAIMS,
-  disclaimerInputOf,
-  TEXT_HELD,
-} from './helpers/disclaimer-review.ts'
+import { checkLive, DISCLAIMED, DISCLAIMS, disclaimerInputOf } from './helpers/disclaimer-review.ts'
 import { kx, ROTATE } from './helpers/review-lead-premise-fixture.ts'
 
 /** Quotes, newlines and multi-byte text: the request's escaped form is far larger than the page. */
@@ -72,7 +64,7 @@ function probeOf(snapshot: KernelInputSnapshotV1): SpanClaimProbe {
 const inputOf = (probe: SpanClaimProbe, cited = 'handler()\n'): SpanClaimCheckInput =>
   disclaimerInputOf({
     review: { kind: 'sealed_effect', probe },
-    citedSpans: [{ path: 'a.js', startLine: 1, endLine: 1, role: 'unguarded_path', text: cited }],
+    citedSpans: [{ path: 'a.js', startLine: 1, endLine: 1, text: cited }],
   })
 
 /** The probe without the host's own list of planted values, which the check never sees. */
@@ -161,8 +153,7 @@ const leadIdOn = (s: Scan, path: string): string => {
   return lead.id
 }
 
-test('a live close settles a lead whose whole probe is over the provider limit', async t => {
-  // The reviewer's own case file shows the probe's page and names the prior one as a file, so it fits; the probe holds both.
+test('the live check settles a claim whose whole probe is over the provider limit', async t => {
   const page = pageOf(1.6 * 1024 * 1024)
   const answered = answering(page)
   const sealed: KernelInputSnapshotV1 = {
@@ -179,75 +170,37 @@ test('a live close settles a lead whose whole probe is over the provider limit',
   }
   const whole = JSON.stringify(probeOf(sealed), null, 2)
   assert.ok(Buffer.byteLength(JSON.stringify(whole)) > defaultMaxRequestBytes)
-  const s = await closeScan(t)
-  commitPolicyText(s)
-  s.seal(sealed)
   const { bodies, profile } = await modelServer(t, [
-    {
-      text: '',
-      calls: [
-        { name: 'submit_verdict', arguments: acquitsByPolicy().args as Record<string, unknown> },
-      ],
-    },
-    {
-      text: '',
-      calls: [{ name: SPAN_CLAIM_TOOL_NAME, arguments: DISCLAIMS }],
-    },
+    { text: '', calls: [{ name: SPAN_CLAIM_TOOL_NAME, arguments: DISCLAIMS }] },
   ])
-  await close(s, liveBinder(profile))
-  const [end, ...more] = endsOf(s)
-  assert.equal(end?.kind, TIER2_JUDGED_EVENT.settled, JSON.stringify(end?.detail))
-  assert.deepEqual([more, end.detail['outcomes'], end.detail['faultedLeads']], [[], TEXT_HELD, []])
-  assert.equal(bodies.length, 2, 'the check was sent, once')
-  assert.ok(Buffer.byteLength(bodies[1]!) < defaultMaxRequestBytes)
+  const finding = await checkLive(await closeScan(t), profile, { snapshot: sealed })
+  assert.deepEqual([finding, bodies.length], [DISCLAIMED, 1], 'the check was sent, once')
+  assert.ok(Buffer.byteLength(bodies[0]!) < defaultMaxRequestBytes)
 })
 
-for (const [name, stage, error] of [
-  [
-    'a refused request size',
-    'span_claim',
-    new ProviderFailureError('request too large', { kind: 'request_size_limit' }),
-  ],
-  ['a network error', 'attorney', new TypeError('fetch failed')],
+for (const [name, error] of [
+  ['a refused request size', new ProviderFailureError('too large', { kind: 'request_size_limit' })],
+  ['a network error', new TypeError('fetch failed')],
 ] as const)
   test(`${name} on one lead keeps its sibling's verdict, and the pass settles`, async t => {
     const s = await closeScan(t)
-    commitPolicyText(s)
     s.seal(stripped())
     s.seal(onPath(stripped(), REVOKE))
-    // The first lead convicts at once; the second one's fault comes only after that verdict is stored.
-    const stored = async (): Promise<void> => {
-      while (judgedLeadsOf(s).length === 0) await new Promise(resolve => setImmediate(resolve))
-    }
-    const faultsIn = async (here: typeof stage, isFaulty: boolean): Promise<void> => {
-      if (here !== stage || !isFaulty) return
-      await stored()
-      throw error
-    }
     await close(
       s,
-      scripted(
-        async ({ caseFile }) => {
-          const isFaulty = caseFile.includes(REVOKE)
-          await faultsIn('attorney', isFaulty)
-          // Only an acquittal on policy text asks the check.
-          return isFaulty ? acquitsByPolicy() : CONVICTS
-        },
-        {
-          verify: async ({ review }) => {
-            assert.ok(review.kind === 'sealed_effect')
-            await faultsIn('span_claim', review.probe.path === REVOKE)
-            return DISCLAIMED
-          },
-        },
-      ),
+      scripted(async ({ caseFile }) => {
+        if (!caseFile.includes(REVOKE)) return CONVICTS
+        // The first lead convicts at once; this one's fault comes only after that verdict is stored.
+        while (judgedLeadsOf(s).length === 0) await new Promise(resolve => setImmediate(resolve))
+        throw error
+      }),
     )
     assert.deepEqual(judgedLeadsOf(s), [leadIdOn(s, ROTATE)])
     const [end, ...more] = endsOf(s)
     assert.deepEqual([end?.kind, more], [TIER2_JUDGED_EVENT.settled, []])
     assert.deepEqual(end?.detail['outcomes'], { judged: 1, 'faulted.lead_fault': 1 })
     assert.deepEqual(end?.detail['faultedLeads'], [
-      { leadId: leadIdOn(s, REVOKE), stage, detail: error.message },
+      { leadId: leadIdOn(s, REVOKE), stage: 'attorney', detail: error.message },
     ])
   })
 

@@ -3,7 +3,7 @@
  * Result, the reviewer's side chat, and the rejected attempts in plain words. Most runs are closed for real by
  * `closeRunSession` and read back through the API; a result no scripted close can reach goes through the real recorder.
  */
-import { acquitsByPolicy, commitPolicyText, DISCLAIMED } from './helpers/disclaimer-review.ts'
+import { commitPolicyText } from './helpers/disclaimer-review.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
@@ -162,7 +162,7 @@ const CONVICTING = CONVICTS.args as Record<string, unknown>
 /** A conviction whose handler line does not exist: the host drops it. */
 const UNCITED = verdict({
   ...(CONVICTS as { args: object }).args,
-  citations: [cite(40, 'unguarded_path'), cite(2, 'restriction')],
+  citations: [cite(40), cite(2)],
 })
 
 test('a finished close shows its five steps, and every recorded one opens a page', async t => {
@@ -208,7 +208,7 @@ test('each settled lead says what came of it', async t => {
   }
   assert.deepEqual(await resultOf(async () => CONVICTS), ['ok', 'flaw, seen live'])
   assert.deepEqual(await resultOf(async () => ACQUITS), ['ok', 'no violation'])
-  const unsure = verdict({ label: 'INSUFFICIENT_EVIDENCE' })
+  const unsure = verdict({ confidence: 'low' })
   assert.deepEqual(await resultOf(async () => unsure), ['ok', 'not enough evidence'])
   const dropped = await resultOf(async () => UNCITED)
   assert.deepEqual(dropped, ['ok', 'verdict dropped: span unverified'])
@@ -393,7 +393,7 @@ test('the side chat shows the case file, turns, a corrected verdict and the orig
   const model = await modelServer(t, [
     { text: `Let me read it. ${SECRET}`, calls: [SHELL] },
     submits({}),
-    submits({ ...CONVICTING, violationCase: `Nothing checks the role. ${SECRET}` }),
+    submits({ ...CONVICTING, reasoning: `Nothing checks the role. ${SECRET}` }),
   ])
   const s = await closeScan(t, {
     personas: [{ handle: 'member_a', roleLabel: 'Member', authKind: 'cookie', secret: SECRET }],
@@ -426,7 +426,7 @@ test('the side chat shows the case file, turns, a corrected verdict and the orig
   assert.ok(text.includes(REVOKE), 'the case file')
   for (const expected of [
     ...['Verdict sent back for correction', 'Kovo did not prove it in the loop'],
-    ...['Nothing checks the role.', 'src/keys.js:1', 'src/keys.js:2', 'The best defence'],
+    ...['Nothing checks the role.', 'src/keys.js:1', 'src/keys.js:2', 'confidence: high'],
     ...['For the team only', 'The reviewer never saw this.'],
     attempt,
   ])
@@ -454,10 +454,9 @@ test('an older review without these records says "not recorded"', async t => {
   const s = await closeScan(t)
   commitPolicyText(s)
   s.seal(onPath(stripped(), REVOKE))
-  // Only an acquittal on policy text has a fact check.
   await close(
     s,
-    scripted(async () => acquitsByPolicy(), { verify: async () => DISCLAIMED }),
+    scripted(async () => ACQUITS),
   )
   s.storage.client.exec(
     `DELETE FROM events WHERE json_extract(detail, '$.body.kind') IN ('lead_origins', 'verdict_given',
@@ -468,7 +467,7 @@ test('an older review without these records says "not recorded"', async t => {
   const text = chatHtml(await get<AgentChat>(s, { agentId: reviewIdOf(phases) }))
   for (const missing of [
     ...['Case file', 'The reviewer’s conversation', 'Verdicts sent back for correction'],
-    ...['The verdict', 'The fact check', 'Where the lead came from'],
+    ...['The verdict', 'Where the lead came from'],
   ])
     assert.ok(text.includes(`${missing}: not recorded`), missing)
 

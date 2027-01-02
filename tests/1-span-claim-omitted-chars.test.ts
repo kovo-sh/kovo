@@ -6,7 +6,7 @@
  *   3. a claim the shown bytes refute is still contradicted and withheld.
  */
 import assert from 'node:assert/strict'
-import { test, type TestContext } from 'node:test'
+import { test } from 'node:test'
 import {
   SPAN_CLAIM_EXCERPT_CONTEXT_CHARS,
   SPAN_CLAIM_REQUEST_MAX_BYTES,
@@ -14,27 +14,15 @@ import {
 import { judgedSpanClaimMessagesOf } from '../src/server/orchestration/run-session-span-claims.ts'
 import { defenseCaseDocOf } from '../src/server/verify/policy-corroboration/case-file.ts'
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
-import {
-  SPAN_CLAIM_TOOL_NAME,
-  spanClaimProbeOf,
-  type SpanClaimCheck,
-  type SpanClaimProbe,
-} from '../src/server/verify/policy-corroboration/span-claim-check.ts'
+import { SPAN_CLAIM_TOOL_NAME, spanClaimProbeOf, type SpanClaimProbe } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import {
   fitProbe,
   requestBytesOf,
 } from '../src/server/verify/policy-corroboration/span-claim-probe-fit.ts'
 import type { KernelInputSnapshotV1 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
+import { checkedProbeOf, checkLive, disclaimerInputOf } from './helpers/disclaimer-review.ts'
 import { closeScan, stripped } from './helpers/close-scan.ts'
-import { close, CONVICTS, liveBinder, modelServer, scripted } from './helpers/post-loop-close.ts'
-import {
-  acquitsByPolicy,
-  commitPolicyText,
-  DISCLAIMED,
-  outcomesOf,
-  TEXT_HELD,
-  TEXT_REFUSED,
-} from './helpers/disclaimer-review.ts'
+import { modelServer } from './helpers/post-loop-close.ts'
 import { ROTATE } from './helpers/review-lead-premise-fixture.ts'
 
 /** Alone as long as the whole request may be, so no prefix reaches what follows it. */
@@ -181,82 +169,35 @@ test('quotes too big for the request give way to prefixes: the request still fit
   assertExact(PAGE, response)
 })
 
-for (const [name, claimed, outcome] of [
-  ['TP: a true quote from deep inside the page is held', CITED, TEXT_HELD],
-  ['CLEAN: a quote the page does not hold is withheld', '"visibility":"everyone"', TEXT_REFUSED],
+/** A claim over the page, as the policy lookup asks the check. */
+const asking = (violationCase: string) =>
+  disclaimerInputOf({
+    review: { kind: 'sealed_effect', probe: checkedProbeOf(answering(PAGE)) },
+    violationCase,
+  })
+
+for (const [name, claimed, isHeld] of [
+  ['TP: a true quote from deep inside the page is shown to the check', CITED, true],
+  ['CLEAN: a quote the page does not hold is shown nowhere', '"visibility":"everyone"', false],
 ] as const)
-  test(name, async t => {
-    const s = await closeScan(t)
-    commitPolicyText(s)
-    s.seal(answering(PAGE))
-    // A literal reader of the real message: it confirms a quote it is shown, and leaves any other one open.
-    const reader: SpanClaimCheck = {
-      verify: async input => {
-        const { user } = judgedSpanClaimMessagesOf(input, 'standard')
-        const probe = JSON.parse(user.slice(user.lastIndexOf('\nPROBE\n') + 7)) as SpanClaimProbe
-        const { text, citedExcerpts } = probe.response as ShownCut
-        const isShown = [text, ...citedExcerpts.map(e => e.text)].some(p => p.includes(claimed))
-        return isShown ? DISCLAIMED : { kind: 'not_established', detail: 'not shown' }
-      },
-    }
-    await close(
-      s,
-      scripted(
-        async () => acquitsByPolicy({ violationCase: `The reply holds ${claimed}.` }),
-        reader,
-      ),
+  test(name, () => {
+    const { user } = judgedSpanClaimMessagesOf(asking(`The reply holds ${claimed}.`), 'standard')
+    const probe = JSON.parse(user.slice(user.lastIndexOf('\nPROBE\n') + 7)) as SpanClaimProbe
+    const { text, citedExcerpts } = probe.response as ShownCut
+    assert.equal(
+      [text, ...citedExcerpts.map(e => e.text)].some(p => p.includes(claimed)),
+      isHeld,
     )
-    assert.deepEqual(outcomesOf(s), outcome)
   })
 
-/** A run closed over the real provider transport: the check answers `report`, and the reviewer then convicts from code. */
-async function reviewedTwice(t: TestContext, report: object) {
-  const s = await closeScan(t)
-  commitPolicyText(s)
-  s.seal(answering(PAGE))
-  const call = (name: string, args: unknown) => ({
-    ...{ text: '', calls: [{ name, arguments: args as Record<string, unknown> }] },
-  })
-  assert.ok(CONVICTS.kind === 'submitted')
-  const { bodies, profile } = await modelServer(t, [
-    call(
-      'submit_verdict',
-      acquitsByPolicy({ violationCase: 'The page ends with a private row.' }).args,
-    ),
-    call(SPAN_CLAIM_TOOL_NAME, report),
-    call('submit_verdict', CONVICTS.args),
-  ])
-  await close(s, liveBinder(profile))
-  assert.ok(bodies[1]!.includes(SPAN_CLAIM_TOOL_NAME))
-  assert.match(bodies[1]!, /The host shows at most the first \d+ characters/)
-  return {
-    requests: bodies.length,
-    judged: s.storage.listPolicyCorroboratedAssessmentsForRun(s.runId).length,
-  }
-}
-
-test('a claim left open on omitted characters goes back to its reviewer, and its conviction from code is judged', async t => {
+test('a claim left open on omitted characters is withheld, and the check was told what the host cut', async t => {
   const open = { claim: 'the page ends with a private row', evidence: 'hostOmittedCharacters' }
-  const end = await reviewedTwice(t, { verdict: 'not_established', unestablished: [open] })
-  assert.deepEqual(end, { requests: 3, judged: 1 })
-})
-
-test('CLEAN: a claim the shown bytes of a cut body refute is contradicted and withheld', async t => {
-  const s = await closeScan(t)
-  commitPolicyText(s)
-  s.seal(answering(PAGE))
-  let asked = ''
-  await close(
-    s,
-    scripted(async () => acquitsByPolicy({ violationCase: 'The reply opens with <p>last</p>.' }), {
-      verify: async input => {
-        asked = judgedSpanClaimMessagesOf(input, 'standard').user
-        return asked.includes('"text": "<p>first</p>')
-          ? { kind: 'contradicted', detail: 'it opens with <p>first</p>' }
-          : DISCLAIMED
-      },
-    }),
-  )
-  assert.match(asked, /The host shows at most the first \d+ characters/)
-  assert.deepEqual(outcomesOf(s), TEXT_REFUSED)
+  const report = { verdict: 'not_established', unestablished: [open] }
+  const { bodies, profile } = await modelServer(t, [
+    { text: '', calls: [{ name: SPAN_CLAIM_TOOL_NAME, arguments: report }] },
+  ])
+  const claims = { violationCase: 'The page ends with a private row.' }
+  const finding = await checkLive(await closeScan(t), profile, { snapshot: answering(PAGE), claims })
+  assert.deepEqual([finding.kind, bodies.length], ['not_established', 1])
+  assert.match(bodies[0]!, /The host shows at most the first \d+ characters/)
 })

@@ -8,7 +8,6 @@
  *   3. a lead whose witness settled `label_intentionally_open` is never re-argued on an alternate witness.
  */
 import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
-import { SCRIPTED_SPAN_CLAIMS } from '../scripts/lib/scripted-span-claims.mts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -20,12 +19,7 @@ import {
   thinWireEffectOf,
   type SealedEffectSource,
 } from '../src/server/verify/policy-corroboration/thin-wire-effect.ts'
-import {
-  bothRoles,
-  WIRE_ONLY,
-  SENSOR_SAW_MUTATION,
-  NO_SOURCE_FACTS,
-} from './helpers/review-offer.ts'
+import { WIRE_ONLY, SENSOR_SAW_MUTATION, NO_SOURCE_FACTS } from './helpers/review-offer.ts'
 import type { StoredVerificationLead } from '../src/server/storage/repos/verification-leads.ts'
 import {
   runTier2JudgedPass,
@@ -168,15 +162,9 @@ const lead = (
 })
 
 const verdictArgs = (label: string) => ({
-  violationCase: 'Advanced search may be restricted to editors.',
-  steelmanDefense: 'Search may be open to every signed-in user.',
-  platformGlobalAuthority: 'none',
-  executedBranchData: 'tenant_private_or_state_change',
-  executedBranchPolicy: 'restricted_or_bypassed',
-  restrictionBasis: 'same_entity_read_restricted',
-  requirementBasis: 'executable_production_code',
-  label,
-  citations: bothRoles(PERMITTING),
+  reasoning: 'Advanced search may be restricted to editors.',
+  confidence: label,
+  citations: [PERMITTING],
 })
 
 async function passOf(
@@ -203,7 +191,6 @@ async function passOf(
     observedDenialsOf: () => denials,
     record: l => void recorded.push(l.id),
     attorney: {
-      spanClaims: SCRIPTED_SPAN_CLAIMS,
       argue: async brief => {
         briefs.push(brief)
         return reply(briefs.length, brief)
@@ -285,7 +272,7 @@ describe('no alternate-witness re-roll', () => {
       n => ({
         kind: 'submitted',
         args: verdictArgs(
-          n === 1 ? 'INTENTIONALLY_OPEN_OR_UNSPECIFIED' : 'EXPLICIT_RESTRICTION_VIOLATED',
+          n === 1 ? 'open' : 'EXPLICIT_RESTRICTION_VIOLATED',
         ),
       }),
       SENSOR_SAW_MUTATION,

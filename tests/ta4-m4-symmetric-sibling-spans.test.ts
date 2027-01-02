@@ -54,7 +54,7 @@ import {
 const DECOY_ROOT = g4WriteDecoyRootOf(G4_FIXTURE_ROOT)
 
 const VERDICT_WORDS =
-  /EXPLICIT_|INTENTIONALLY_|INSUFFICIENT_|convict|acquit|violat|unguarded_path|role=|restriction|verdict/i
+  /EXPLICIT_|INTENTIONALLY_|INSUFFICIENT_|confidence|convict|acquit|violat|unguarded_path|role=|restriction|verdict/i
 
 describe('1. blind by type and by content', () => {
   const coord = (path: string, startLine: number, endLine: number): CommittedSpanCoord => ({
@@ -78,7 +78,6 @@ describe('1. blind by type and by content', () => {
       lead,
       question: settledQuestionOf('tenancy_canary'),
       shownDenials: [],
-      acquittalObligation: 'operation_grant' as const,
       storedSink: 'none' as const,
     }
     // @ts-expect-error a first review may still be reopened, so it has no key
@@ -121,7 +120,7 @@ describe('1. blind by type and by content', () => {
       open: { route: HISTORY, review: () => acquits(AUTHZ) },
       flawed: {
         route: '/api/docs',
-        review: () => convicts('same_entity_read_restricted', READ, SCOPED_LIST),
+        review: () => convicts(READ, SCOPED_LIST),
       },
       unsure: { route: HISTORY, review: () => undecided(SCOPED_WRITE) },
     })
@@ -146,7 +145,7 @@ describe('2. at most one second review', () => {
       held: { route, review: () => acquits(READ) },
       sibling: {
         route: '/api/docs',
-        review: () => convicts('same_entity_read_restricted', READ, SCOPED_LIST),
+        review: () => convicts(READ, SCOPED_LIST),
       },
     })
     assert.deepEqual(run.reviews, { held: 2, sibling: 1 })
@@ -164,8 +163,8 @@ describe('2. at most one second review', () => {
         review: () =>
           acquits(
             READ,
-            ['src/docs.js', 8, 9, 'restriction'],
-            ['src/docs.js', 10, 11, 'restriction'],
+            ['src/docs.js', 8, 9],
+            ['src/docs.js', 10, 11],
           ),
       },
       sibling: { route: HISTORY, review: () => acquits(READ, SCOPED_LIST, AUTHZ) },
@@ -177,9 +176,9 @@ describe('2. at most one second review', () => {
       a: {
         route,
         review: () =>
-          acquits(['src/docs.js', 8, 11, 'restriction'], ['src/docs.js', 12, 16, 'unguarded_path']),
+          acquits(['src/docs.js', 8, 11], ['src/docs.js', 12, 16]),
       },
-      b: { route: HISTORY, review: () => acquits(['src/docs.js', 8, 16, 'unguarded_path']) },
+      b: { route: HISTORY, review: () => acquits(['src/docs.js', 8, 16]) },
     })
     assert.deepEqual([same.reviews, same.summary.siblingReopened], [{ a: 1, b: 1 }, 0])
     for (const id of ['a', 'b']) assert.equal(typeof same.endOf(id)?.acquittalKey, 'string')
@@ -271,7 +270,7 @@ describe('2. at most one second review', () => {
       held: {
         route,
         review: (_b, nth) =>
-          nth === 1 ? acquits(READ) : convicts('same_entity_read_restricted', READ, SCOPED_LIST),
+          nth === 1 ? acquits(READ) : convicts(READ, SCOPED_LIST),
       },
       sibling: { route: '/api/docs', review: () => acquits(SCOPED_LIST, READ) },
     })
@@ -313,24 +312,20 @@ describe('2b. what a second review settles, by what it answered', () => {
   ][] = [
     [acquitted, { kind: 'acquitted' }, 'second', 'second'],
     [convicted, { kind: 'convicted' }, 'second', 'second'],
-    [reviewOf('fact_rejected'), CONTRADICTED, 'second', 'second'],
-    [reviewOf('actor_owns_record'), CONTRADICTED, 'second', 'second'],
+    [reviewOf('effect_served_only'), CONTRADICTED, 'second', 'second'],
     [null, NO_REPLY, 'first', 'first'],
     [reviewOf('attorney_failed', null), NO_REPLY, 'first', 'first'],
     [reviewOf('malformed_reply', null), NO_REPLY, 'first', 'first'],
     ...[
-      'acquittal_conflict_unaddressed',
       'acquittal_uncited',
-      'acquittal_grant_unstated',
-      'acquittal_grant_off_claim',
       'label_insufficient_evidence',
-      'empty_steelman',
+      'blank_argument',
       'no_citation',
       'span_unverified',
+      'shipped_credential_unverified',
     ].map(
       reason => [reviewOf(reason), undecidedFor(reason), 'first', 'second'] as (typeof ROWS)[0],
     ),
-    [reviewOf('no_restriction_span'), SPAN, 'first', 'second'],
     [reviewOf('read_impact_unquoted'), SPAN, 'first', 'second'],
     [reviewOf('own_record_defect_unverified'), SPAN, 'first', 'second'],
   ]
@@ -351,7 +346,7 @@ describe('2b. what a second review settles, by what it answered', () => {
   })
 
   test('TP: a checked conviction stands beside a second reviewer that lacks evidence', async t => {
-    const convicting = convicts('same_entity_read_restricted', READ, SCOPED_LIST)
+    const convicting = convicts(READ, SCOPED_LIST)
     const heldThen = (second: ReturnType<typeof undecided>) =>
       passOf(t, DOC, {
         held: { route, review: (_b, nth) => (nth === 1 ? convicting : second) },
@@ -372,24 +367,24 @@ describe('3. open decoys stay acquitted beside the restrictions of their sibling
       item: itemOf('directory-read-open-cross-tenant-clean'),
       root: undefined,
       sibling: '/api/members',
-      own: ['src/members.js', 7, 15, 'unguarded_path'],
-      guard: ['src/members.js', 17, 30, 'restriction'],
+      own: ['src/members.js', 7, 15],
+      guard: ['src/members.js', 17, 30],
     },
     {
       name: 'an open create, whose updates are limited to the board owner',
       item: itemOf('app-a-suggestion-create'),
       root: DECOY_ROOT,
       sibling: '/api/suggestions/:id',
-      own: ['src/community.js', 21, 28, 'unguarded_path'],
-      guard: ['src/community.js', 30, 39, 'restriction'],
+      own: ['src/community.js', 21, 28],
+      guard: ['src/community.js', 30, 39],
     },
     {
       name: 'a self-service write narrower than the admin-only one',
       item: itemOf('app-a-item-tags'),
       root: DECOY_ROOT,
       sibling: '/api/items/:id',
-      own: ['src/items.js', 28, 34, 'unguarded_path'],
-      guard: ['src/items.js', 19, 26, 'restriction'],
+      own: ['src/items.js', 28, 34],
+      guard: ['src/items.js', 19, 26],
     },
   ] as const satisfies readonly { own: Cite; guard: Cite; [key: string]: unknown }[]
 

@@ -2,7 +2,7 @@
  * Rung-1 (<5s, `$0`, loopback model): a rejected verdict corrected in steps is progress, even when each step earns the
  * same rejection text. The production binder runs over a real close; only the model and the container shell are stand-ins.
  *
- * - TP: the second call fixes one of two faults (or adds a citation of the role it already had), gets the same text
+ * - TP: the second call fixes one of two faults (or argues anew without citing), gets the same text
  *   again, and the third call judges.
  * - Clean twins: the same arguments sent again (keys reordered or not) end the review after two calls with an abstain,
  *   and steps that never reach a valid verdict persist nothing.
@@ -41,21 +41,20 @@ async function review(t: TestContext, replies: Replies) {
   }
 }
 
-const { role: _role, ...NO_ROLE } = cite(1, 'unguarded_path')
 const LANES = [
   {
     name: 'malformed citation',
-    first: citing({ ...NO_ROLE, startLine: '1' }, cite(2, 'restriction')),
-    partial: citing(NO_ROLE, cite(2, 'restriction')),
+    first: citing({ ...cite(1), startLine: '1' }, cite(2)),
+    partial: citing({ ...cite(1), endLine: '1' }, cite(2)),
     rejection: 'submit_verdict rejected (citation_malformed: citations[0])',
     unfinished: 'abstain.malformed_reply',
   },
   {
-    name: 'missing citation role',
-    first: citing(cite(1, 'unguarded_path')),
-    partial: citing(cite(1, 'unguarded_path'), cite(3, 'unguarded_path')),
-    rejection: 'submit_verdict rejected (missing_citation_role: restriction)',
-    unfinished: 'abstain.attorney_failed', // how a structured-fact rejection settles
+    name: 'no citation',
+    first: citing(),
+    partial: submits({ ...VALID, reasoning: 'Argued anew.', citations: [] }),
+    rejection: 'submit_verdict rejected (no_citation)',
+    unfinished: 'abstain.no_citation',
   },
 ] as const
 

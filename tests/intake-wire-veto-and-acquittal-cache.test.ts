@@ -6,7 +6,6 @@
  * Store, selector, intake, runner and git intake are the real ones; only the model behind `AttorneyPort` is scripted.
  */
 import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
-import { SCRIPTED_SPAN_CLAIMS } from '../scripts/lib/scripted-span-claims.mts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -58,21 +57,15 @@ import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/stat
 import { evidenceOf } from './helpers/lead-witness.ts'
 import { placeRun } from './helpers/place-run.ts'
 
-const OPEN = 'INTENTIONALLY_OPEN_OR_UNSPECIFIED'
-const UNSETTLED = 'INSUFFICIENT_EVIDENCE'
+const OPEN = 'open'
+const UNSETTLED = 'low'
 const RBAC = 'intra_tenant_rbac'
 
 const verdictArgs = (label: string) => ({
-  violationCase: 'The handler runs with no check.',
-  steelmanDefense: 'Members are meant to call it.',
-  platformGlobalAuthority: 'none',
-  executedBranchData: 'tenant_private_or_state_change',
-  executedBranchPolicy: 'unspecified',
-  restrictionBasis: 'none',
-  requirementBasis: 'none_found',
-  label,
+  reasoning: 'The handler runs with no check.',
+  confidence: label,
   // Both committed sources of this file hold an executable first line there.
-  citations: [{ path: 'src/docs.js', startLine: 1, endLine: 1, role: 'unguarded_path' }],
+  citations: [{ path: 'src/docs.js', startLine: 1, endLine: 1 }],
 })
 
 const stripped = JSON.parse(strippedSnapshotRow().snapshotJson) as KernelInputSnapshotV1
@@ -145,7 +138,6 @@ test('a sealed acquittal is keyed on its evidence, never on the draw', async t =
           packets.push(brief)
           return { kind: 'submitted', args: verdictArgs(opts.label ?? OPEN) }
         },
-        spanClaims: SCRIPTED_SPAN_CLAIMS,
       },
       authority: NO_RUN_AUTHORITY,
       effects: WIRE_ONLY,
@@ -246,7 +238,7 @@ async function liveRun(t: TestContext) {
         startTier2JudgedPass(s, plan, intake, wall, () => ({
           kind: 'bound',
           model: 'scripted',
-          port: { argue, spanClaims: SCRIPTED_SPAN_CLAIMS },
+          port: { argue },
           close: async () => undefined,
           spendUsd: () => 0,
         })),

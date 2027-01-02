@@ -1,6 +1,6 @@
 /**
  * Rung 1 (<5s, `$0`, loopback only): a contradiction the span-claim check reports counts only when it quotes a cited line or
- * the recorded probe. One that quotes the reviewer's own steelman asks the check again and never reaches the reviewer.
+ * the recorded probe. One that quotes the reviewer's own steelman asks the check again.
  * Whether the live model quotes well is a live property, not measured here.
  */
 import assert from 'node:assert/strict'
@@ -19,15 +19,8 @@ import {
   unheldQuoteOf,
 } from '../src/server/verify/policy-corroboration/span-claim-quotes.ts'
 import { closeScan, stripped } from './helpers/close-scan.ts'
-import {
-  acquitsByPolicy,
-  commitPolicyText,
-  DISCLAIMS,
-  outcomesOf,
-  TEXT_HELD,
-  TEXT_REFUSED,
-} from './helpers/disclaimer-review.ts'
-import { close, CONVICTS, liveBinder, modelServer } from './helpers/post-loop-close.ts'
+import { checkLive, DISCLAIMED, DISCLAIMS } from './helpers/disclaimer-review.ts'
+import { modelServer } from './helpers/post-loop-close.ts'
 import { ROTATE } from './helpers/review-lead-premise-fixture.ts'
 
 const STEELMAN = 'Members may be meant to rotate every key of their team.'
@@ -43,50 +36,39 @@ const quoting = (...quotes: readonly string[]) =>
       ...{ claim: 'list has no role check', opposingQuote, line: 'src/keys.js:2' },
     })),
   })
-assert.ok(CONVICTS.kind === 'submitted')
-const CONVICTION = call('submit_verdict', CONVICTS.args as object)
-// The check is shown every cited line, so the acquittal cites the one the contradiction quotes.
-const FIRST = call(
-  'submit_verdict',
-  acquitsByPolicy({
-    steelmanDefense: STEELMAN,
-    citations: (CONVICTS.args as { readonly citations: readonly object[] }).citations,
-  }).args as object,
-)
 const HELD = call(SPAN_CLAIM_TOOL_NAME, DISCLAIMS)
 const GENUINE = quoting(SOURCE_LINE)
 const FABRICATED = quoting(STEELMAN)
-const SENT_BACK = 'rejected (policy_text_refused)'
 
-/** One run closed for real over the provider transport; replies that would settle the acquittal follow the script. */
-async function reviewed(t: TestContext, script: Parameters<typeof modelServer>[1]) {
-  const s = await closeScan(t)
-  commitPolicyText(s)
-  s.seal(stripped())
-  const { bodies, profile } = await modelServer(t, [...script, FIRST, HELD])
-  await close(s, liveBinder(profile))
-  return { bodies, end: { outcomes: outcomesOf(s), requests: bodies.length } }
+/** One claim checked over the provider transport, beside the cited line; a report that would settle it follows the script. */
+async function checked(t: TestContext, script: Parameters<typeof modelServer>[1]) {
+  const { bodies, profile } = await modelServer(t, [...script, HELD])
+  const claims = {
+    steelmanDefense: STEELMAN,
+    citedSpans: [{ path: 'src/keys.js', startLine: 2, endLine: 2, text: SOURCE_LINE }],
+  }
+  const finding = await checkLive(await closeScan(t), profile, { claims })
+  return { bodies, finding, requests: bodies.length }
 }
 
-describe('1. a quote of the reviewer or of nothing asks the check again, never the reviewer', () => {
+describe('1. a quote of the reviewer or of nothing asks the check again', () => {
   for (const [name, report] of [
     ['the steelman', FABRICATED],
     ['a line nobody recorded', quoting('requireOwner(req)')],
     ['two quotes, neither of them recorded', quoting('requireOwner(req)', STEELMAN)],
   ] as const)
     test(`${name}: the re-asked check upholds the same claim`, async t => {
-      const { bodies, end } = await reviewed(t, [FIRST, report, HELD])
-      assert.deepEqual(end, { outcomes: TEXT_HELD, requests: 3 })
-      const [, asked, again] = bodies as [string, string, string]
+      const { bodies, finding, requests } = await checked(t, [report])
+      assert.deepEqual([finding, requests], [DISCLAIMED, 2])
+      const [asked, again] = bodies as [string, string]
       const reminder = 'REPLY FORMAT'
       assert.ok(!asked.includes(reminder) && again.includes(reminder))
       assert.ok(again.includes(QUOTE_SOURCE_RULE) && again.includes('CITED SPANS'))
-      assert.ok(!bodies.some(body => body.includes(SENT_BACK)))
     })
 
   test('CLEAN: a check that never quotes the evidence upholds nothing', async t => {
-    const { end } = await reviewed(t, [FIRST, FABRICATED, FABRICATED, FABRICATED])
-    assert.deepEqual(end, { outcomes: TEXT_REFUSED, requests: 4 })
+    const { finding, requests } = await checked(t, [FABRICATED, FABRICATED, FABRICATED])
+    assert.deepEqual([finding.kind, requests], ['decode_failed', 3])
   })
 })
 
@@ -95,18 +77,11 @@ for (const [name, report] of [
   ['before a quote of the steelman', quoting(SOURCE_LINE, STEELMAN)],
   ['after a quote of the steelman', quoting(STEELMAN, SOURCE_LINE)],
 ] as const)
-  describe(`2. a cited line listed ${name}`, () => {
-    test('CLEAN: the check is never asked again, and the same acquittal settles nothing', async t => {
-      const { end } = await reviewed(t, [FIRST, report, FIRST])
-      assert.deepEqual(end, { outcomes: TEXT_REFUSED, requests: 3 })
-    })
-
-    test('TP: the reviewer sees it, and its conviction is judged without another check', async t => {
-      const { bodies, end } = await reviewed(t, [FIRST, report, CONVICTION])
-      assert.deepEqual(end, { outcomes: { judged: 1 }, requests: 3 })
-      assert.ok(bodies[2]!.includes(SENT_BACK) && bodies[2]!.includes(SOURCE_LINE))
-      assert.ok(!bodies[2]!.includes(`src/keys.js:2: ${STEELMAN}`))
-    })
+  test(`2. CLEAN: a cited line listed ${name} withholds the claim, and the check is never asked again`, async t => {
+    const { finding, requests } = await checked(t, [report])
+    assert.ok(finding.kind === 'contradicted')
+    assert.equal(requests, 1)
+    assert.ok(finding.detail.includes(SOURCE_LINE) && !finding.detail.includes(STEELMAN))
   })
 
 describe('3. what counts as a quote of the evidence', () => {
@@ -123,7 +98,7 @@ describe('3. what counts as a quote of the evidence', () => {
   const texts = quotableTextsOf(
     [
       {
-        ...{ path: 'src/a.js', startLine: 3, endLine: 4, role: 'restriction' },
+        ...{ path: 'src/a.js', startLine: 3, endLine: 4 },
         text: 'if (!user.canRead) [masked]\n  throw new Denied()',
       },
     ],

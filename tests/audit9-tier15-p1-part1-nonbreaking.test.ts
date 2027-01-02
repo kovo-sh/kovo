@@ -22,7 +22,7 @@ import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { disclaimerInputOf } from './helpers/disclaimer-review.ts'
-import { bothRoles, offerOf, SENSOR_SAW_MUTATION, NO_SOURCE_FACTS } from './helpers/review-offer.ts'
+import { offerOf, SENSOR_SAW_MUTATION, NO_SOURCE_FACTS } from './helpers/review-offer.ts'
 import type { StoredVerificationLead } from '../src/server/storage/repos/verification-leads.ts'
 import { Store } from '../src/server/store.ts'
 import {
@@ -38,6 +38,7 @@ import { NOTHING_OMITTED } from '../src/server/verify/policy-corroboration/omitt
 import { exportPinnedTree } from '../src/server/verify/policy-corroboration/intake-pin.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration/lexical-liveness.ts'
 import {
+  maskedSpanText,
   pinRepoIntake,
   rejectedSpanText,
   releaseRepoIntake,
@@ -49,12 +50,11 @@ import {
   policyDisclaimerPromptOf,
 } from '../src/server/verify/policy-corroboration/policy-disclaimer-check.ts'
 import { decodeSpanClaimReport } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
-import { shownCodeOf } from '../src/server/verify/policy-corroboration/span-claim-review.ts'
 import { submitVerdictTool } from '../src/server/verify/policy-corroboration/submit-verdict.ts'
 import { createVerdictSubmissions } from '../src/server/verify/policy-corroboration/verdict-submissions.ts'
 import {
-  DEFENSE_ATTORNEY_LABELS,
-  type LabelPermutation,
+  VERDICT_CONFIDENCES,
+  type ConfidenceOrder,
 } from '../src/server/verify/policy-corroboration/verdict.ts'
 import type { KernelInputSnapshotV1 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { ORIGIN, strippedSnapshotRow } from './helpers/review-lead-premise-fixture.ts'
@@ -151,15 +151,9 @@ test('a path the intake commit does not hold is looked up once per pin; a reject
 })
 
 const conviction = {
-  violationCase: 'Rotation is owner-only.',
-  steelmanDefense: 'Members may be meant to rotate.',
-  platformGlobalAuthority: 'none',
-  executedBranchData: 'tenant_private_or_state_change',
-  executedBranchPolicy: 'restricted_or_bypassed',
-  restrictionBasis: 'same_entity_read_restricted',
-  requirementBasis: 'executable_production_code',
-  label: 'EXPLICIT_RESTRICTION_VIOLATED',
-  citations: bothRoles({ path: 'keys.js', startLine: 1, endLine: 4 }),
+  reasoning: 'Rotation is owner-only.',
+  confidence: 'high',
+  citations: [{ path: 'keys.js', startLine: 1, endLine: 4 }],
 } as const
 
 const snapshot = (): KernelInputSnapshotV1 =>
@@ -193,9 +187,6 @@ async function judgedWith(repo: PinnedRepo, invocation: AttorneyInvocation) {
     record: () => undefined,
     attorney: {
       argue: async () => invocation,
-      spanClaims: {
-        verify: async () => assert.fail('no second check of a conviction'),
-      },
     },
     liveness: LEXICAL_SPAN_LIVENESS,
     random: { kind: 'seeded', seed: 9 },
@@ -220,11 +211,10 @@ test('F14: a report that names a contradiction verifies nothing; a cited convict
   assert.equal(summary.judged, 1)
 })
 
-test('F15: a verdict beside any other tool call never settles and admits nothing; a sole admission stands', async t => {
+test('F15: a verdict beside any other tool call never settles, whatever it says', async t => {
   const dir = scratch(t)
   const repo = await pinned(t, committed(dir, { 'keys.js': KEYS_JS }), join(dir, 'pins'))
-  const [a, b, c] = DEFENSE_ATTORNEY_LABELS
-  const labels: LabelPermutation = [a!, b!, c!]
+  const labels: ConfidenceOrder = VERDICT_CONFIDENCES
   const brief: AttorneyBrief = {
     leadId: 'lead-1',
     system: '',
@@ -252,18 +242,11 @@ test('F15: a verdict beside any other tool call never settles and admits nothing
   })
 
   const drafted = open()
-  const admission = { ...conviction, platformGlobalAuthority: 'checked_and_held' }
-  drafted.submit(2, JSON.stringify(admission))
+  drafted.submit(2, JSON.stringify({ ...conviction, confidence: 'open' }))
   assert.deepEqual(drafted.submit(1, valid), {
     kind: 'accepted',
     invocation: { kind: 'submitted', args: conviction },
   })
-
-  const admitting = open()
-  admitting.submit(1, JSON.stringify(admission))
-  const flipped = admitting.submit(1, valid)
-  assert.ok(flipped.kind === 'accepted' && flipped.invocation.kind === 'no_verdict')
-  assert.match(flipped.invocation.detail, /^sticky_contradiction: /)
 })
 
 test('F17: a clean checkout pins HEAD; a dirty one pins exactly the tree the scan ran against', async t => {
@@ -443,8 +426,7 @@ test('F19: the checker reads masked source, and both prompts state the untrusted
   const span = { path: 'keys.js', startLine: 2, endLine: 5 }
   const [check] = verifyCitedSpans(LEXICAL_SPAN_LIVENESS, repo, [span])
   assert.ok(check?.kind === 'verified')
-  const pass = { repo, liveness: LEXICAL_SPAN_LIVENESS }
-  const citedSpans = shownCodeOf(pass, [{ span: check.span, role: 'restriction' }])
+  const citedSpans = [{ ...span, text: maskedSpanText(LEXICAL_SPAN_LIVENESS, repo, check.span) }]
   const lines = citedSpans[0]!.text.split('\n')
   assert.equal(lines.length, 4, 'line numbers are preserved')
   assert.match(lines[0]!, /^ +rotate\(\) \[masked\]$/, 'a comment opened above the span is masked')

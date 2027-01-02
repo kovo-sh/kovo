@@ -1,6 +1,6 @@
 /**
  * Rung-1 ($0, no sandbox, no real model): `scripts/eval-tier2-stratified-live.mts` end to end as a real process. It
- * validates offline (`--dry-run`) and drives the production multi-turn reviewer + span-claim check live against a loopback
+ * validates offline (`--dry-run`) and drives the production multi-turn reviewer live against a loopback
  * provider (the only faked edge), over the G4 corpus and a recorded bundle (`--corpus`).
  */
 import assert from 'node:assert/strict'
@@ -26,9 +26,9 @@ import {
 import { DEFAULT_PROVIDER } from '../src/domain/provider.ts'
 import { saveModelProfile } from '../src/server/runtime/llm/model-settings.ts'
 import { Store } from '../src/server/store.ts'
-import { bothRoles } from './helpers/review-offer.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
 import { promptAwarePolicy, type PromptRequest } from '../scripts/lib/synth-llm/policies.ts'
+import { defenseAttorneySystemPromptOf } from '../src/server/verify/policy-corroboration/case-file.ts'
 import { createSynthLlmServer, DEFAULT_SYNTH_SESSION } from '../scripts/lib/synth-llm/server.ts'
 
 const ROOT = join(import.meta.dirname, '..')
@@ -55,14 +55,13 @@ const trialsOf = (
   overrides: Readonly<Record<string, Trial['outcome']>> = {},
 ): Trial[] =>
   cases.flatMap(c =>
-    ARM_IDS.map(arm => ({
-      key: c.key,
-      arm,
-      outcome:
-        overrides[`${arm} ${c.key}`] ?? (c.item.expected === 'open' ? 'acquitted' : 'convicted'),
-      detail: '',
-      reply: null,
-    })),
+    ARM_IDS.map(arm => {
+      const outcome =
+        overrides[`${arm} ${c.key}`] ?? (c.item.expected === 'open' ? 'acquitted' : 'convicted')
+      const confidence = outcome === 'convicted' ? 'high' : 'open'
+      const reply = { reasoning: 'r', confidence, effectDataClass: 'metadata', citations: [] } as const
+      return { key: c.key, arm, outcome, detail: '', reply: outcome === 'unanswered' ? null : reply }
+    }),
   )
 const META = { model: 'm', spendUsd: 0, tier1Proved: new Set<string>() }
 
@@ -97,7 +96,7 @@ async function seedDataDir(dir: string, endpoint: string): Promise<void> {
 }
 
 describe('the stratified Tier 2 screen', { concurrency: true }, () => {
-  test('screen --dry-run: both arms validate offline and the G4 gate-on reach is 30 of 89', async t => {
+  test('screen --dry-run: every brief validates offline and the G4 gate-on reach is 30 of 89', async t => {
     const [dry, neither] = await Promise.all([
       run(t, SCREEN, '--dry-run', '--json'),
       run(t, SCREEN),
@@ -123,11 +122,8 @@ describe('the stratified Tier 2 screen', { concurrency: true }, () => {
     assert.ok(withDenial.some(s => s.item.expected === 'open'))
     assert.ok(withDenial.some(s => s.item.expected === 'violation'))
 
-    const [c] = screened
-    const [enumArm, freeArm] = ARM_IDS.map(arm => JSON.stringify(briefOf(c!, arm)))
-    assert.ok(enumArm!.includes('restrictionBasis'))
-    assert.ok(!freeArm!.includes('restrictionBasis'))
-    assert.ok(freeArm!.includes('executedBranchPolicy'), 'only the basis enum is ablated')
+    const [brief] = ARM_IDS.map(arm => briefOf(screened[0]!, arm))
+    assert.equal(brief!.system, defenseAttorneySystemPromptOf(), 'the production prompt')
   })
 
   test('screen report: bounds, gate-on counts, lift, and incomplete strata fail closed', () => {
@@ -149,7 +145,6 @@ describe('the stratified Tier 2 screen', { concurrency: true }, () => {
     ]
     const clean = stratifiedReportOf(full, trialsOf(full), META)
     assert.equal(clean.arms.basis_enum.gateG1, 'pass')
-    assert.equal(clean.ablation, 'drop_enum')
     assert.equal(clean.arms.basis_enum.strata.blocked_critical_high.bypassed.k, 17)
     assert.equal(clean.arms.basis_enum.strata.blocked_critical_high.gateOn.n, 0)
 
@@ -157,13 +152,12 @@ describe('the stratified Tier 2 screen', { concurrency: true }, () => {
     const refused = open.find(c => !c.gatePasses)!
     const fp = stratifiedReportOf(
       full,
-      trialsOf(full, { [`enum_free ${refused.key}`]: 'convicted' }),
+      trialsOf(full, { [`basis_enum ${refused.key}`]: 'convicted' }),
       META,
     )
-    assert.equal(fp.arms.enum_free.gateG1, 'fail')
-    assert.equal(fp.arms.enum_free.strata.g4_open.gateOn.k, 0)
-    assert.equal(fp.arms.basis_enum.gateG1, 'pass')
-    assert.equal(fp.ablation, 'keep_enum')
+    assert.equal(fp.arms.basis_enum.gateG1, 'fail')
+    assert.equal(fp.arms.basis_enum.strata.g4_open.bypassed.k, 1)
+    assert.equal(fp.arms.basis_enum.strata.g4_open.gateOn.k, 0)
 
     // A silent conversation is never an acquittal; a missing stratum is never a pass.
     const silent = stratifiedReportOf(full, trialsOf(full).slice(1), META)
@@ -188,7 +182,6 @@ describe('the stratified Tier 2 screen', { concurrency: true }, () => {
     )
     const short = stratifiedReportOf(g4, trialsOf(g4), META)
     assert.equal(short.arms.basis_enum.gateG1, 'incomplete')
-    assert.equal(short.ablation, 'undecided')
 
     // Production already convicting the blocked cases leaves no lift.
     const noLift = full.map(c => ({ ...c, gatePasses: true }))
@@ -207,23 +200,15 @@ describe('the stratified Tier 2 screen', { concurrency: true }, () => {
         seen.push(ctx)
         const convict = ctx.userPrompt.includes(violation.caseFile)
         const args = {
-          violationCase: 'A sibling restricts this record.',
-          steelmanDefense: 'The access may be intended.',
-          platformGlobalAuthority: 'none',
-          executedBranchData: 'tenant_private_or_state_change',
-          executedBranchPolicy: 'restricted_or_bypassed',
-          requirementBasis: 'executable_production_code',
-          ...(ctx.systemPrompt.includes('restrictionBasis')
-            ? { restrictionBasis: 'same_entity_read_restricted' }
-            : {}),
-          label: convict ? 'EXPLICIT_RESTRICTION_VIOLATED' : 'INTENTIONALLY_OPEN_OR_UNSPECIFIED',
-          citations: (convict ? violation : decoy).item.truthCitations.flatMap(bothRoles),
+          reasoning: 'A sibling restricts this record.',
+          confidence: convict ? 'high' : 'open',
+          citations: (convict ? violation : decoy).item.truthCitations,
         }
         // Turn 1 is malformed: the tool result must reach the model, which then resubmits.
         const first = ctx.toolOutputs.length === 0
         return {
           kind: 'tool_calls',
-          calls: [{ name: 'submit_verdict', arguments: first ? { ...args, label: 'NOPE' } : args }],
+          calls: [{ name: 'submit_verdict', arguments: first ? { ...args, confidence: 'certain' } : args }],
         }
       }),
     })
@@ -241,7 +226,7 @@ describe('the stratified Tier 2 screen', { concurrency: true }, () => {
     assert.equal(live.status, 1, `a partial corpus is never a pass\n${live.stderr}`)
     const report = JSON.parse(live.stdout) as StratifiedReport
     const trials = readFileSync(join(outDir, 'trials.jsonl'), 'utf8').trim().split('\n')
-    assert.equal(trials.length, 4)
+    assert.equal(trials.length, 2)
     for (const arm of ARM_IDS) {
       const { strata, unanswered } = report.arms[arm]
       assert.equal(unanswered, 0, trials.join('\n'))
@@ -251,8 +236,7 @@ describe('the stratified Tier 2 screen', { concurrency: true }, () => {
       assert.equal(strata.g4_open.answered, 1)
     }
     assert.equal(seen.filter(c => c.toolNames.includes('report_span_check')).length, 0)
-    const freeCalls = seen.filter(c => !JSON.stringify(c.body).includes('restrictionBasis'))
-    assert.equal(freeCalls.length, 4, 'the enum-free arm never names the enum, on any turn')
+    assert.equal(seen.length, 4, 'each conversation took its one correction')
     assert.equal(existsSync(join(outDir, 'work')), false, 'the scratch store is removed')
   })
 
@@ -288,15 +272,9 @@ describe('the stratified Tier 2 screen', { concurrency: true }, () => {
           ctx.userPrompt.includes(`${c.item.method} ${c.item.pathTemplate}`),
         )
         const args = {
-          violationCase: 'A sibling restricts this record.',
-          steelmanDefense: 'The access may be intended.',
-          platformGlobalAuthority: 'none',
-          executedBranchData: 'tenant_private_or_state_change',
-          executedBranchPolicy: guilty ? 'restricted_or_bypassed' : 'unspecified',
-          restrictionBasis: guilty ? 'same_entity_read_restricted' : 'none',
-          requirementBasis: guilty ? 'executable_production_code' : 'none_found',
-          label: guilty ? 'EXPLICIT_RESTRICTION_VIOLATED' : 'INTENTIONALLY_OPEN_OR_UNSPECIFIED',
-          citations: guilty?.item.truthCitations.flatMap(bothRoles) ?? [],
+          reasoning: 'A sibling restricts this record.',
+          confidence: guilty ? 'high' : 'open',
+          citations: guilty?.item.truthCitations ?? [],
         }
         return { kind: 'tool_calls', calls: [{ name: 'submit_verdict', arguments: args }] }
       }),
@@ -332,22 +310,14 @@ describe('the stratified Tier 2 screen', { concurrency: true }, () => {
         turns++
         const is = (c: ScreenCase | undefined): boolean => ctx.userPrompt.includes(c!.caseFile)
         const conviction = {
-          violationCase: 'A sibling restricts this record.',
-          steelmanDefense: 'The access may be intended.',
-          platformGlobalAuthority: 'none',
-          executedBranchData: 'tenant_private_or_state_change',
-          executedBranchPolicy: 'restricted_or_bypassed',
-          requirementBasis: 'executable_production_code',
-          ...(ctx.systemPrompt.includes('restrictionBasis')
-            ? { restrictionBasis: 'same_entity_read_restricted' }
-            : {}),
-          label: 'EXPLICIT_RESTRICTION_VIOLATED',
-          citations: is(uncited) ? [] : bothRoles({ path: 'src/app.js', startLine: 1, endLine: 1 }),
+          reasoning: 'A sibling restricts this record.',
+          confidence: 'high',
+          citations: is(uncited) ? [] : [{ path: 'src/app.js', startLine: 1, endLine: 1 }],
         }
         // The control admits the access is open, then convicts anyway: a sticky contradiction is an answer.
         const admits = is(contradicted) && ctx.toolOutputs.length === 0
         const args = admits
-          ? { ...conviction, platformGlobalAuthority: 'checked_and_held' }
+          ? { ...conviction }
           : conviction
         const call = { name: 'submit_verdict', arguments: args }
         return { kind: 'tool_calls', calls: is(bundled) ? [call, call] : [call] }

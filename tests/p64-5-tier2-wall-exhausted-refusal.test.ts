@@ -2,7 +2,7 @@
  * Rung-1 (<5s, `$0`, loopback model): a review the pass wall stopped is `wallExhausted`, never a host fault, even when the
  * deadline is read off the clock before the wall's own timer fires. Real faults stay `faultedLeads`.
  */
-import { acquitsByPolicy, commitPolicyText } from './helpers/disclaimer-review.ts'
+import { disclaimerInputOf } from './helpers/disclaimer-review.ts'
 import assert from 'node:assert/strict'
 import { describe, test, type TestContext } from 'node:test'
 import { SwarmTurnRefusedError } from '../src/server/core/budgets/turn-gate.ts'
@@ -23,6 +23,7 @@ import {
   judgedSpanClaimMessagesOf,
   liveSpanClaimCheckOf,
 } from '../src/server/orchestration/run-session-span-claims.ts'
+import { UNWATCHED_FACT_CHECK } from '../src/server/observability/post-loop-verdict-records.ts'
 import { BudgetExceededError, ProviderFailureError } from '../src/server/runtime/llm/provider.ts'
 import { closeScan, stripped } from './helpers/close-scan.ts'
 import { livePhase2Signal } from './helpers/branded-seams.ts'
@@ -95,69 +96,63 @@ const refusing = (error: Error): SwarmLlmPort => ({
   },
 })
 
-/** `error` stops the attorney, or the span-claim check of its acquittal, while the pass signal has not aborted. */
-const STAGES = {
-  attorney: (error: Error): Tier2AttorneyBinder =>
-    scripted(() =>
-      orLimitEnd(async () => {
-        throw error
-      }),
-    ),
-  fact_check: (error: Error): Tier2AttorneyBinder =>
-    scripted(
-      async () => acquitsByPolicy(),
-      liveSpanClaimCheckOf(() => refusing(error), judgedSpanClaimMessagesOf, NOTHING_READ),
-    ),
-}
+/** `error` stops the attorney while the pass signal has not aborted. */
+const stoppedBy = (error: Error): Tier2AttorneyBinder =>
+  scripted(() =>
+    orLimitEnd(async () => {
+      throw error
+    }),
+  )
 
-for (const [stage, binderOf] of Object.entries(STAGES))
-  describe(`${stage}: a limit read before the wall signal aborts`, () => {
-    const endWith = async (t: TestContext, error: Error) => {
-      const s = await closeScan(t)
-      commitPolicyText(s)
-      s.seal(stripped())
-      await close(s, input => {
-        assert.equal(input.signal.aborted, false)
-        return binderOf(error)(input)
-      })
-      return endOf(s)
-    }
-
-    for (const [name, error] of WALL_ENDS)
-      test(`${name} is wall_exhausted`, async t => {
-        const end = await endWith(t, error)
-        assert.deepEqual([end['wallExhausted'], end['faultedLeads']], [1, []])
-        assert.deepEqual(end['outcomes'], { 'unsettled.wall_exhausted': 1 })
-      })
-
-    for (const [name, error] of FAULTS)
-      test(`${name} stays a fault`, async t => {
-        const end = await endWith(t, error)
-        assert.equal(end['wallExhausted'], 0)
-        assert.deepEqual(end['outcomes'], { 'faulted.lead_fault': 1 })
-        assert.equal((end['faultedLeads'] as readonly unknown[]).length, 1)
-      })
-  })
-
-describe('the live reviewer over a clock that passes the deadline ahead of the timer', () => {
-  const VERDICT = {
-    text: '',
-    calls: [
-      {
-        name: 'submit_verdict',
-        arguments: acquitsByPolicy().args as Record<string, unknown>,
-      },
-    ],
+describe('attorney: a limit read before the wall signal aborts', () => {
+  const endWith = async (t: TestContext, error: Error) => {
+    const s = await closeScan(t)
+    s.seal(stripped())
+    await close(s, input => {
+      assert.equal(input.signal.aborted, false)
+      return stoppedBy(error)(input)
+    })
+    return endOf(s)
   }
 
-  for (const [stage, replies] of [
-    ['attorney', [{ text: '', calls: [SHELL] }]],
-    ['fact_check', [VERDICT]],
-  ] as const)
-    test(`${stage} settles wall_exhausted and the shared signal is aborted`, async t => {
-      const { profile, bodies } = await modelServer(t, replies)
+  for (const [name, error] of WALL_ENDS)
+    test(`${name} is wall_exhausted`, async t => {
+      const end = await endWith(t, error)
+      assert.deepEqual([end['wallExhausted'], end['faultedLeads']], [1, []])
+      assert.deepEqual(end['outcomes'], { 'unsettled.wall_exhausted': 1 })
+    })
+
+  for (const [name, error] of FAULTS)
+    test(`${name} stays a fault`, async t => {
+      const end = await endWith(t, error)
+      assert.equal(end['wallExhausted'], 0)
+      assert.deepEqual(end['outcomes'], { 'faulted.lead_fault': 1 })
+      assert.equal((end['faultedLeads'] as readonly unknown[]).length, 1)
+    })
+})
+
+describe('the policy check: a limit read before the wall signal aborts', () => {
+  const endWith = (error: Error) =>
+    liveSpanClaimCheckOf(
+      () => refusing(error),
+      judgedSpanClaimMessagesOf,
+      NOTHING_READ,
+    ).verify(disclaimerInputOf(), new AbortController().signal, UNWATCHED_FACT_CHECK)
+
+  test('the wall ends it, and everything else is thrown to its caller', async () => {
+    for (const [name, error] of WALL_ENDS)
+      assert.deepEqual(await endWith(error), { kind: 'wall_exhausted' }, name)
+    for (const [name, error] of FAULTS) {
+      const end = await endWith(error).catch((thrown: unknown) => thrown)
+      assert.notDeepEqual(end, { kind: 'wall_exhausted' }, name)
+    }
+  })
+})
+
+describe('the live reviewer over a clock that passes the deadline ahead of the timer', () => {
+  test('the review settles wall_exhausted and the shared signal is aborted', async t => {
+      const { profile, bodies } = await modelServer(t, [{ text: '', calls: [SHELL] }])
       const s = await closeScan(t)
-      commitPolicyText(s)
       s.seal(stripped())
       const opened = s.open()
       let skewMs = 0
@@ -172,17 +167,10 @@ describe('the live reviewer over a clock that passes the deadline ahead of the t
       let signal: AbortSignal | null = null
       const binder: Tier2AttorneyBinder = input => {
         signal = input.signal
-        const bound = liveBinder(profile, () => {
+        return liveBinder(profile, () => {
           jump() // the attorney's command outlives the deadline
           return ''
         })(input)
-        assert.ok(bound.kind === 'bound')
-        const { argue, spanClaims } = bound.port
-        const verify: typeof spanClaims.verify = (...call) => {
-          jump()
-          return spanClaims.verify(...call)
-        }
-        return { ...bound, port: { argue, spanClaims: { verify } } }
       }
       await close(s, binder, { session })
       const end = endOf(s)

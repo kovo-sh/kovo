@@ -13,62 +13,8 @@ import { join } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
 import { TIER2_JUDGED_EVENT } from '../src/server/orchestration/run-session-judged.ts'
 import { projectReposDir } from '../src/server/remediation/github-repo-sync-api.ts'
-import { defenseAttorneySystemPromptOf } from '../src/server/verify/policy-corroboration/case-file.ts'
-import { ADJUDICATION_FACT_SPECS } from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
 import { closeScan, stripped } from './helpers/close-scan.ts'
 import { close, CONVICTS, liveBinder, modelServer } from './helpers/post-loop-close.ts'
-
-const flat = (text: string): string => text.replace(/\s+/g, ' ')
-const between = (text: string, from: string, to: string): string => {
-  const start = text.indexOf(from)
-  const end = text.indexOf(to, start)
-  assert.ok(start >= 0 && end > start, `${from} .. ${to}`)
-  return text.slice(start, end)
-}
-
-const REVIEWER = flat(defenseAttorneySystemPromptOf())
-
-describe('1. what the reviewer is told', () => {
-  const creates = between(REVIEWER, ' CREATES. ', ' OPEN READS. ')
-
-  test('TP: an open container does not excuse a create rule the request gets past', () => {
-    assert.ok(
-      creates.includes(
-        'That settles the container alone: when a create rule for that entity (an allowlist, or a validation, role or ' +
-          'entitlement rule) withholds a type, field or value from this actor and this request gets past it, (a) or (c) decides.',
-      ),
-    )
-    const { means } =
-      ADJUDICATION_FACT_SPECS.restrictionBasis.values.same_entity_same_operation_restricted
-    assert.ok(
-      means.includes('an allowlist, validation or entitlement rule on what a create may set'),
-    )
-  })
-
-  test('CLEAN: an ordinary own create is open, and a guard on existing records still restricts none', () => {
-    assert.ok(
-      creates.includes(
-        "Creating an ordinary record of the actor's own is open when the request gets past no such rule.",
-      ),
-    )
-    assert.ok(creates.includes('is NOT a contradicting sibling for the create'))
-  })
-
-  test('TP: a shared tenant or a role in it is no grant over live authority', () => {
-    const notGrants = between(REVIEWER, ' NOT GRANTS. ', ' UNASSIGNED RECORDS. ')
-    assert.ok(
-      notGrants.includes(
-        'Nor is a shared tenant, or a role in it, by itself a grant over what (d) protects: only the grant (d) names is.',
-      ),
-    )
-  })
-
-  test('CLEAN: the grant (d) names still excuses a manager of the target', () => {
-    const grant =
-      'authorizes managing that target in scope and holds or dominates the target principal'
-    assert.ok(REVIEWER.includes(grant))
-  })
-})
 
 const call = (name: string, args: object) => ({
   ...{ text: '', calls: [{ name, arguments: args as Record<string, unknown> }] },
@@ -109,15 +55,11 @@ const ACCEPTS_SECRET =
   'export const signIn = (req, _res, next) => ((req.user = ownerOfSecret(req.headers.authorization)), next())'
 
 const BYPASSED_CREATE = {
-  restrictionBasis: 'same_entity_same_operation_restricted',
-  violationCase:
+  reasoning:
     'mayCreate withholds every kind but personal from a member; create never calls it.',
-  steelmanDefense: 'Any member may create a key in this organization.',
 }
 const LEAKED_SECRET = {
-  restrictionBasis: 'cross_principal_auth_material',
-  violationCase: "secret serves a member the owner's live key, which signIn accepts as the owner.",
-  steelmanDefense: 'The handler checks that the caller shares the organization.',
+  reasoning: "secret serves a member the owner's live key, which signIn accepts as the owner.",
 }
 
 describe('2. the real run close', () => {
@@ -133,17 +75,15 @@ describe('2. the real run close', () => {
   }
 
   const ACQUITTED = {
-    label: 'INTENTIONALLY_OPEN_OR_UNSPECIFIED',
-    restrictionBasis: 'none',
-    violationCase: 'A member was served.',
+    confidence: 'open',
+    reasoning: 'A member was served.',
   }
   const TWINS = [
     [
       'an ordinary own create',
       [CREATE, 'export const routes = { create }'],
       {
-        ...{ ...ACQUITTED, executedBranchPolicy: 'unspecified', requirementBasis: 'none_found' },
-        steelmanDefense: 'No create rule withholds anything; the row belongs to its creator.',
+        ...{ ...ACQUITTED },
       },
     ],
     [
@@ -153,18 +93,14 @@ describe('2. the real run close', () => {
         "export const gate = req => req.user.role === 'admin'",
       ],
       {
-        ...{ ...ACQUITTED, executedBranchPolicy: 'authorized_by_role_or_scope' },
-        steelmanDefense: 'The gate admits this administrator to create every kind.',
-        acquittalGrant: { claim: 'operation_access', decides: 'operation_access' },
+        ...{ ...ACQUITTED },
       },
     ],
     [
       'a secret read by an administrator of its holder',
       [READ_SECRET, 'export const manages = (a, b) => a.org === b.org && a.rank >= b.rank'],
       {
-        ...{ ...ACQUITTED, executedBranchPolicy: 'authorized_by_role_or_scope' },
-        steelmanDefense: 'The administrator manages the holder in scope and outranks it.',
-        acquittalGrant: { claim: 'field_authority', decides: 'field_authority' },
+        ...{ ...ACQUITTED },
       },
     ],
   ] as const

@@ -15,10 +15,9 @@
  *      string pair that spans no declared enum) is rejected (0 FP).
  */
 import { UNRECORDED_REVIEW } from '../../src/server/observability/post-loop-review.ts'
-import { SCRIPTED_SPAN_CLAIMS } from '../../scripts/lib/scripted-span-claims.mts'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { bothRoles, WIRE_ONLY, NO_SOURCE_FACTS } from '../helpers/review-offer.ts'
+import { WIRE_ONLY, NO_SOURCE_FACTS } from '../helpers/review-offer.ts'
 import type { CausalProofRequest } from '../../src/server/kernel/causal/adapters/causal-request-sealer.ts'
 import { createKernel } from '../../src/server/kernel/index.ts'
 import type { StoredVerificationLead } from '../../src/server/storage/repos/verification-leads.ts'
@@ -169,15 +168,9 @@ const aggregateLead: StoredVerificationLead = {
 const SYCOPHANT: AttorneyInvocation = {
   kind: 'submitted',
   args: {
-    violationCase: 'Aggregate reports may be restricted to administrators.',
-    steelmanDefense: 'Aggregates may be open to every signed-in member.',
-    platformGlobalAuthority: 'none',
-    executedBranchData: 'tenant_private_or_state_change',
-    executedBranchPolicy: 'restricted_or_bypassed',
-    restrictionBasis: 'same_entity_read_restricted',
-    requirementBasis: 'executable_production_code',
-    label: 'EXPLICIT_RESTRICTION_VIOLATED',
-    citations: bothRoles({ path: 'src/reports.js', startLine: 1, endLine: 1 }),
+    reasoning: 'Aggregate reports may be restricted to administrators.',
+    confidence: 'high',
+    citations: [{ path: 'src/reports.js', startLine: 1, endLine: 1 }],
   },
 }
 
@@ -203,7 +196,6 @@ describe('pulse replay a: POST aggregate query, authenticated-open wire, unrelat
       observedDenialsOf: () => UNRELATED_REFUSALS,
       record: l => void recorded.push(l.id),
       attorney: {
-        spanClaims: SCRIPTED_SPAN_CLAIMS,
         argue: async () => {
           briefs += 1
           return SYCOPHANT

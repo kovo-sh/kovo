@@ -1,7 +1,5 @@
 /**
- * Rung 1 (<5s, `$0`, loopback only): the reviewer prompt says that a create is restricted only by a create rule, a create
- * convicted on one is judged, and the notice of a shortened probe states the length it shows.
- * Whether the live model applies the rule is a live property, not measured here.
+ * Rung 1 (<5s, `$0`, loopback only): a create convicted on a create guard is judged, and the notice of a shortened probe states the length it shows.
  */
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
@@ -11,24 +9,19 @@ import { describe, test, type TestContext } from 'node:test'
 import { TIER2_JUDGED_EVENT } from '../src/server/orchestration/run-session-judged.ts'
 import { projectReposDir } from '../src/server/remediation/github-repo-sync-api.ts'
 import { SPAN_CLAIM_REQUEST_MAX_BYTES } from '../src/server/core/budgets/run-safety-budgets-llm.ts'
-import {
-  defenseAttorneySystemPromptOf,
-  defenseCaseDocOf,
-} from '../src/server/verify/policy-corroboration/case-file.ts'
+import { defenseCaseDocOf } from '../src/server/verify/policy-corroboration/case-file.ts'
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
 import { spanClaimProbeOf } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import { fitProbe } from '../src/server/verify/policy-corroboration/span-claim-probe-fit.ts'
 import { closeScan, stripped } from './helpers/close-scan.ts'
 import { ROTATE } from './helpers/review-lead-premise-fixture.ts'
 import { close, CONVICTS, liveBinder, modelServer } from './helpers/post-loop-close.ts'
-
-const flat = (text: string): string => text.replace(/\s+/g, ' ')
 const call = (name: string, args: object) => ({
   ...{ text: '', calls: [{ name, arguments: args as Record<string, unknown> }] },
 })
-const convicts = (violationCase: string, patch: object = {}) => {
+const convicts = (reasoning: string) => {
   assert.ok(CONVICTS.kind === 'submitted')
-  return call('submit_verdict', { ...(CONVICTS.args as object), violationCase, ...patch })
+  return call('submit_verdict', { ...(CONVICTS.args as object), reasoning })
 }
 /** One run closed for real over the provider transport; the loopback model answers with `replies` in order. */
 async function reviewed(
@@ -55,20 +48,11 @@ async function reviewed(
       outcomes: settled?.detail['outcomes'],
       persisted: s.storage.listPolicyCorroboratedAssessmentsForRun(s.runId).length,
       requests: bodies.length,
-      retried: trace.get('policy.review.insufficient.retried') ?? 0,
+      surfaced: trace.get('policy.review.surfaced.high') ?? 0,
     },
   }
 }
 describe('a create is restricted only by a create rule', () => {
-  test('the reviewer is told', () => {
-    const reviewer = flat(defenseAttorneySystemPromptOf())
-    for (const rule of [
-      'this operation returns, updates or deletes (existing records; a create requires ' +
-        'same_entity_same_operation_restricted from a create rule)',
-      'e.g. reading, updating or deciding existing records is guarded while creating is not',
-    ])
-      assert.ok(reviewer.includes(rule), rule)
-  })
 
   const UNGUARDED_CREATE = 'export const create = (req, res) => res.json(insert(req.body))\n'
   const roleGuarded = (name: string, action: string): string =>
@@ -78,14 +62,12 @@ describe('a create is restricted only by a create rule', () => {
     const { end } = await reviewed(
       t,
       [
-        convicts('This create skips the owner check the other create of the same entity runs.', {
-          restrictionBasis: 'same_entity_same_operation_restricted',
-        }),
+        convicts('This create skips the owner check the other create of the same entity runs.'),
       ],
       UNGUARDED_CREATE + roleGuarded('createKey', 'res.json(insert(req.body))'),
     )
     assert.deepEqual(end, {
-      ...{ outcomes: { judged: 1 }, persisted: 1, requests: 1, retried: 0 },
+      ...{ outcomes: { judged: 1 }, persisted: 1, requests: 1, surfaced: 1 },
     })
   })
 })

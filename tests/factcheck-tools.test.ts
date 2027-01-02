@@ -16,8 +16,6 @@ import type {
   SwarmLlmPort,
   SwarmLlmRequest,
 } from '../src/server/engine/coding-swarm/swarm-llm-types.ts'
-import type { FactCheckPrompt } from '../src/server/observability/post-loop-verdict-records.ts'
-import { TIER2_JUDGED_EVENT } from '../src/server/orchestration/run-session-judged.ts'
 import {
   judgedSpanClaimMessagesOf,
   liveSpanClaimCheckOf,
@@ -41,15 +39,13 @@ import type { KernelInputSnapshotV1 } from '../src/server/verify/replay/kernel-i
 import { livePhase2Signal } from './helpers/branded-seams.ts'
 import { closeScan, stripped } from './helpers/close-scan.ts'
 import {
-  acquitsByPolicy,
+  checkLive,
   commitPolicyText,
   DISCLAIMED,
   DISCLAIMS,
   disclaimerInputOf,
-  TEXT_HELD,
-  TEXT_REFUSED,
 } from './helpers/disclaimer-review.ts'
-import { close, liveBinder, modelServer, served } from './helpers/post-loop-close.ts'
+import { modelServer } from './helpers/post-loop-close.ts'
 import { BARE_PROBE } from './helpers/review-offer.ts'
 import { storeScratchDir } from './helpers/store-scratch-root.ts'
 
@@ -197,71 +193,48 @@ const refutedBy = (opposingQuote: string) => ({
   contradictions: [{ claim: 'the reply holds a salary', opposingQuote, line: 'probe' }],
 })
 
-describe('2. an acquittal whose check reads, over the real close', () => {
-  const acquits = (violationCase: string) =>
-    call('submit_verdict', acquitsByPolicy({ violationCase }).args as object)
-  /** One run over the committed `SOURCE`, its probe answered with `PAGE`; the model gives `replies` in order. */
-  async function reviewed(t: TestContext, replies: Parameters<typeof modelServer>[1]) {
+describe('2. a check that reads, over the provider transport', () => {
+  /** One claim checked over the committed `SOURCE`, its probe answered with `PAGE`; the model gives `replies` in order. */
+  async function reviewed(
+    t: TestContext,
+    violationCase: string,
+    replies: Parameters<typeof modelServer>[1],
+  ) {
     const s = await closeScan(t)
     commitPolicyText(s, { 'src/keys.js': `${SOURCE}\n` })
     const sealed = stripped()
-    s.seal({
+    const snapshot: KernelInputSnapshotV1 = {
       ...sealed,
       facts: sealed.facts.map(f => {
         if (f.exchangeId !== sealed.claims.probe) return f
         const { responseJson: _json, ...fact } = f
         return { ...fact, responseBody: PAGE }
       }) as KernelInputSnapshotV1['facts'],
-    })
-    const { bodies, profile } = await modelServer(t, replies)
-    await close(s, liveBinder(profile))
-    await served(s) // the timeline reads every record back
-    const events = s.storage.eventsAfter(s.runId, 0)
-    const settled = events.find(e => e.kind === TIER2_JUDGED_EVENT.settled)
-    const records = events
-      .filter(e => e.kind === 'timeline.post_loop_review')
-      .map(
-        e =>
-          (e.detail as { body: { kind: string; prompt?: FactCheckPrompt; outcome?: object } }).body,
-      )
-    return {
-      bodies,
-      outcomes: settled?.detail['outcomes'],
-      reads: records.flatMap(r => (r.kind === 'fact_check_asked' ? (r.prompt?.reads ?? []) : [])),
-      ended: records.filter(r => r.kind === 'fact_check_ended').map(r => r.outcome),
     }
+    const { bodies, profile } = await modelServer(t, replies)
+    return { bodies, finding: await checkLive(s, profile, { snapshot, claims: { violationCase } }) }
   }
 
-  test('TP: a check that read the lines beside a cited span upholds it, and the read is recorded', async t => {
-    const run = await reviewed(t, [
-      acquits('Rotate has no owner check, while list has one.'),
+  test('TP: a check that read the lines of a committed file upholds the claim', async t => {
+    const run = await reviewed(t, 'Rotate has no owner check, while list has one.', [
       readOf(lines('src/keys.js', 1, 3)),
       call(SPAN_CLAIM_TOOL_NAME, DISCLAIMS),
     ])
-    assert.deepEqual([run.outcomes, run.bodies.length], [TEXT_HELD, 3])
-    const [first, second] = [run.bodies[1]!, run.bodies[2]!]
+    assert.deepEqual([run.finding, run.bodies.length], [DISCLAIMED, 2])
+    const [first, second] = [run.bodies[0]!, run.bodies[1]!]
     assert.ok(first.includes('read_pinned_lines') && !first.includes('requireRole'))
     assert.ok(second.includes('requireRole') && second.includes('[masked]'))
-    assert.ok(!second.includes(COMMENT))
-    assert.deepEqual(
-      run.reads.map(r => [r.name, r.ok]),
-      [['read_pinned_lines', true]],
-    )
-    assert.match(run.reads[0]!.result, /^=== src\/keys\.js:1-3\n1\| export const rotate/)
-    assert.deepEqual(run.ended, [DISCLAIMED])
+    assert.ok(second.includes('=== src/keys.js:1-3') && !second.includes(COMMENT))
   })
 
-  test('CLEAN: a claim the omitted end of the body refutes acquits nothing', async t => {
-    const read = readOf(bodyRead({ offset: PAGE.length - 40, maxChars: 40 }))
-    const report = call(SPAN_CLAIM_TOOL_NAME, refutedBy(SALARY))
-    const run = await reviewed(t, [
-      ...[acquits('The reply discloses a salary.'), read, report],
-      acquits('The reply shows what a colleague earns.'),
+  test('CLEAN: a claim the omitted end of the body refutes is withheld', async t => {
+    const run = await reviewed(t, 'The reply discloses a salary.', [
+      readOf(bodyRead({ offset: PAGE.length - 40, maxChars: 40 })),
+      call(SPAN_CLAIM_TOOL_NAME, refutedBy(SALARY)),
     ])
-    assert.deepEqual(run.outcomes, TEXT_REFUSED)
-    assert.ok(!run.bodies[1]!.includes('compensation'), 'the first message omits it')
-    assert.ok(run.bodies[2]!.includes('compensation'))
-    assert.ok(run.reads.length > 0 && run.reads.every(r => r.ok && r.result.includes(SALARY)))
+    assert.equal(run.finding.kind, 'contradicted')
+    assert.ok(!run.bodies[0]!.includes('compensation'), 'the first message omits it')
+    assert.ok(run.bodies[1]!.includes('compensation'))
   })
 })
 
@@ -278,7 +251,7 @@ const inputOf = (probe: SpanClaimProbe): SpanClaimCheckInput =>
     violationCase: 'The reply holds a salary.',
     steelmanDefense: 'It may be shared.',
     citedSpans: [
-      { path: 'src/keys.js', startLine: 1, endLine: 1, role: 'unguarded_path', text: 'rotate' },
+      { path: 'src/keys.js', startLine: 1, endLine: 1, text: 'rotate' },
     ],
   })
 

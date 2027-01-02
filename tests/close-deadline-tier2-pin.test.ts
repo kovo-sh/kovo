@@ -9,7 +9,6 @@
  *   - past the deadline, a kill switch or a caller-bounded disposal still cuts the review;
  *   - before the deadline: a stop cuts the review, and one that came before the close skips Phase 2 without a trace.
  */
-import { SCRIPTED_SPAN_CLAIMS } from '../scripts/lib/scripted-span-claims.mts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
@@ -101,7 +100,6 @@ async function settledScan(t: TestContext, deadline: 'passed' | 'ahead'): Promis
     kind: 'bound',
     model: 'scripted',
     port: {
-      spanClaims: SCRIPTED_SPAN_CLAIMS,
       argue: async () => {
         log.push('argued')
         return { kind: 'no_verdict', detail: 'scripted abstain' }

@@ -33,12 +33,11 @@ import {
 import { leadsRpc } from '../src/server/app/rpc/leads.ts'
 import { exportReportSarif } from '../src/server/sarif-export.ts'
 import { Store } from '../src/server/store.ts'
-import { CITATION_ROLES } from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
 import {
   settleTier2Assessment,
   type JudgedAssessment,
 } from '../src/server/verify/policy-corroboration/verdict.ts'
-import { NOT_ASKED, SERVED_RECORD, LIVE_EFFECT } from './helpers/review-offer.ts'
+import { SERVED_RECORD, LIVE_EFFECT } from './helpers/review-offer.ts'
 import { insertSourceEvidencedRow } from './helpers/source-evidenced-row.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 
@@ -69,38 +68,23 @@ function judgedVerdict(operation: string): JudgedAssessment {
     packetSha256: 'a'.repeat(64),
     premise: {
       operation: { kind: 'decoded', effect: 'read' },
-      effectPlane: 'state',
       gatedCredential: 'none',
-      acquittalObligation: 'operation_grant',
-      conflictingDenials: [],
     },
     intakeCommitSha: 'c'.repeat(40),
     thinWire: LIVE_EFFECT,
     outcome: {
       kind: 'replied',
       reply: {
-        violationCase: 'The member reads another tenant record.',
-        steelmanDefense: 'The route might be public.',
-        platformGlobalAuthority: 'none',
-        executedBranchData: 'tenant_private_or_state_change',
-        executedBranchPolicy: 'restricted_or_bypassed',
-        restrictionBasis: 'same_entity_read_restricted',
-        requirementBasis: 'executable_production_code',
+        reasoning: 'The member reads another tenant record.',
         effectDataClass: 'metadata',
-        policyDisclaimerCitations: [],
-        addressedDenials: [],
-        acquittalGrant: { kind: 'unstated' },
-        primaryEntity: { kind: 'unstated' },
-        missingFact: null,
-        label: 'EXPLICIT_RESTRICTION_VIOLATED',
-        citations: CITATION_ROLES.map(role => ({
+        confidence: 'high',
+        citations: [{
           path: 'src/notes.ts',
           startLine: 3,
           endLine: 9,
-          role,
-        })),
+        }],
       },
-      checks: CITATION_ROLES.map(() => ({
+      checks: [{
         kind: 'verified' as const,
         span: {
           spanId: 'span-1',
@@ -113,8 +97,7 @@ function judgedVerdict(operation: string): JudgedAssessment {
           text: 'if (note.tenantId !== user.tenantId) throw forbidden()',
         },
         executableText: 'if (note.tenantId !== user.tenantId) throw forbidden()',
-      })),
-      spanClaim: NOT_ASKED,
+      }],
     },
   })
   assert.equal(verdict.tier, 'judged')

@@ -36,9 +36,9 @@ import {
 } from '../src/server/verify/policy-corroboration/unified-intake.ts'
 import { createVerdictSubmissions } from '../src/server/verify/policy-corroboration/verdict-submissions.ts'
 import {
-  DEFENSE_ATTORNEY_LABELS,
+  VERDICT_CONFIDENCES,
   settleTier2Assessment,
-  type LabelPermutation,
+  type ConfidenceOrder,
 } from '../src/server/verify/policy-corroboration/verdict.ts'
 import type {
   KernelInputSnapshotV1,
@@ -188,25 +188,19 @@ function reviewOf(
   return entry.case
 }
 
-const LABELS = DEFENSE_ATTORNEY_LABELS as LabelPermutation
+const LABELS = VERDICT_CONFIDENCES as ConfidenceOrder
 const convictionOn = (path: string) => ({
-  violationCase: 'The guard accepts the token the application ships with.',
-  steelmanDefense: 'The guard may accept this token by design.',
-  platformGlobalAuthority: 'none',
-  executedBranchData: 'tenant_private_or_state_change',
-  executedBranchPolicy: 'restricted_or_bypassed',
-  restrictionBasis: 'shipped_source_credential',
-  requirementBasis: 'executable_production_code',
-  label: 'EXPLICIT_RESTRICTION_VIOLATED',
+  reasoning: 'The guard accepts the token the application ships with.',
+  confidence: 'high',
   citations: [
-    { path, startLine: 1, endLine: 1, role: 'unguarded_path' },
-    { path, startLine: 1, endLine: 3, role: 'restriction' },
+    { path, startLine: 1, endLine: 1 },
+    { path, startLine: 1, endLine: 3 },
   ],
 })
 
 /** How a conviction on the clause settles: `judged`, or the reason the host withholds it. */
 function settle(sealedCase: SealedEffectCase, path = 'server/config.ts'): string {
-  const brief = briefOfCase(sealedCase, { leadId: 'lead-1', labels: LABELS })
+  const brief = briefOfCase(sealedCase, { leadId: 'lead-1', confidenceOrder: LABELS })
   const parse = decodeSubmitVerdict(convictionOn(path), brief)
   if (parse.kind !== 'parsed') return parse.reason
   const probe = spanClaimProbeOf(sealedCase.doc)
@@ -218,7 +212,6 @@ function settle(sealedCase: SealedEffectCase, path = 'server/config.ts'): string
     ...{ thinWire: { kind: 'live_effect', effect, bearing }, probeResponse: probe.response },
     outcome: {
       ...{ kind: 'replied', reply: parse.reply },
-      spanClaim: { kind: 'not_asked', detail: 'convicted' },
       checks: verifyCitedSpans(LEXICAL_SPAN_LIVENESS, repo, parse.reply.citations),
     },
   })
@@ -239,7 +232,7 @@ describe('a credential the application ships in production source', () => {
       [gatedCredential.withoutValue.status, gatedCredential.withOtherValue.status],
       [401, 401],
     )
-    const brief = briefOfCase(review, { leadId: 'lead-1', labels: LABELS })
+    const brief = briefOfCase(review, { leadId: 'lead-1', confidenceOrder: LABELS })
     assert.ok(brief.caseFile.includes('gated credential (host-recorded)'))
     assert.ok(JSON.stringify(brief.verdictTool.parameters).includes('shipped_source_credential'))
     const parse = decodeSubmitVerdict(convictionOn('server/config.ts'), brief)

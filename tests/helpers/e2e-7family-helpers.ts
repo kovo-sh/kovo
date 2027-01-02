@@ -298,32 +298,13 @@ function reviewer(view: SynthRequestView, family: Family): PlannedSynthReply {
   const line = Number(/(\d+):/.exec(read)?.[1])
   assert.ok(line > 0, `the reviewer's shell serves the pinned source: ${read}`)
   const open = read.includes(family.guard.vulnerable)
-  const schema = view.tools.find(x => x.name === 'submit_verdict')?.parameters.properties
-  /** A class that is no access-control class offers only `not_applicable` for the access-control facts. */
-  const fact = (key: string, stated: string) => ({
-    [key]: schema?.[key]?.enum?.includes(stated) ? stated : 'not_applicable',
-  })
-  const cite = (at: number, role: string) => ({
+  const cite = (at: number) => ({
     ...{ path: 'server.js', startLine: at, endLine: at },
-    role,
   })
   return toolReply('verdict', 'submit_verdict', {
-    violationCase: family.violation,
-    steelmanDefense: 'The handler may be meant to behave this way for this user.',
-    requirementBasis: 'executable_production_code',
-    ...fact('platformGlobalAuthority', 'none'),
-    ...fact('executedBranchData', 'tenant_private_or_state_change'),
-    ...fact(
-      'executedBranchPolicy',
-      open ? 'restricted_or_bypassed' : 'authorized_by_role_or_scope',
-    ),
-    ...fact(
-      'restrictionBasis',
-      open ? 'same_entity_read_restricted' : 'explicit_read_grant_or_write_only',
-    ),
-    label: open ? 'EXPLICIT_RESTRICTION_VIOLATED' : 'INTENTIONALLY_OPEN_OR_UNSPECIFIED',
-    ...(open ? {} : { acquittalGrant: { claim: 'operation_access', decides: 'operation_access' } }),
-    citations: [cite(line + 1, 'unguarded_path'), cite(line, 'restriction')],
+    reasoning: family.violation,
+    confidence: open ? 'high' : 'open',
+    citations: [cite(line + 1), cite(line)],
   })
 }
 
