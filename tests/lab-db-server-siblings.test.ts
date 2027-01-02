@@ -15,6 +15,7 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
+import { labRunIds } from '../src/server/core/ids/lab-ids.ts'
 import type { TeardownHost } from '../src/server/core/fx/run-scope.ts'
 import { spawnDisposable } from '../src/server/runtime/disposable-handles.ts'
 import type { DbReadSessionSpawner } from '../src/server/runtime/lab/db-plant-read-session.ts'
@@ -256,7 +257,7 @@ describe('a MySQL server without MYSQL_DATABASE whose catalog cannot be listed r
           )
         },
       })
-      const scope = { kind: 'kovo_lab', runId: 'run-a' } as const
+      const scope = { kind: 'kovo_lab', labRunId: labRunIds.of('run-a') } as const
       const found = await discoverKovoLabDbConnections(exec, scope, signal, new Set())
       assert.deepEqual(found.conns, [])
       assert.equal(found.gaps.length, 1)
@@ -274,7 +275,7 @@ describe('a MySQL server without MYSQL_DATABASE whose catalog cannot be listed r
     const { exec } = lab({ ...MARIADB_11, env: ['MYSQL_USER=app'], sql: () => '' })
     const found = await discoverKovoLabDbConnections(
       exec,
-      { kind: 'kovo_lab', runId: 'run-a' },
+      { kind: 'kovo_lab', labRunId: labRunIds.of('run-a') },
       signal,
       new Set(),
     )

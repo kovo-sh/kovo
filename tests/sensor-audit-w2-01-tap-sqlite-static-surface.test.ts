@@ -75,7 +75,7 @@ describe('a scan that adopted a lab', () => {
       },
     })
     assert.deepEqual(runner.statementLogsFor('scan-1'), [], 'nothing is adopted yet')
-    runner.adoptLabTarget('scan-1', 'boot-1')
+    runner.adoptLabTarget('scan-1', labRunIds.of('boot-1'))
     const logs = runner.statementLogsFor('scan-1')
     assert.deepEqual(logs.map(log => log.engine).sort(), ['mysql', 'postgres'])
     assert.deepEqual(logs, runner.statementLogsFor('boot-1'), 'the very logs the taps feed')

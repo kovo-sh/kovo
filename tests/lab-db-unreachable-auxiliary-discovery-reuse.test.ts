@@ -17,6 +17,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { after, describe, test, type TestContext } from 'node:test'
+import { labRunIds } from '../src/server/core/ids/lab-ids.ts'
 import type { PersonaPlantedRow } from '../src/domain/persona.ts'
 import type { DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
 import { discoverKovoLabDbConnections } from '../src/server/runtime/lab/lab-db-scope-kovo.ts'
@@ -117,7 +118,7 @@ function engineOf(file: string, lab: Lab) {
   const port = bindLabDbSnapshotPort({
     exec,
     connections: s =>
-      discoverKovoLabDbConnections(exec, { kind: 'kovo_lab', runId: RUN }, s, new Set()),
+      discoverKovoLabDbConnections(exec, { kind: 'kovo_lab', labRunId: labRunIds.of(RUN) }, s, new Set()),
   })
   return { port: port.kind === 'bound' ? port : assert.fail(port.reason), seen }
 }

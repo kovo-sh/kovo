@@ -17,6 +17,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { after, describe, it, type TestContext } from 'node:test'
+import { labRunIds } from '../src/server/core/ids/lab-ids.ts'
 import { ok } from '../src/server/core/fx/result.ts'
 import type { SqliteListing } from '../src/server/runtime/lab/lab-sqlite-archive.ts'
 import type { HttpMethod } from '../src/domain.ts'
@@ -227,7 +228,7 @@ describe('G9-2: concurrent container inspection and candidate discovery', () => 
     const lab = slowLab()
     const { conns, gaps } = await discoverKovoLabDbConnections(
       lab.exec,
-      { kind: 'kovo_lab', runId: 'run-g9' },
+      { kind: 'kovo_lab', labRunId: labRunIds.of('run-g9') },
       signal,
       new Set(),
     )

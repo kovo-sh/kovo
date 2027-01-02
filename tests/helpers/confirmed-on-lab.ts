@@ -10,6 +10,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { createServer, type RequestListener } from 'node:http'
 import { join } from 'node:path'
 import type { TestContext } from 'node:test'
+import { labRunIds } from '../../src/server/core/ids/lab-ids.ts'
 import { Execution } from '../../src/server/execution.ts'
 import type { DockerRunner } from '../../src/server/lab-proxy.ts'
 import { LabRunner } from '../../src/server/lab-runner.ts'
@@ -189,7 +190,7 @@ export async function confirmedOnLab(t: TestContext, labId: string = runId) {
     ...{ runId: labId, environment: 'local-lab', repoDir, labConfig },
     ...(labId === runId ? { storage: store, projectId } : {}),
   })
-  if (labId !== runId) runner.adoptLabTarget(runId, labId)
+  if (labId !== runId) runner.adoptLabTarget(runId, labRunIds.of(labId))
   const asset = {
     ...{ id: 'asset-lab', origin, source: 'lab', thirdParty: false, includeSubdomains: false },
     sourceEvidenceId: '',

@@ -5,6 +5,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
+import { labRunIds } from '../src/server/core/ids/lab-ids.ts'
 import type { DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
 import { discoverKovoLabDbConnections } from '../src/server/runtime/lab/lab-db-scope-kovo.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
@@ -65,7 +66,7 @@ function engine(containers: readonly Listed[]) {
 }
 
 const discover = (exec: DbPlantExecutor, signal: AbortSignal) =>
-  discoverKovoLabDbConnections(exec, { kind: 'kovo_lab', runId: RUN }, signal, new Set())
+  discoverKovoLabDbConnections(exec, { kind: 'kovo_lab', labRunId: labRunIds.of(RUN) }, signal, new Set())
 
 test('only the live services are inspected, whatever runs beside them', async t => {
   const { exec, inspected } = engine([...KOVO_OWN, ...LIVE])

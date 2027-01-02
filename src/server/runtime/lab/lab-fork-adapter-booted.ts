@@ -10,7 +10,7 @@
  *   - Resolver: the fork bridge gets its own `kovo-net-sinkhole` when the live launch names the run's.
  *   - Ingress: the lab's own proxy.
  */
-import { textOf } from '../../core/ids/lab-ids.ts'
+import { labRunIds, textOf } from '../../core/ids/lab-ids.ts'
 import { createHash } from 'node:crypto'
 import { canonicalJson } from '../../core/json/canonical-json.ts'
 import { LabForkCoordinator } from './lab-fork-coordinator.ts'
@@ -84,14 +84,15 @@ interface TemplateKey {
   readonly template: LabForkTemplate
 }
 
+/** What the engine asks about a booted lab, each by the id the lab was started under. */
 export interface BootedLabForkDeps extends LabForkCoordinatorDeps {
   /** The run's candidate live DBs (live: `discoverLabForkLiveDbs`). */
-  readonly discover: (runId: string, signal: AbortSignal) => Promise<LabForkLiveDbDiscovery>
-  readonly templateFor: (runId: string) => LabForkTemplate | undefined
+  readonly discover: (labRunId: LabRunId, signal: AbortSignal) => Promise<LabForkLiveDbDiscovery>
+  readonly templateFor: (labRunId: LabRunId) => LabForkTemplate | undefined
   /** The run's host-known fronts of a live server (its `kovo-db-tap`), by the server's attested names. */
-  readonly dbFronts: (runId: string) => PgServerFronts
+  readonly dbFronts: (labRunId: LabRunId) => PgServerFronts
   /** An isolated fork bridge's own sinkhole plan from the run's armed sensors (live: `LabRunWireSensors`). */
-  readonly forkResolverFor: (runId: string) => ForkPgResolverPlan
+  readonly forkResolverFor: (labRunId: LabRunId) => ForkPgResolverPlan
 }
 
 /**
@@ -145,22 +146,24 @@ export function bootedLabForks(deps: BootedLabForkDeps): BootedLabForks {
   }
 }
 
-const retargeting = (runId: string): UnsettledFinding =>
-  unsettled('template_retargeting', `run ${runId} has no live primary to fork now`)
+const retargeting = (lab: LabRunId): UnsettledFinding =>
+  unsettled('template_retargeting', `run ${textOf(lab)} has no live primary to fork now`)
 
 function bootedForkAdapter(deps: BootedLabForkDeps): ForkTargetAdapter<null, TemplateKey> {
+  /** The lab behind the engine's text, which `bootedLabForks` wrote. */
+  const labOf = labRunIds.of
   return {
     label: 'lab fork',
     mode: 'booted',
-    attest: (runId, signal) => attestBootedLab(deps, runId, signal),
-    originOf: runId => deps.templateFor(runId)?.liveOrigin,
+    attest: (runId, signal) => attestBootedLab(deps, labOf(runId), signal),
+    originOf: runId => deps.templateFor(labOf(runId))?.liveOrigin,
     keyOf: runId => {
-      const template = deps.templateFor(runId)
+      const template = deps.templateFor(labOf(runId))
       if (template === undefined) return undefined
       const { healthTimeoutMs: _healthTimeoutMs, ...launch } = template
       return { id: createHash('sha256').update(canonicalJson(launch)).digest('hex'), template }
     },
-    targetOf: (runId, _facts, { template }) => bootedTarget(deps, runId, template),
+    targetOf: (runId, _facts, { template }) => bootedTarget(deps, labOf(runId), template),
     memoryLimitOf: (_facts, { template }) => template.runArgs.memoryLimit,
     cpuLimitOf: (_facts, { template }) => template.runArgs.cpus,
     ingress: async (_runId, { template }) => ({
@@ -174,29 +177,29 @@ function bootedForkAdapter(deps: BootedLabForkDeps): ForkTargetAdapter<null, Tem
 
 async function attestBootedLab(
   { discover, templateFor, dbFronts }: BootedLabForkDeps,
-  runId: string,
+  lab: LabRunId,
   signal: AbortSignal,
 ): Promise<AttestedForkUniverse<null> | RefusedFinding> {
-  if (templateFor(runId) === undefined) return retargeting(runId)
-  const discovery = await discover(runId, signal)
+  if (templateFor(lab) === undefined) return retargeting(lab)
+  const discovery = await discover(lab, signal)
   if (discovery.kind === 'gaps') return unsettled(discovery.reason, discovery.gaps.join('; '))
-  const template = templateFor(runId)
-  if (template === undefined) return retargeting(runId)
+  const template = templateFor(lab)
+  if (template === undefined) return retargeting(lab)
   const { primaryContainer: primary } = template
   const { conns: databases } = discovery
-  return { kind: 'attested', databases, primary, fronts: dbFronts(runId), facts: null }
+  return { kind: 'attested', databases, primary, fronts: dbFronts(lab), facts: null }
 }
 
 function bootedTarget(
   deps: Pick<BootedLabForkDeps, 'forkResolverFor'>,
-  runId: string,
+  lab: LabRunId,
   template: LabForkTemplate,
 ): ForkTarget | UnsettledFinding {
   const { runArgs, primaryContainer: primary } = template
   // The fork mirrors the live launch's resolver: the run's sinkhole becomes the fork bridge's own one.
   const live = runArgs.resolver
   const resolver: ForkPgResolverPlan =
-    live.kind === 'engine_internal' ? { kind: 'engine_internal' } : deps.forkResolverFor(runId)
+    live.kind === 'engine_internal' ? { kind: 'engine_internal' } : deps.forkResolverFor(lab)
   if (live.kind === 'lab_sinkhole' && resolver.kind !== 'fork_sinkhole')
     return unsettled('fork_peers_unattested', 'the sinkhole of the run is not armed')
   const booted = primaryMountsOfArgs(runArgs.mountArgs)

@@ -335,9 +335,9 @@ async function routerHarness(
     },
     discover: async () => ({ kind: 'discovered', conns: [LIVE_PG] }),
     supervisor,
-    templateFor: runId => (runId === 'run-fork-a' ? template : undefined),
-    dbFronts: runId => names =>
-      runId === 'run-fork-a' && names.includes(LIVE_PG.container) ? [TAP.container] : [],
+    templateFor: lab => (textOf(lab) === 'run-fork-a' ? template : undefined),
+    dbFronts: lab => names =>
+      textOf(lab) === 'run-fork-a' && names.includes(LIVE_PG.container) ? [TAP.container] : [],
     relayImage: { kind: 'lab_proxy_default' },
     forkResolverFor: () => opts.forkResolver ?? { kind: 'engine_internal' },
     fsSentinelFor: () => undefined,

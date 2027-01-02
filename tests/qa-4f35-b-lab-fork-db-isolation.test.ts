@@ -18,6 +18,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { labRunIds } from '../src/server/core/ids/lab-ids.ts'
 import type { DockerRunner } from '../src/server/lab-proxy.ts'
 import { ContainerSupervisor, writeLabRunRecord } from '../src/server/lab-runner.ts'
 import type { DbConnection, DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
@@ -153,7 +154,7 @@ test('booted-lab discovery gaps fail closed: an undiscovered second Postgres nev
   })
   const found = await discoverLabForkLiveDbs(
     lab.exec,
-    { kind: 'kovo_lab', runId: 'run-gap' },
+    { kind: 'kovo_lab', labRunId: labRunIds.of('run-gap') },
     AbortSignal.timeout(2_000),
   )
   assert.equal(found.kind, 'gaps')
@@ -168,7 +169,7 @@ test('booted-lab discovery gaps fail closed: an undiscovered second Postgres nev
   const unreadable = bootedLab({ [app]: ['/kovo-lab-app-1', [], '/', [], {}], [db2]: null })
   const gap = await discoverLabForkLiveDbs(
     unreadable.exec,
-    { kind: 'kovo_lab', runId: 'run-gap' },
+    { kind: 'kovo_lab', labRunId: labRunIds.of('run-gap') },
     AbortSignal.timeout(2_000),
   )
   assert.deepEqual(gap, {
@@ -182,7 +183,7 @@ test('booted-lab discovery gaps fail closed: an undiscovered second Postgres nev
   assert.deepEqual(
     await discoverLabForkLiveDbs(
       clean.exec,
-      { kind: 'kovo_lab', runId: 'run-ok' },
+      { kind: 'kovo_lab', labRunId: labRunIds.of('run-ok') },
       AbortSignal.timeout(2_000),
     ),
     { kind: 'discovered', conns: [] },

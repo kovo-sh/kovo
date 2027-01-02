@@ -63,7 +63,6 @@ export type {
   LabRunRecord,
   PersistedLabContainerRef,
   RunArtifact,
-  SupervisedTargetHandle,
   SupervisedTargetState,
 } from './container-supervisor-contract.ts'
 export { labRunRecordPath, readLabRunRecord, removeLabRunRecord, writeLabRunRecord } from './container-supervisor-records.ts'

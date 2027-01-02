@@ -16,6 +16,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { after, before, describe, test, type TestContext } from 'node:test'
+import { labRunIds } from '../src/server/core/ids/lab-ids.ts'
 import {
   labEgressPreambleHeaderLine,
   registerWatchedRunSecret,
@@ -126,7 +127,7 @@ async function scan<R>(
   const { graph, run, stored } = realGrant(t, { runId, origins: [origin], personas })
   mountSourceRepo(stored.store.directory, stored.projectId)
   const runner = getSharedLabRunner()
-  if (runId !== OWNER) runner.adoptLabTarget(runId, OWNER)
+  if (runId !== OWNER) runner.adoptLabTarget(runId, labRunIds.of(OWNER))
   const socketDir = mkdtempSync(join(tmpdir(), 'seam-ext-'))
   t.after(() => rmSync(socketDir, { recursive: true, force: true }))
   const host = await LabExternalServicesHost.create(

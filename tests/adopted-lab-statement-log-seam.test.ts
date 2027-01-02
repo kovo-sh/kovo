@@ -12,6 +12,7 @@ import { connect } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test, type TestContext } from 'node:test'
+import { labRunIds } from '../src/server/core/ids/lab-ids.ts'
 import type { DockerRunner } from '../src/server/lab-proxy.ts'
 import { LabRunner } from '../src/server/lab-runner.ts'
 import { runStatementJournalPort } from '../src/server/orchestration/run-session.ts'
@@ -144,7 +145,7 @@ async function adoptedLab(t: TestContext) {
       dockerComposeFile: 'compose.yml',
     },
   })
-  runner.adoptLabTarget(SCAN, bootRunId)
+  runner.adoptLabTarget(SCAN, labRunIds.of(bootRunId))
   return { runner, bootRunId, tapPort }
 }
 
