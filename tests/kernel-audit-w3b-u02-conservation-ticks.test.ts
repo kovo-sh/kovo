@@ -1,9 +1,9 @@
 // @kernel
 /**
  * KERNEL-AUDIT-WIDE U-02: an `economic_conservation` window is ordered by the run-wide host order the live egress stamps
- * (`OriginDispatch.landed`), so loopback hops that share one millisecond still order, and a setup write that landed before
- * the baseline read was sent is no action of the window. A write that overlaps the baseline read, or whose work is still
- * pending, stays an action and the window is refused.
+ * (`OriginDispatch.landed`), so loopback hops that share one millisecond still order. A setup write sent before the
+ * baseline read stays an action and the window is refused, also when it landed first: its 200 does not prove that the
+ * baseline read already shows its effect.
  *
  * The loopback cases run the product's own path with no internal mock: `createV9BrokerTransport` -> `RequestBroker` ->
  * dispatch ledger -> `HostFactLog` -> `toOracleRecord` -> verdict. Only the wall clock is held, so every hop of a case
@@ -91,19 +91,16 @@ async function shop(
 /** The verdict as `settleTerminalOracle` asks for it: bound reads, and the round's writes named by no one. */
 function verdict(
   factLog: HostFactLog,
-  ids: { base: string; fin: string; writes: readonly string[]; actions?: readonly string[] },
+  ids: { base: string; fin: string; writes: readonly string[] },
 ) {
-  const { base, fin, writes, actions } = ids
+  const { base, fin, writes } = ids
   const cited = factLog.orderedExchanges().map(f => f.exchangeId)
   return defaultTerminalOracleRegistry.evaluate(
     factLog,
     {
       kind: 'v8_family',
       family: 'economic_conservation',
-      rawInput: {
-        ...{ equation: 'underpaid_fulfillment', baselineReadback: base, finalReadback: fin },
-        ...(actions ? { actions } : {}),
-      },
+      rawInput: { equation: 'underpaid_fulfillment', baselineReadback: base, finalReadback: fin },
       econCtx: {
         preChainControlExchangeIds: [],
         termHopExchangeIds: writes,
@@ -169,21 +166,6 @@ describe('real egress: hops that share one millisecond', () => {
     assert.equal(verdict(factLog, { base, fin, writes }).confirmed, false)
   })
 
-  test('TP twin: a setup write that landed before the baseline is no action, unless the script names it', async t => {
-    const { factLog, send, checkout } = await shop(t)
-    const note = await send('POST', `${ORDER}/note`)
-    const base = await send('GET')
-    const writes = [note, await checkout()]
-    const fin = await send('GET')
-    const auto = verdict(factLog, { base, fin, writes })
-    assert.equal(auto.confirmed, true, auto.reason)
-    const named = verdict(factLog, { base, fin, writes, actions: writes })
-    assert.equal(named.confirmed, false)
-    assert.match(named.reason, new RegExp(PRECEDES))
-    const unstamped = verdict(withoutRunOrder(factLog), { base, fin, writes })
-    assert.equal(unstamped.confirmed, false, 'without the run-wide order nothing is dropped')
-  })
-
   test('FP pin: a write still in flight when the baseline was read is never dropped', async t => {
     const { factLog, send, checkout, arrived, releaseHeld } = await shop(t)
     const straddling = send('POST', `${ORDER}/held-note`)
@@ -200,6 +182,7 @@ describe('real egress: hops that share one millisecond', () => {
   })
 
   for (const setup of [
+    { status: 200, state: 'done' },
     { status: 202, state: 'done' },
     { status: 200, state: 'pending' },
   ])
@@ -322,22 +305,15 @@ describe('the baseline read the host picks itself', () => {
     assert.equal(picked([read(5), ...rest]).base, undefined)
   })
 
-  test('after a settled setup write, which then is no action', () => {
+  test('never after a setup write, also one that landed first', () => {
     const entries = (setup: Order, base: Order) => [
       entry('w0', 'POST', 0, setup),
       entry('base', 'GET', 0, base),
       entry('w1', 'POST', 0, [5, 6]),
       entry('fin', 'GET', 0, [7, 8]),
     ]
-    assert.deepEqual(picked(entries([1, 2], [3, 4])), { base: 'base', actions: ['w1'] })
-    assert.deepEqual(picked(entries([1, 3], [2, 4])), { base: undefined, actions: ['w0', 'w1'] })
-    const batch = entries([1, 2], [3, 4]).map(e =>
-      e.exchangeId === 'w0' ? { ...e, raceBatchId: 'batch-1' } : e,
-    )
-    assert.deepEqual(
-      picked(batch),
-      { base: undefined, actions: ['w0', 'w1'] },
-      'a race batch stays whole',
-    )
+    const refused = { base: undefined, actions: ['w0', 'w1'] }
+    assert.deepEqual(picked(entries([1, 2], [3, 4])), refused)
+    assert.deepEqual(picked(entries([1, 3], [2, 4])), refused)
   })
 })
