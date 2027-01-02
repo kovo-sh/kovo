@@ -91,7 +91,7 @@ async function promptsOf(
       const seam = buildV9LiveSeam(session, { kind: 'disabled_no_llm' })
       const facts = seamHostFactsOf(seam, target)
       during()
-      for (const kind of ['root', 'child_prover'] as const)
+      for (const kind of ['root', 'root_solo', 'child_prover'] as const)
         prompts.push(
           buildWorkerSystemPrompt(
             {
@@ -130,7 +130,7 @@ async function promptsAfter(
 test('two stores are one line of the run facts, after the fixed head, and nothing else changes', async t => {
   const without = await promptsAfter(t)
   const prompts = await promptsAfter(t, { dataStores: ['cache (redis:7)', 'db (postgres:16)'] })
-  assert.equal(prompts.length, 2)
+  assert.equal(prompts.length, 3)
   for (const [i, prompt] of prompts.entries()) {
     const line = `${LEAD}cache (redis:7), db (postgres:16).`
     assert.deepEqual(lineOf(prompt), [line])

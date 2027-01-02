@@ -110,7 +110,7 @@ describe('buildWorkerSystemPrompt: canary markers never reach the prompt', () =>
 
   test('the prompt is byte-identical with and without registered markers', () => {
     const bare = summaries.map(({ canaryMarkers: _m, ...rest }) => rest)
-    for (const kind of ['root', 'child_prover'] as const)
+    for (const kind of ['root', 'root_solo', 'child_prover'] as const)
       assert.equal(promptFor(summaries, kind).prompt, promptFor(bare, kind).prompt, kind)
   })
 })
