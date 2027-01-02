@@ -30,6 +30,7 @@ import { leadOrigin } from '../verify/leads/confirmed-operation.ts'
 import { committedOperationsOf } from '../verify/leads/committed-confirmations.ts'
 import { confirmedProbeOfCapsule, type LedgerOperation } from '../verify/leads/lead-admission.ts'
 import { readKernelInputSnapshot } from '../verify/replay/kernel-input-snapshot.ts'
+import { claimHeldBy } from '../verify/replay/kis-oracle-claim.ts'
 import type { RunEvidence } from './run-evidence.ts'
 
 /** Durable run event; a closed store is surfaced on the `seam.lead.event_dropped` trace counter, never swallowed. */
@@ -115,11 +116,14 @@ const sortedCounts = (counts: ReadonlyMap<string, number>): Record<string, numbe
  * receipt may lack), under the class that finding proved, or the lead's own when no receipt names one. A
  * confirmed capsule no committed receipt cites is one round of an unfinished proof: its operation stays open. A
  * capsule that fails to decode is skipped here: it fails the close's selection closed.
+ * Leads an older Kovo stored under a core's own name first take the name of their claim, so the session neither closes them
+ * with a finding on another question nor stores them a second time.
  */
 export function priorConfirmedOperationsOf(
   storage: LiveRunGraph['storage'],
   runId: string,
 ): readonly LedgerOperation[] {
+  storage.renameLeadClaims(runId, claimHeldBy)
   // Only `FindingSink.confirm` writes a replay spec, in the finding's own transaction: a confirmed receipt is committed.
   const committed = storage
     .listReplaySpecs(runId)

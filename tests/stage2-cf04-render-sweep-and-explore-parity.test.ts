@@ -34,9 +34,9 @@ import { secureCookieRidesTo } from '../src/server/boundary/custody/lab-cookie-o
 import { createProjectPersona, type ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import type { Grant, RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import { Store } from '../src/server/store.ts'
+import { scopedRenderSweepPort } from '../src/server/verify/coding-prove/prove-browser-render-sweep-port.ts'
 import {
   capturePrewriteTwins,
-  scopedRenderSweepPort,
   sweepCrossPrincipalRenders,
   type RenderSweepHost,
 } from '../src/server/verify/coding-prove/prove-browser-render-sweep.ts'

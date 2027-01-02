@@ -240,7 +240,7 @@ export interface LabContainerRunArgsInput {
   /** Docker `--init` (Compose `init: true`). */
   init?: boolean
   /** Owner-identity labels (`ContainerSupervisor.ownerExtraLabels()`); validated fail-closed by {@link labOwnerLabelArgs}. */
-  extraLabels?: Readonly<Record<string, string>>
+  extraLabels: Readonly<Record<string, string>>
   resolver: LabContainerResolver
   networkIdentity: LabContainerNetworkIdentity
 }
@@ -319,7 +319,7 @@ export function buildLabContainerRunArgs(input: LabContainerRunArgsInput): strin
     `${LAB_LABELS.run}=${input.runId}`,
     `${LAB_LABELS.service}=${input.serviceName}`,
   ]
-  const ownerLabelArgs = input.extraLabels === undefined ? [] : labOwnerLabelArgs(input.extraLabels)
+  const ownerLabelArgs = labOwnerLabelArgs(input.extraLabels)
   const args: string[] = [
     'run',
     '-d',

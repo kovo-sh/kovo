@@ -476,8 +476,16 @@ function bindSnapshotPort({
     locate: async (canaries, ownership, signal, cells): Promise<readonly CanaryLocation[]> => {
       const isAbsent = (at: CanaryLocation): boolean =>
         at.kind === 'refused' && at.reason === 'row_absent'
-      // What the databases verified so far hold: a later failure takes back none of it.
-      let found: readonly CanaryLocation[] = []
+      // What the databases verified so far hold: a later failure takes back none of it. Over no database yet, only a
+      // plaintext with no token to search for (`canary_untokened`) is settled; when all are, no database is discovered.
+      let found: readonly CanaryLocation[] = await locateDbCanaries(
+        [],
+        canaries,
+        ownership,
+        signal,
+        cells,
+      )
+      if (!found.some(isAbsent)) return found
       // Every refusal here fails closed with its cause named (`detail`), never an erased exception.
       const all = (detail: string) =>
         canaries.map((_, i): CanaryLocation => {

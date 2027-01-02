@@ -18,15 +18,14 @@ import {
 } from '../src/server/core/http/header-planes.ts'
 import type { captureV9ExchangeCustody } from '../src/server/engine/exchange-custody-helpers.ts'
 import type { LiveRoleDenialExchange } from '../src/server/engine/live-role-denial-ledger.ts'
+import type { WireExemplarCaptureInput } from '../src/server/engine/wire-template-catalog.ts'
 import type { HostExchangeFactInput } from '../src/server/host-fact-log.ts'
-import type { registerBaselineIdsFromExchange } from '../src/server/verify/inline/live-tenancy-baseline-helpers.ts'
 
 const caller = asRawCallerHeaders({ accept: 'application/json' })
 const sent = sentHeadersOf({ accept: 'application/json', 'x-csrftoken': '[redacted]' })
 
 type Custody = Parameters<typeof captureV9ExchangeCustody>[0]
 type Attested = Parameters<typeof responseWireRequestAttestationOf>[2]
-type Baseline = Parameters<typeof registerBaselineIdsFromExchange>[1]
 
 test('the recorders refuse the headers the caller asked for', () => {
   const plain: Readonly<Record<string, string>> = caller
@@ -55,8 +54,8 @@ test('the sent headers pass for no caller headers and no plain record', () => {
     sent satisfies Readonly<Record<string, string>>,
     // @ts-expect-error not the caller's side of the exchange custody
     { callerRequestHeaders: sent } satisfies Pick<Custody, 'callerRequestHeaders'>,
-    // @ts-expect-error the baseline reader asks what the caller requested
-    { requestHeaders: sent } satisfies Pick<Baseline, 'requestHeaders'>,
+    // @ts-expect-error the template catalog keeps what the caller asked for, to send it again
+    { requestHeaders: sent } satisfies Pick<WireExemplarCaptureInput, 'requestHeaders'>,
     // @ts-expect-error the kernel's fact log takes the plain value of `sentHeaderFields`
     { requestHeaders: sent } satisfies Pick<HostExchangeFactInput, 'requestHeaders'>,
   ]

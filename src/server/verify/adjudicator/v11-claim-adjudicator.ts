@@ -45,6 +45,8 @@ export type KisUncapturedReason =
   | 'no_decisive_probe' | 'no_snapshot_for_probe' | 'storage_ceiling_clipped'
   /** Snapshots of the probe exist, but none holds the confirmation the verdict claims. */
   | 'snapshot_verdict_mismatch'
+  /** Only kernel oracles with no capsule codec judged it: there was no capsule to keep. */
+  | 'kernel_without_codec'
 /**
  * Emit-time linkage of one final verdict (`v9.option7.verify_result_linkage`) to the KIS capsule its decisive kernel
  * evaluation persisted. FP firewall: a `pre_kernel_reject` NEVER carries a confirmed verdict (enforced at emit time

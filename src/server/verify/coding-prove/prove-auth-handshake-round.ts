@@ -11,6 +11,7 @@
  *    IdP-attributed principal (else `null`, tenant-unattributed), authenticated by the run-HMAC fingerprint of the captured credential set.
  */
 import { AUTH_HANDSHAKE_PERSONA_PREFIX } from './persona-aliases.ts'
+import { targetRoutingHeaders } from './prove-anon-replay-headers.ts'
 import { upstreamLoginSessionKey } from '../../broker-session-isolation.ts'
 import { ANONYMOUS_PERSONA } from '../../core/auth/unauthenticated-persona.ts'
 import type {
@@ -32,6 +33,7 @@ import {
 } from './prove-host-core.ts'
 import {
   reoccupiedIncarnationOf,
+  setCookieValuesOf,
   slotAfterRelease,
   type HostPersonaIncarnation,
   type HostPersonaRide,
@@ -187,6 +189,15 @@ interface VaultGenerationLogin {
 
 const externalPersonaOf = (label: string): string => `${AUTH_HANDSHAKE_PERSONA_PREFIX}${label}`
 
+/** `req` with the target-wide routing headers it does not set itself (none off the target origin). */
+function withTargetRouting(core: ProveHostCore, req: RoundlessHttpRequest): RoundlessHttpRequest {
+  const own = req.headers ?? {}
+  const routing = targetRoutingHeaders(core, req.url, Object.keys(own))
+  return routing.size === 0
+    ? req
+    : { ...req, headers: Object.fromEntries([...Object.entries(own), ...routing]) }
+}
+
 /** Whether a handshake hop's response set any cookie on its jar (a carrier-isolated ride needs a cookie-less flow). */
 const hasSetCookie = (res: RuntimeHttpResponse): boolean =>
   Object.keys(res.headers ?? {}).some(name => name.toLowerCase() === 'set-cookie')
@@ -213,6 +224,8 @@ export function openRoundAuthHandshake(
   const vaultLogins = new Map<string, VaultGenerationLogin>()
   // Flow jar key -> what the handshake ledger observed on it (C104a E3 carrier projection input).
   const flowJars = new Map<string, FlowJarObservation>()
+  // Flow jar key -> every cookie value its hops were set: masked out of whatever the signed-in persona is later sent.
+  const flowCookies = new Map<string, Set<string>>()
   // Every ledger exchange this round's handshakes recorded (re-masked once each handshake settles).
   const ledgerIds = new Set<string>()
   /** Every credential value a handshake hop may carry: substituted vault secrets, captured + minted values. */
@@ -240,9 +253,11 @@ export function openRoundAuthHandshake(
   const ledgerSend = async (
     actor: string,
     sendAs: string,
-    req: RoundlessHttpRequest,
+    asked: RoundlessHttpRequest,
     extraSecrets: readonly string[],
   ): Promise<{ readonly res: RuntimeHttpResponse; readonly ref: HandshakeLedgerRef }> => {
+    // A hop sent as a vault persona already gets its routing headers from the broker's frame.
+    const req = sendAs === ANONYMOUS_PERSONA ? withTargetRouting(core, asked) : asked
     const url = new URL(req.url)
     const { origin } = url
     // The hop's one dial: its write seal, quiesce lane, custody, socket and recorded fork scope all read it.
@@ -293,6 +308,9 @@ export function openRoundAuthHandshake(
       disposable.observeHop(req, sent.res.status)
       const cookiesSet = (flowJars.get(jarKey)?.cookiesSet ?? false) || hasSetCookie(sent.res)
       flowJars.set(jarKey, { lastExchangeId: sent.ref.exchangeId, cookiesSet })
+      const cookies = flowCookies.get(jarKey) ?? new Set<string>()
+      for (const [, value] of setCookieValuesOf(sent.res)) cookies.add(value)
+      flowCookies.set(jarKey, cookies)
       return sent.res
     },
     loginPersona: async (persona, jarKey, signal) => {
@@ -374,6 +392,7 @@ export function openRoundAuthHandshake(
     registered.clear()
     for (const { sessionKey } of vaultLogins.values()) core.wire.endSession(sessionKey)
     vaultLogins.clear()
+    flowCookies.clear()
     for (const jar of session.jars) core.wire.endSession(jar)
     session.dispose()
   })
@@ -545,7 +564,8 @@ export function openRoundAuthHandshake(
       label: null,
       routingHeaders: {},
     }
-    register(info, carrier.rides, carrier.jarKey, flowHeaders, [...flowHeaders.values()], true)
+    const custody = [...flowHeaders.values(), ...(flowCookies.get(result.jarKey) ?? [])]
+    register(info, carrier.rides, carrier.jarKey, flowHeaders, custody, true)
     return info
   }
 

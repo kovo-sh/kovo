@@ -47,7 +47,7 @@ import {
   sweptNavigationsOf,
   type BrowserExecRenderSweep,
 } from '../src/server/verify/coding-prove/prove-browser-exec-settlement.ts'
-import { scopedRenderSweepPort } from '../src/server/verify/coding-prove/prove-browser-render-sweep.ts'
+import { scopedRenderSweepPort } from '../src/server/verify/coding-prove/prove-browser-render-sweep-port.ts'
 import { ProveConsoleBuffer } from '../src/server/verify/coding-prove/prove-console.ts'
 import { newProveRoundBindings } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
 import type {

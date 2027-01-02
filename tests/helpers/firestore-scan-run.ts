@@ -133,7 +133,7 @@ export async function startScanRun(
       ...{ probesSent: 0, costUsd: 0, tokens: 0, confirmedPersisted: 0, startedAt },
       terminationReason: 'completed',
     },
-    ...{ recordedExchanges: [], exchangeMeta: new Map(), principalTiers: new Map() },
+    recordedExchanges: [],
     ...{ deadlineMs: startedAt + graph.config.maxDurationMs, breaker: graph.originBudgetBreaker },
   })
   /** One request of the proof at the data address, by nobody. */

@@ -19,7 +19,7 @@ import {
 } from './coord-backlog.mts'
 import { isAutofixOwnedLeasePath } from './dispatch-lease-rules.mts'
 import type { EscalateDecision } from './kovo-dispatch-gate-repair.mts'
-import { changedFiles } from './merge-train-orphan-lock.mts'
+import { changedFiles, recordOrphanRepairFailure } from './merge-train-orphan-lock.mts'
 
 export type EscalationRow =
   | { readonly kind: 'filed'; readonly id: string }
@@ -66,4 +66,21 @@ export function fileEscalationRow(i: EscalationRowInput): EscalationRow {
   } catch (err) {
     return { kind: 'unwritable', error: err instanceof Error ? err.message : String(err) }
   }
+}
+
+/** Say one escalation on the --status ledger and the sweep's log, naming its backlog row. */
+export function announceEscalation(
+  i: EscalationRowInput & { readonly stream: string; readonly say: (line: string) => void },
+  row: EscalationRow,
+): void {
+  const { stream, branch, sha, decision: d } = i
+  const backlog = row.kind === 'filed' ? row.id : 'none'
+  const message =
+    row.kind === 'unwritable' ? `${d.detail} (backlog row not written: ${row.error})` : d.detail
+  const rec = { ts: i.at, stream, streams: [stream], branch, sha, pid: process.pid }
+  const why = { reason: `ORPHAN_REPAIR_ESCALATED:${d.reason}`, message, backlog }
+  recordOrphanRepairFailure(i.env, { ...rec, ...why }, i.say)
+  i.say(
+    `merge-train: ORPHAN_REPAIR_ESCALATED branch=${branch} sha=${sha.slice(0, 12)} reason=${d.reason} backlog=${backlog}`,
+  )
 }

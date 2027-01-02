@@ -1,7 +1,7 @@
 /**
  * What a landing decides from the picker's answers, in a scratch repo:
- *   - the lane of a critical landing (`portsInCheckout` + `planFastImpactGate`): an edited kernel test, also one that loses
- *     its tag, and kernel data take the full merge gate, and so does a file that leads to no test;
+ *   - the lane of a critical landing (`portsInCheckout` + `planFastImpactGate`): an edited kernel test runs with
+ *     the near tests, while kernel data and a file that leads to no test take the full merge gate;
  *   - a program that is found only through its folder runs the test that reads the folder, in both lanes;
  *   - the search for the branch that broke a batch (`testReaches` + `attributeFailingTests`): a kernel edit is linked to a
  *     test that reads the kernel's files through their manifest, a module to a test that starts its program through a
@@ -41,21 +41,13 @@ function criticalLanding(f: GateLaneFixture, files: Readonly<Record<string, stri
   return { ports, plan }
 }
 
-test('a critical landing that edits a kernel test takes the gate that runs the kernel tests', t => {
+test('a critical landing that edits a kernel test runs that test, and one of kernel data takes the merge gate', t => {
   const TAGGED = 'tests/session-rules.test.ts'
   const f = gateLaneFixture(t, { [TAGGED]: '// @kernel\nexport {}\n' })
-  // The second edit takes the tag away: only the base still has it.
-  for (const text of ['// @kernel\nexport const edited = 1\n', 'export const edited = 2\n']) {
-    const { ports, plan } = criticalLanding(f, { [TAGGED]: text })
-    assert.ok(
-      ports.selection.kind === 'graph' &&
-        ports.selection.selectedTests.includes('tests/oracle.test.ts'),
-      'the merge gate itself runs the kernel tests for this edit',
-    )
-    assert.equal(plan.kind, 'full_sync', JSON.stringify(plan))
-  }
-  const plain = criticalLanding(f, { [TAGGED]: 'export const edited = 3\n' })
-  assert.equal(plain.plan.kind, 'fast_impact_p0', JSON.stringify(plain.plan))
+  const { ports, plan } = criticalLanding(f, { [TAGGED]: '// @kernel\nexport const edited = 1\n' })
+  assert.ok(plan.kind === 'fast_impact_p0', JSON.stringify(plan))
+  assert.ok(ports.impact.closureTests.includes(TAGGED), ports.impact.reason)
+  assert.ok(!ports.impact.selectedTests.includes('tests/oracle.test.ts'), ports.impact.reason)
   // A new parity case is kernel data here, though the merge gate would run its own shard alone.
   const shard = 'tests/dj-prove-cross-oracle-parity-shard-0.test.ts'
   const pins = [

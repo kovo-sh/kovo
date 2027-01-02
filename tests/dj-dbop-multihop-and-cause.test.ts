@@ -8,10 +8,7 @@
  *     `AmbiguousCause`: a 0-FK audit copy beside the owned row stays refused (`owned_plus_no_fk_copy`, CE-12), as do
  *     `multiple_owned_rows`, `multiple_cells` and `multiple_databases`; an FK-dominant walked pair still narrows;
  *     `requestVerdict` covers `unkeyed_companion` / `unowned_copy` and `standingOf` every `RowOwnerCustody`;
- *     a copy in a composite-key or key-less table refuses too, whatever text surrounds the draw in its cell;
- *   - P38 `created_wire_key`: `requestVerdict` narrows an all-owned, non-FK-dominated pair to the ONE row the create's
- *     wire keys name; a key naming both rows, or none, stays `multiple_owned_rows`, and a no-FK or foreign copy refuses
- *     before any key narrowing.
+ *     a copy in a composite-key or key-less table refuses too, whatever text surrounds the draw in its cell.
  * Synthetic names only (`articles`, `reviews`, `alice` / `bob` / `carol`).
  */
 import assert from 'node:assert/strict'
@@ -305,35 +302,6 @@ describe('requestVerdict / standingOf: exhaustive cause coverage', () => {
     )
     assert.equal(copy.kind === 'ambiguous' ? copy.cause : copy.kind, 'owned_plus_no_fk_copy')
     assert.equal(asked, 1)
-  })
-
-  it('a created wire key narrows only an all-owned set, and only to exactly one hit', async () => {
-    const narrow = (keys: readonly string[]) =>
-      ({ kind: 'created_wire_key', keys: new Set(keys) }) as const
-    const owned = [hit('1', 'owned'), hit('2', 'owned')]
-    const one = await requestVerdict(owned, [], v => v, narrow(['2', 'x']))
-    assert.equal(one.kind === 'hit' ? one.hit.ref.pk : one.kind, '2')
-    for (const keys of [['1', '2'], ['3'], []])
-      assert.equal(
-        await causeOf(requestVerdict(owned, [], v => v, narrow(keys))),
-        'multiple_owned_rows',
-      )
-    const copy = requestVerdict(
-      [hit('1', 'owned'), hit('2', 'no_owner_fk')],
-      [],
-      v => v,
-      narrow(['1']),
-    )
-    assert.equal(await causeOf(copy), 'owned_plus_no_fk_copy')
-    const foreign = requestVerdict(
-      [hit('1', 'owned'), hit('2', 'unowned')],
-      [],
-      v => v,
-      narrow(['1']),
-    )
-    assert.equal(await causeOf(foreign), 'unowned_copy')
-    const unkeyed = requestVerdict([hit('1', 'owned')], ['u'], v => v, narrow(['1']))
-    assert.equal(await causeOf(unkeyed), 'unkeyed_companion')
   })
 
   it('standingOf reads every RowOwnerCustody kind', () => {

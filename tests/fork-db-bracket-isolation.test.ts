@@ -262,7 +262,8 @@ describe('DB brackets read only the universe their round dials', () => {
       const r = await prove(t, 'live', proof, body)
       for (const c of opened) assert.ok(r.count(c) >= 1, `${c}: ${r.dump}`)
       assert.ok(r.liveDbQueries > 0, r.dump)
-      assert.equal(r.count('db_bracket.fork_unbracketed'), 0, r.dump)
+      for (const cause of ['port_unavailable', 'not_probe_fork'])
+        assert.equal(r.count(`db_bracket.fork_unbracketed.${cause}`), 0, r.dump)
     })
 
     for (const on of ['auto', 'fork'] as const)
@@ -270,7 +271,7 @@ describe('DB brackets read only the universe their round dials', () => {
         const r = await prove(t, on, proof, body)
         assert.equal(r.liveDbQueries, 0, r.dump)
         for (const c of opened) assert.equal(r.count(c), 0, `${c}: ${r.dump}`)
-        assert.ok(r.count('db_bracket.fork_unbracketed') >= 1, r.dump)
+        assert.ok(r.count('db_bracket.fork_unbracketed.port_unavailable') >= 1, r.dump)
         // The whole round, probe included, ran on its fork.
         assert.ok(
           r.forkHops.length >= 1 &&
