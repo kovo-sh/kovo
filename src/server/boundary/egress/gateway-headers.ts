@@ -38,6 +38,11 @@ export const DEFAULT_MAX_RESPONSE_BYTES = BROKER_RESPONSE_BODY_HARD_MAX_BYTES
 // Header / Body Helpers
 // ---------------------------------------------------------------------------
 
+export { isRedirectStatus } from '../../core/http/redirect-location.ts'
+
+/** Response header a recording transport stamps its host fact-log exchange id on; a target's own copy is never one. */
+export const EXCHANGE_ID_HEADER = 'x-kovo-exchange-id'
+
 export function headersToRecord(initHeaders?: HeadersInit): LowerCaseHeaders {
   // WHATWG `Headers` iterates lower-cased names. Repeated Set-Cookie entries keep the last value here.
   return Object.fromEntries(new Headers(initHeaders)) as LowerCaseHeaders
@@ -145,10 +150,6 @@ export async function normalizeRequestBody(
     return Buffer.from(await (body as Blob).arrayBuffer())
   }
   return Buffer.from(String(body), 'utf8')
-}
-
-export function isRedirectStatus(status: number): boolean {
-  return status === 301 || status === 302 || status === 303 || status === 307 || status === 308
 }
 
 export function bindEgressKillSwitchSignal(

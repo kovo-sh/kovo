@@ -33,7 +33,7 @@ import {
   type JarBearerOutcome,
   type MintedBearerProvenance,
 } from './prove-auth-jar-bearer.ts'
-import { EXCHANGE_ID_HEADER } from './prove-exchange-views.ts'
+import { EXCHANGE_ID_HEADER } from '../../boundary/egress/gateway-headers.ts'
 import { forkFreshStateOf } from './prove-fork-universe.ts'
 import type { CodingProvePersonaInfo, ProveHostCore } from './prove-host-core.ts'
 import { attributeHostPersonaHop, factHostPersonaOf } from './prove-host-persona-attribution.ts'

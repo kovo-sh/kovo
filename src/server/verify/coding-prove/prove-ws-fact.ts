@@ -22,6 +22,7 @@
  *   used, never from the worker-facing projection. A capture the broker cut (`captureTruncated`) carries the reserved
  *   `x-kovo-truncated` mark on every recorded upgrade-response view, so the seal reads it as a cut capture.
  */
+import { EXCHANGE_ID_HEADER } from '../../boundary/egress/gateway-headers.ts'
 import {
   type BrokerWebsocketRequest,
   type BrokerWebsocketResult,
@@ -45,9 +46,6 @@ import { recordFactResponseBinary } from '../fact-response-custody.ts'
 import { originDispatchLedgerOf } from './prove-origin-dispatch-ledger.ts'
 import { bodyTruncatedMark } from './prove-web-response.ts'
 import { liveExchangeWallClock } from './support/host-tenancy-helpers.ts'
-
-/** Host-stamped fact-log id header; on a WS upgrade response it is target-authored and dropped. */
-const EXCHANGE_ID_HEADER = 'x-kovo-exchange-id'
 
 /**
  * A `kovo.ws` conversation's planned upgrade headers (the caller headers plus the pinned `Origin`): the script-facing
