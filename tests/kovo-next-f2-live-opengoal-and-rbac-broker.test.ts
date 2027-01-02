@@ -213,7 +213,10 @@ describe('(2) OpenGoal goals of typed reject facts', () => {
         initial,
         plan: p,
         tactics: table,
-        rejudge: async () => ({ confirmed: true, reasonCode: 'confirmed' }),
+        rejudge: async () => ({
+          ...{ confirmed: true, reasonCode: 'confirmed' },
+          receipt: { decidingExchangeId: 'x1' },
+        }),
         onCounter: n => void seen.push(n),
       })
       assert.equal(out.result.confirmed, true)

@@ -104,6 +104,7 @@ import { LIVE_UNIVERSE } from '../../prove-round-universe-machine.ts'
 import { selfGrantLineageOf } from '../../prove-self-grant-session-bridge.ts'
 import { crossTenantDenialPivotOf } from '../../prove-tenancy-reject-facts.ts'
 import { machineCode, rejectedSettlement } from '../../prove-terminal-evidence.ts'
+import type { RoundOutcomeArm } from '../../settlement-result.ts'
 import type { ProveCanaryMint } from '../../support/prove-exchange-custody-leaves.ts'
 import {
   misorderedControlHint,
@@ -180,8 +181,7 @@ export interface ProveRbacSettlementDeps {
 }
 
 /** One settled `intra_tenant_rbac` verdict (`retargetPeerTenancy` closes it into the outcome ADT). */
-export interface ProveRbacSettlementResult {
-  readonly confirmed: boolean
+export type ProveRbacSettlementResult = RoundOutcomeArm & {
   readonly pathTemplate?: string | undefined
   readonly failedStage?: string | undefined
   readonly reasonCode: string
@@ -191,7 +191,6 @@ export interface ProveRbacSettlementResult {
    * (with its advisory peer / cross-tenant pivots).
    */
   readonly facts?: RoundRejectFacts | undefined
-  readonly receipt?: Readonly<Record<string, unknown>> | undefined
   /** c88 W0-C: a premise gap's observed allow as an `inconclusive` access review cell (never a finding). */
   readonly intentReview?: IntentReviewOutcome | undefined
 }
@@ -308,7 +307,10 @@ async function smallDomainK6Verdict(
       confirmed: result.verdict.confirmed,
       pathTemplate,
       reasonCode: machineCode('kernel_confirmed', result.verdict.reason),
-      receipt: { oracle: 'intra_tenant_rbac', causalFamily: result.family, exchangeIds },
+      receipt: {
+        ...{ oracle: 'intra_tenant_rbac', causalFamily: result.family },
+        ...{ decidingExchangeId: probe.exchangeId, exchangeIds },
+      },
     }
   }
 }

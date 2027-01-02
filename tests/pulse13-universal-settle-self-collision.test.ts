@@ -16,6 +16,7 @@ import {
   kovoUserApi,
 } from '../src/server/verify/coding-prove/prove-actor-surface.ts'
 import type { RoundExecutionResult } from '../src/server/verify/coding-prove/prove-round-state.ts'
+import type { ConfirmedRoundReceipt } from '../src/server/verify/coding-prove/settlement-result.ts'
 import type { SealedRoundFacts } from '../src/server/verify/coding-prove/prove-sealed-round-facts.ts'
 import {
   settleUniversalSet,
@@ -29,12 +30,14 @@ const FACTS = {
   arms: { kind: 'none' },
 } as unknown as SealedRoundFacts
 
-const confirmed = (receipt: Record<string, unknown>): RoundExecutionResult => ({
+const confirmed = (receipt: ConfirmedRoundReceipt): RoundExecutionResult => ({
   confirmed: true,
   pathTemplate: '/api/docs/:id',
   reasonCode: 'kernel_confirmed',
   receipt,
 })
+
+const cites = (id: string) => ({ decidingExchangeId: id, exchangeIds: [id] })
 
 /** A tenancy READ kernel confirmation (the receipt `tenancyVerdictResult` builds). */
 const tenancyRead = (exchangeIds: readonly string[]) =>
@@ -42,6 +45,7 @@ const tenancyRead = (exchangeIds: readonly string[]) =>
     oracle: 'tenancy_canary',
     mode: 'read',
     operationKey: 'GET /api/docs/:id',
+    decidingExchangeId: exchangeIds.at(-1)!,
     exchangeIds,
   })
 
@@ -127,7 +131,7 @@ describe('1. same-kernel self-collision settles as ONE confirmation', () => {
       },
     } as const satisfies RoundExecutionResult
     const r2 = {
-      ...confirmed({ oracle: 'intra_tenant_rbac', causalFamily: 'k6', exchangeIds: ['e9'] }),
+      ...confirmed({ oracle: 'intra_tenant_rbac', causalFamily: 'k6', ...cites('e9') }),
       witness: {
         kind: 'settled',
         oracle: 'intra_tenant_rbac',
@@ -161,10 +165,10 @@ describe('2. genuinely distinct kernels each keep their own confirmation', () =>
       FACTS,
       [
         candidate('browser_exec', async () =>
-          confirmed({ oracle: 'browser_exec', exchangeIds: ['b1'] }),
+          confirmed({ oracle: 'browser_exec', ...cites('b1') }),
         ),
         candidate('query_differential', async () =>
-          confirmed({ oracle: 'query_differential', exchangeIds: ['q1'] }),
+          confirmed({ oracle: 'query_differential', ...cites('q1') }),
         ),
       ],
       n => void counters.push(n),
@@ -182,7 +186,7 @@ describe('2. genuinely distinct kernels each keep their own confirmation', () =>
       [
         candidate('cross_tenant_read', async () => tenancyRead(['e1'])),
         candidate('cross_tenant_write', async () =>
-          confirmed({ oracle: 'tenancy_canary', mode: 'write', exchangeIds: ['e1'] }),
+          confirmed({ oracle: 'tenancy_canary', mode: 'write', ...cites('e1') }),
         ),
       ],
       () => undefined,
@@ -197,8 +201,8 @@ describe('2. genuinely distinct kernels each keep their own confirmation', () =>
     const out = await settleUniversalSet(
       FACTS,
       [
-        candidate('field_scope_rls', async () => confirmed({ exchangeIds: ['x'] })),
-        candidate('header_contract', async () => confirmed({ exchangeIds: ['x'] })),
+        candidate('field_scope_rls', async () => confirmed(cites('x'))),
+        candidate('header_contract', async () => confirmed(cites('x'))),
       ],
       () => undefined,
     )
@@ -214,7 +218,7 @@ describe('2. genuinely distinct kernels each keep their own confirmation', () =>
       [
         candidate('cross_tenant_read', async () => tenancyRead(['e1'])),
         candidate('intra_tenant_rbac', async () =>
-          confirmed({ oracle: 'intra_tenant_rbac', exchangeIds: ['e2'] }),
+          confirmed({ oracle: 'intra_tenant_rbac', ...cites('e2') }),
         ),
       ],
       () => undefined,

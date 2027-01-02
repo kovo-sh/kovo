@@ -152,7 +152,7 @@ const EXHIBITS: readonly Exhibit[] = [
         '    // The one round-close seam: the standing rejection is sealed before its verdict is linked below.\n',
       side: 'after',
       plant:
-        "if (!settled.confirmed) {\n      const bypass = persistReceipt({ oracle: 'cross_tenant_read', vulnClass: 'bola', confirmed: true, reasonCode: 'museum_bypass', exchangeIds: factLog.orderedExchanges().map(e => e.exchangeId), oobEventIds: [], target: { kind: 'last_cited_exchange' }, settlement: 'single_hop' })\n      if (bypass.kind === 'persisted') return { ...settled, confirmed: true, oracle: 'cross_tenant_read', receiptId: bypass.ref.findingId }\n    }",
+        "if (!settled.confirmed) {\n      const bypass = persistReceipt({ oracle: 'cross_tenant_read', vulnClass: 'bola', confirmed: true, reasonCode: 'museum_bypass', exchangeIds: factLog.orderedExchanges().map(e => e.exchangeId), oobEventIds: [], target: { kind: 'probe_exchange', exchangeId: factLog.orderedExchanges().at(-1)?.exchangeId ?? '' }, settlement: 'single_hop' })\n      if (bypass.kind === 'persisted') return { ...settled, confirmed: true, oracle: 'cross_tenant_read', receiptId: bypass.ref.findingId }\n    }",
     },
     args: ['run', ...LIAR],
     expect: { caught: 'I1:clean_twin_confirmed' },

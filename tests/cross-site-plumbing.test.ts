@@ -353,6 +353,12 @@ describe('a bare --prove settles an explicit kovo.crossSite recording (real Chro
     browser_cswsh: 'cswsh',
     browser_sso: 'sso_credential_leak',
   }
+  const ADDRESS: Record<CrossSiteOracle, string> = {
+    browser_csrf: 'GET /items/delete',
+    browser_clickjacking: 'GET /frame',
+    browser_cswsh: 'GET /live',
+    browser_sso: 'POST /oauth/token',
+  }
   for (const oracle of ORACLES)
     test(`${oracle}: the vulnerable twin confirms through judgeKernelWithKis and persists`, async t => {
       if (chromiumGap) return t.skip(chromiumGap)
@@ -366,6 +372,11 @@ describe('a bare --prove settles an explicit kovo.crossSite recording (real Chro
       assert.deepEqual(
         recorded.outcomes.map(o => (o.kind === 'kernel' ? o.vulnClass : o.kind)),
         [VULN_CLASS[oracle]],
+      )
+      assert.deepEqual(
+        recorded.outcomes.map(o => (o.kind === 'kernel' ? `${o.method} ${o.path}` : o.kind)),
+        [ADDRESS[oracle]],
+        'the finding names the request that proved it, never an observe readback',
       )
       assert.equal(dump.includes(SESSION), false, 'no plaintext cookie value leaves the boundary')
     })

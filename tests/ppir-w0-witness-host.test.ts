@@ -41,12 +41,18 @@ export function forgedConfirmationsAreTypeErrors(flag: boolean): void {
 test('a kernel-minted witness settles through confirmedSettlement', () => {
   const r = settleAlgebraicEvalRound(buildAlgebraicRound().round as AlgebraicEvalRound)
   assert.ok(r.ok)
-  assert.deepEqual(confirmedSettlement(r.verdict, '/p', r.verdict.reason, { oracle: 'x' }), {
-    confirmed: true,
-    pathTemplate: '/p',
-    reasonCode: 'confirmed',
-    receipt: { oracle: 'x' },
-  })
+  assert.deepEqual(
+    confirmedSettlement(r.verdict, '/p', r.verdict.reason, {
+      oracle: 'x',
+      decidingExchangeId: 'x1',
+    }),
+    {
+      confirmed: true,
+      pathTemplate: '/p',
+      reasonCode: 'confirmed',
+      receipt: { oracle: 'x', decidingExchangeId: 'x1' },
+    },
+  )
 })
 
 test('a dispatched confirmation relays its minted witness, which never leaks into the settlement', () => {
@@ -54,12 +60,15 @@ test('a dispatched confirmation relays its minted witness, which never leaks int
   const out = dispatchNonAuthzCustody({ family: 'compute_expr', input })
   assert.ok(out.confirmed, out.reason)
   assert.ok(Object.isFrozen(out.witness))
-  assert.deepEqual(relayCustodyOutcome(out, '/p', { vulnClass: 'ssti' }), {
-    confirmed: true,
-    pathTemplate: '/p',
-    reasonCode: 'confirmed',
-    receipt: { oracle: 'algebraic_eval', vulnClass: 'ssti' },
-  })
+  assert.deepEqual(
+    relayCustodyOutcome(out, '/p', { vulnClass: 'ssti', decidingExchangeId: 'x1' }),
+    {
+      confirmed: true,
+      pathTemplate: '/p',
+      reasonCode: 'confirmed',
+      receipt: { oracle: 'algebraic_eval', vulnClass: 'ssti', decidingExchangeId: 'x1' },
+    },
+  )
 })
 
 test('the unsolved twin of the same round carries no witness and settles as a rejection', () => {
@@ -69,5 +78,5 @@ test('the unsolved twin of the same round carries no witness and settles as a re
   const out = dispatchNonAuthzCustody({ family: 'compute_expr', input })
   assert.equal(out.confirmed, false)
   assert.ok(!('witness' in out))
-  assert.equal(relayCustodyOutcome(out, '/p', {}).confirmed, false)
+  assert.equal(relayCustodyOutcome(out, '/p', null).confirmed, false)
 })

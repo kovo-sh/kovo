@@ -300,6 +300,7 @@ export const settle = ({
     oracle: verdict.oracleId,
     vulnClass: 'signed_url_upload_policy',
     evidence: verdict.evidence,
+    decidingExchangeId: probe.exchangeId,
     exchangeIds: [probe.exchangeId],
   })
 }

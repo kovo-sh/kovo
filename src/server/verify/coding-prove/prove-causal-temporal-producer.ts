@@ -40,6 +40,7 @@ import { roundFactExchanges } from './prove-fact-exchange-views.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundExecutionResult, RoundState, TemporalSubsetReads } from './prove-round-state.ts'
 import { confirmedSettlement, rejectedSettlement } from './prove-terminal-evidence.ts'
+import type { ConfirmedRoundReceipt } from './settlement-result.ts'
 
 /** The round's own replay and anonymous control, once the host sent the replay again. */
 export interface SupersededReplay {
@@ -276,7 +277,7 @@ export function settleTemporalRevocationCausal(
   state: RoundState,
   arms: TemporalCausalArms,
   pathTemplate: string | undefined,
-  receipt: Readonly<Record<string, unknown>>,
+  receipt: ConfirmedRoundReceipt,
 ): RoundExecutionResult {
   const round = {
     exchanges: state.exchanges,

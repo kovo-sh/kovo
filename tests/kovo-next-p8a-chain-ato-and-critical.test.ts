@@ -243,7 +243,10 @@ describe('P8A universal terminal class', () => {
       confirmed: true,
       reasonCode: 'kernel_confirmed',
       pathTemplate: path,
-      receipt: { oracle, exchangeIds: [`${oracle}:r${round}`] },
+      receipt: {
+        ...{ oracle, decidingExchangeId: `${oracle}:r${round}` },
+        exchangeIds: [`${oracle}:r${round}`],
+      },
     })
     return {
       ...confirmed('query_differential', '/search'),
