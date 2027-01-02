@@ -45,6 +45,7 @@ import { buildProveHostCore } from '../src/server/verify/coding-prove/prove-host
 import { sendablePersonasOf } from '../src/server/verify/coding-prove/prove-host-persona-sessions.ts'
 import { openRoundSandbox } from '../src/server/verify/coding-prove/prove-host-sandbox.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
+import { CANONICAL_LOGIN } from '../src/server/broker-session-isolation.ts'
 import { QUIESCED_HYDRATION } from './helpers/browser-visit-outcome.ts'
 import { sealedLoad } from './helpers/browser-exec-causal-host.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
@@ -54,6 +55,7 @@ import { storeAsPublicProject } from './helpers/legacy-lab-scope.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 import { succeeded } from './helpers/sign-in-result.ts'
+import { roundVisitsOf } from './helpers/rendered-live-page.ts'
 
 const RUN_ID = 'run-stage2-cf04'
 const HANDLE = '__KOVO_MINT_cf04__'
@@ -245,7 +247,11 @@ function sweepHost(broker: RequestBroker, exchanges: RecordedProveExchange[]) {
     personas: ['alice', 'bob', 'carol'],
     credentialOf: p => `fp-${p}`,
     declaredPrivilegeOf: () => 'low',
-    port: scopedRenderSweepPort(runtimeOver(broker), new AbortController().signal, emitCounter),
+    port: scopedRenderSweepPort(
+      roundVisitsOf(runtimeOver(broker)),
+      new AbortController().signal,
+      emitCounter,
+    ),
     log: undefined,
     budget: { remainingMs: () => 5_000 },
     attestationNonce: 'cf04-sweep-nonce-0123456789',
@@ -285,6 +291,7 @@ describe('(a) an isolated render sweep renders on through Set-Cookie', () => {
     assert.deepEqual(jarOf(broker, 'bob'), [], 'the sweep hop bound no session jar')
     // Control: the same page on an unguarded visit does rotate the persona's jar.
     await tapped(broker, 'bob', 'GET', `${origin}/feed`, {
+      universe: CANONICAL_LOGIN,
       requestGuard: UNGUARDED_REQUESTS,
       signal: undefined,
     })

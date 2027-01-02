@@ -60,6 +60,7 @@ import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
 import { redact, redactExactValues } from '../src/server/redact.ts'
 import { scopedBrowserHref } from '../src/server/verify/coding-prove/prove-browser.ts'
 import { openPageBundleArchive } from '../src/server/verify/coding-prove/prove-shared-plane.ts'
+import { CANONICAL_LOGIN } from '../src/server/broker-session-isolation.ts'
 import { drivenLivePage, visitLivePage } from './helpers/captured-live-page.ts'
 import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
 import { QUIESCED_VISIT_OUTCOME } from './helpers/browser-visit-outcome.ts'
@@ -547,7 +548,12 @@ describe('live page / visit -> grant binder -> WireTap -> scratch', () => {
       }),
       onCounter: (name: string) => void counters.push(name),
     }
-    const options = { signal: undefined, requestGuard: UNGUARDED_REQUESTS, scratch }
+    const options = {
+      signal: undefined,
+      universe: CANONICAL_LOGIN,
+      requestGuard: UNGUARDED_REQUESTS,
+      scratch,
+    }
 
     const visited = await runtime.visitPage('owner', `${APP}/`, options)
     assert.equal(visited.har?.frames, WIRE.length)

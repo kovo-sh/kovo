@@ -18,7 +18,7 @@ import type {
   BrowserExecNonceMintRecord,
 } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { armedState, liveNavigation } from './helpers/armed-navigation-record.ts'
-import { withRenderedLivePages } from './helpers/rendered-live-page.ts'
+import { roundVisitsOf, withRenderedLivePages } from './helpers/rendered-live-page.ts'
 import { openTestWriteSeal } from './helpers/prove-browser-custody.ts'
 import { QUIESCED_HYDRATION } from './helpers/browser-visit-outcome.ts'
 
@@ -70,7 +70,7 @@ async function armedRecord(
   const live = await liveNavigation(runtime, nav, state)
   const judged = await observedLiveRecordOf(state, live, 'probe', {
     kind: 'bound',
-    port: scopedRenderSweepPort(runtime, state.signal, () => undefined),
+    port: scopedRenderSweepPort(roundVisitsOf(runtime), state.signal, () => undefined),
     budget: { remainingMs: () => 30_000 },
     log: undefined,
     openWriteSeal: openTestWriteSeal,

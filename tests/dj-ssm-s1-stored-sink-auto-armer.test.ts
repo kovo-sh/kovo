@@ -70,6 +70,7 @@ import type { ProveHttpRequest } from '../src/server/verify/coding-prove/prove-s
 import { unexpectedRuntimeLivePage } from './helpers/live-page-test-fakes.ts'
 import { QUIESCED_HYDRATION } from './helpers/browser-visit-outcome.ts'
 import { openTestWriteSeal } from './helpers/prove-browser-custody.ts'
+import { roundVisitsOf } from './helpers/rendered-live-page.ts'
 
 const RUN_ID = 'run-dj-ssm-s1'
 const BINDING = '__kovoAttestExecution'
@@ -257,7 +258,11 @@ const PERSONAS = ['alice', 'bob', 'carol'] as const
 const credentialOf = (p: string) => `fp-${p}`
 const sweep: Extract<BrowserExecRenderSweep, { kind: 'bound' }> = {
   kind: 'bound',
-  port: scopedRenderSweepPort(loopbackRuntime, new AbortController().signal, () => undefined),
+  port: scopedRenderSweepPort(
+    roundVisitsOf(loopbackRuntime),
+    new AbortController().signal,
+    () => undefined,
+  ),
   personas: PERSONAS,
   credentialOf,
   declaredPrivilegeOf: () => 'low',

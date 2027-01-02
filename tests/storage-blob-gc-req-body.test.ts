@@ -30,6 +30,7 @@ import { bindLiveSeamBrowser } from '../src/server/engine/live-seam-browser.ts'
 import { artifactShardFile, tenantBlobFile } from '../src/server/storage/store-session.ts'
 import { Store } from '../src/server/store.ts'
 import { recordWireExchange } from '../src/server/verify/exchange-recorder.ts'
+import { CANONICAL_LOGIN } from '../src/server/broker-session-isolation.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
 
@@ -356,6 +357,7 @@ test('live-seam browser onExchange persists visit write exchanges with their req
       return id
     })
     await runtime!.visitPage('anon', `${labOrigin}/form`, {
+      universe: CANONICAL_LOGIN,
       requestGuard: UNGUARDED_REQUESTS,
       signal: undefined,
     })

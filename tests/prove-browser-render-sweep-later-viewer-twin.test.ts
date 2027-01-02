@@ -32,6 +32,7 @@ import {
 import { QUIESCED_HYDRATION } from './helpers/browser-visit-outcome.ts'
 import { unexpectedRuntimeLivePage } from './helpers/live-page-test-fakes.ts'
 import { openTestWriteSeal } from './helpers/prove-browser-custody.ts'
+import { roundVisitsOf } from './helpers/rendered-live-page.ts'
 
 const JSON_HDR = { 'content-type': 'application/json' }
 const escapeHtml = (t: string): string => t.replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`)
@@ -191,7 +192,7 @@ async function settledRound(
   const runtime = runtimeOf(app.firesBeforeWrite, visits)
   const sweep: BrowserExecRenderSweep = {
     kind: 'bound',
-    port: scopedRenderSweepPort(runtime, state.signal, () => undefined),
+    port: scopedRenderSweepPort(roundVisitsOf(runtime), state.signal, () => undefined),
     personas: ['alice', ...viewers],
     credentialOf: p => `fp-${p}`,
     declaredPrivilegeOf: () => 'low',

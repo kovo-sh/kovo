@@ -28,6 +28,7 @@ import {
   type ProveScriptNote,
 } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
 import { normalizeProveWsCall } from '../src/server/verify/coding-prove/prove-ws-external.ts'
+import { CANONICAL_LOGIN } from '../src/server/broker-session-isolation.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { consoleNotesOf } from './helpers/console-notes.ts'
 import { QUIESCED_VISIT_OUTCOME } from './helpers/browser-visit-outcome.ts'
@@ -280,7 +281,7 @@ describe('browser session and page C-8 options', () => {
     const seen: BrowserVisitRequest[] = []
     const runId = randomUUID()
     const runtime = grantOver(t, seen, runId)
-    const base = { requestGuard: UNGUARDED_REQUESTS, signal: undefined }
+    const base = { universe: CANONICAL_LOGIN, requestGuard: UNGUARDED_REQUESTS, signal: undefined }
     const attestationNonce = 'n0nce-'.padEnd(24, 'x')
     const armed = { ...base, attestationNonce, timeoutMs: 900 }
     await runtime.visitPage('alice', `${APP}/app`, armed)
@@ -335,7 +336,7 @@ describe('browser session and page C-8 options', () => {
     const seen: BrowserVisitRequest[] = []
     await assert.rejects(
       grantOver(t, seen, randomUUID()).visitPage('alice', `${APP}/app`, {
-        ...{ requestGuard: UNGUARDED_REQUESTS, signal: undefined },
+        ...{ universe: CANONICAL_LOGIN, requestGuard: UNGUARDED_REQUESTS, signal: undefined },
         attestationNonce: 'short',
       }),
       /attestationNonce/,

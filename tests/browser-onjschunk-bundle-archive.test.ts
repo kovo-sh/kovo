@@ -56,6 +56,7 @@ import {
   SHARED_BUNDLES_INDEX_FILE,
   SHARED_BUNDLES_SUBDIR,
 } from '../src/server/verify/coding-prove/prove-shared-plane.ts'
+import { CANONICAL_LOGIN } from '../src/server/broker-session-isolation.ts'
 import { drivenLivePage, visitLivePage } from './helpers/captured-live-page.ts'
 import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
 import { QUIESCED_VISIT_OUTCOME } from './helpers/browser-visit-outcome.ts'
@@ -369,6 +370,7 @@ describe('a captured live page archives every in-scope loaded script chunk into 
       maxConcurrent: 1,
     })
     await runtime.visitPage('owner', `${APP}/dash`, {
+      universe: CANONICAL_LOGIN,
       requestGuard: UNGUARDED_REQUESTS,
       signal: undefined,
     })

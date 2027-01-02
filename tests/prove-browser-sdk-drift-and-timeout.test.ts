@@ -38,7 +38,7 @@ import {
 import { openTestWriteSeal } from './helpers/prove-browser-custody.ts'
 import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { unexpectedRuntimeLivePage } from './helpers/live-page-test-fakes.ts'
-import { withRenderedLivePages } from './helpers/rendered-live-page.ts'
+import { roundVisitsOf, withRenderedLivePages } from './helpers/rendered-live-page.ts'
 import { QUIESCED_HYDRATION } from './helpers/browser-visit-outcome.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
@@ -188,7 +188,7 @@ describe('browser timeoutMs is bounded by the remaining round budget', () => {
     const counters: string[] = []
     const judged = await observedLiveRecordOf(state, live, 'probe', {
       kind: 'bound',
-      port: scopedRenderSweepPort(port, state.signal, () => undefined),
+      port: scopedRenderSweepPort(roundVisitsOf(port), state.signal, () => undefined),
       budget: { remainingMs: () => remainingRoundMs },
       log: undefined,
       openWriteSeal: openTestWriteSeal,

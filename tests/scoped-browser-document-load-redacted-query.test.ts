@@ -22,6 +22,7 @@ import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { BrokerExchangeResult, Grant } from '../src/server/boundary/transport/broker.ts'
 import { bindLiveSeamBrowser } from '../src/server/engine/live-seam-browser.ts'
+import { CANONICAL_LOGIN } from '../src/server/broker-session-isolation.ts'
 import { makeLabGrant } from './v4-tier-helpers.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
@@ -71,6 +72,7 @@ describe('documentLoad custody for a credential-shaped document query (real Chro
     if (!runtime) throw new Error('runtime unbound')
     recorded.length = 0
     return runtime.visitPage('anonymous', `${origin}${path}`, {
+      universe: CANONICAL_LOGIN,
       requestGuard: UNGUARDED_REQUESTS,
       timeoutMs: 15_000,
       signal: undefined,

@@ -25,12 +25,14 @@ import {
   bindDocumentNavigation,
   documentLoadOf,
 } from '../src/server/boundary/browser/browser-session-hydration.ts'
+import { CANONICAL_LOGIN } from '../src/server/broker-session-isolation.ts'
 import type { RuntimeHttpRequest } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import { sealedProveRun } from './helpers/browser-exec-causal-host.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { attestedLivePages } from './helpers/attested-live-page.ts'
 import { unexpectedHandleLivePage } from './helpers/live-page-test-fakes.ts'
+import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
 import { realGrant } from './helpers/real-grant.ts'
 import { QUIESCED_VISIT_OUTCOME } from './helpers/browser-visit-outcome.ts'
 
@@ -210,9 +212,12 @@ function host(t: TestContext) {
   const runtime = {
     ...scoped,
     openLivePage: attestedLivePages((persona, url, attestationNonce) =>
-      scoped.visitPage(persona, url, { attestationNonce } as Parameters<
-        typeof scoped.visitPage
-      >[2]),
+      scoped.visitPage(persona, url, {
+        universe: CANONICAL_LOGIN,
+        requestGuard: UNGUARDED_REQUESTS,
+        attestationNonce,
+        signal: undefined,
+      }),
     ),
   }
   return createCodingProveHost({

@@ -22,6 +22,7 @@ import { mergeRunSecretsWithCustody } from '../src/server/boundary/custody/princ
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import type { ProveBrowserPort } from '../src/server/verify/coding-prove/prove-browser.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
+import { CANONICAL_LOGIN } from '../src/server/broker-session-isolation.ts'
 import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
 import { QUIESCED_VISIT_OUTCOME } from './helpers/browser-visit-outcome.ts'
@@ -197,6 +198,7 @@ function harness(t: TestContext, maxConcurrent = 2, signal?: AbortSignal) {
   const visit = (path: string, opts: { readonly attest?: boolean } = {}) =>
     runtime.visitPage('alice', `${origin}${path}`, {
       ...opts,
+      universe: CANONICAL_LOGIN,
       requestGuard: UNGUARDED_REQUESTS,
       signal,
     })
@@ -291,6 +293,7 @@ describe('browser pages and visits over the ScopedBrowser grant binder', () => {
     assert.equal(counters.get('coding_prove.live_page.opened'), opened, 'no page opened for it')
     await assert.rejects(
       runtime.visitPage('alice', 'http://127.0.0.1:1/app', {
+        universe: CANONICAL_LOGIN,
         requestGuard: UNGUARDED_REQUESTS,
         signal: undefined,
       }),
@@ -321,6 +324,7 @@ describe('browser pages and visits over the ScopedBrowser grant binder', () => {
     const { visit, runtime, stats } = harness(t, 1)
     await assert.rejects(
       runtime.visitPage('alice', `${origin}/slow`, {
+        universe: CANONICAL_LOGIN,
         requestGuard: UNGUARDED_REQUESTS,
         timeoutMs: 100,
         signal: undefined,

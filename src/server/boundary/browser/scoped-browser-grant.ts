@@ -23,7 +23,6 @@ import type { VisitExchangeSink } from './wire-tap-page-response.ts'
 import type { Grant } from '../transport/broker.ts'
 import { capturedBodyText } from '../transport/broker-response-custody.ts'
 import type { LoginUniverse } from '../../broker-session-isolation.ts'
-import type { RuntimeForkDial } from '../../core/ports/kovo-scan-runtime-http.ts'
 import { createBoundedBrowserPort, isCanonicalHttpOrigin, type BrowserPort } from './port.ts'
 import { mintExecutionAttestationNonce } from './scoped-browser.ts'
 import { emitHydrationTelemetry } from './scoped-browser-hydration-csp.ts'
@@ -45,7 +44,7 @@ import type {
 } from './scoped-browser-live-page-types.ts'
 import { scrubDocumentLoad } from './browser-session-hydration.ts'
 
-/** Visit options of the bound grant: the runtime options plus an optional caller-minted C-8 attestation nonce. */
+/** Visit options of the bound grant: the runtime options, the world the visit opens and its host-side controls. */
 export interface ScopedBrowserVisitOptions extends RuntimeBrowserVisitOptions {
   /**
    * Caller-minted C-8 nonce (>= `MIN_CALLER_ATTESTATION_NONCE_CHARS`) the payload under test presents through the
@@ -55,8 +54,8 @@ export interface ScopedBrowserVisitOptions extends RuntimeBrowserVisitOptions {
   readonly attestationNonce?: string
   /** Origin quiesce admission of every subrequest (a proof round's held leases); see {@link withBrowserQuiesce}. */
   readonly quiesceOf?: BrowserQuiesceOf
-  /** The one lab fork the visit lives in (absent: the live target); set by {@link withBrowserQuiesce}. */
-  readonly forkDial?: RuntimeForkDial
+  /** The live target, or the one lab fork the whole visit lives in. */
+  readonly universe: LoginUniverse
   /** Pre-send per-request WireTap guard of this visit (the render sweep's safety fence); never defaulted. */
   readonly requestGuard: BrowserRequestGuard
 }
@@ -477,7 +476,7 @@ export function bindScopedBrowserGrant(options: ScopedBrowserGrantOptions): Scop
           ...(timeoutMs ? { timeoutMs } : {}),
           ...(attestationNonce !== null ? { attestationNonce } : {}),
           ...(opts.quiesceOf ? { quiesceOf: opts.quiesceOf } : {}),
-          ...(opts.forkDial ? { forkDial: opts.forkDial } : {}),
+          ...(opts.universe.kind === 'fork' ? { forkDial: opts.universe.dial } : {}),
           requestGuard: opts.requestGuard,
           ...(scratch ? { onCapturedFrame: scratch.onFrame } : {}),
           ...(chunks ? { onJsChunk: chunks.onChunk } : {}),
@@ -585,7 +584,7 @@ export function withBrowserQuiesce(
   const inRound = (opts: ScopedBrowserVisitOptions): ScopedBrowserVisitOptions => ({
     ...opts,
     quiesceOf,
-    ...(universe.kind === 'fork' ? { forkDial: universe.dial } : {}),
+    universe,
   })
   return Object.freeze({
     openLivePage: (persona: string, opts: ScopedBrowserLivePageOptions) =>

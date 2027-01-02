@@ -21,6 +21,7 @@ import { normalizeConfigureInput } from '../src/server/verify/coding-prove/prove
 import { kovoFetchPageBundles } from '../src/server/verify/coding-prove/prove-page-bundles.ts'
 import { frameProveHttpResponse } from '../src/server/verify/coding-prove/prove-web-response.ts'
 import { ProveSandboxApiMisuseError } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
+import { CANONICAL_LOGIN } from '../src/server/broker-session-isolation.ts'
 import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
 import { realGrant } from './helpers/real-grant.ts'
 import { unexpectedHandleLivePage } from './helpers/live-page-test-fakes.ts'
@@ -95,6 +96,7 @@ describe('browser grant result shape', () => {
 
   test('domHtml aliases domText and truncation / omitted-exchange telemetry is surfaced', async t => {
     const full = await runtimeFor(t, {}).visitPage('owner', `${APP}/`, {
+      universe: CANONICAL_LOGIN,
       requestGuard: UNGUARDED_REQUESTS,
       signal: undefined,
     })
@@ -107,7 +109,11 @@ describe('browser grant result shape', () => {
       domSnippetTruncated: true,
       xhrRequests: [xhr(APP), xhr('https://other.example')] as never,
       listTruncation: { xhrRequests: { shown: 2, total: 5, totalIsLowerBound: false } },
-    }).visitPage('owner', `${APP}/`, { requestGuard: UNGUARDED_REQUESTS, signal: undefined })
+    }).visitPage('owner', `${APP}/`, {
+      universe: CANONICAL_LOGIN,
+      requestGuard: UNGUARDED_REQUESTS,
+      signal: undefined,
+    })
     assert.equal(clipped.domHtmlTruncated, true)
     assert.equal(clipped.exchanges.length, 1)
     // 1 off-scope record + 3 past the report window.
