@@ -1,5 +1,6 @@
 /** What one provider attempt is known to have cost: nothing when it never connected, else what its stream reported. */
-import { EgressDeniedError } from '../../boundary/egress/gateway.ts'
+import { assertNever } from '../../../shared/run-status.ts'
+import { EgressDeniedError, type EgressDenyCode } from '../../boundary/egress/gateway.ts'
 import type { LlmCharge, LlmChargeOrigin } from '../../core/ports/llm-spend.ts'
 import type { AttemptUsageSettlement } from './provider-core-options.ts'
 
@@ -10,10 +11,39 @@ export const estimatedOrigin = (cachedInputTokens: number): LlmChargeOrigin => (
   cachedInputTokens,
 })
 
-/** The connection never opened, or the gateway refused it: the provider got no byte of the request. */
+/** Whether the gateway refuses with `code` before it connects. The others end an exchange that may have begun. */
+function refusedBeforeConnecting(code: EgressDenyCode): boolean {
+  switch (code) {
+    case 'invalid_url':
+    case 'scheme_blocked':
+    case 'userinfo_blocked':
+    case 'host_denied':
+    case 'scope_denied':
+    case 'dns_empty':
+    case 'dns_failed':
+    case 'metadata_blocked':
+    case 'private_ip_blocked':
+    case 'public_ip_blocked':
+    case 'loopback_blocked':
+    case 'lab_not_running':
+    case 'proxy_connect_denied':
+    case 'proxy_auth_required':
+      return true
+    case 'redirect_blocked':
+    case 'redirect_limit':
+    case 'response_too_large':
+    case 'kill_switch_active':
+    case 'tunnel_lifetime_exceeded':
+      return false
+    default:
+      return assertNever(code)
+  }
+}
+
+/** The connection never opened, or the gateway refused to open it: the provider got no byte of the request. */
 export function neverConnected(error: unknown): boolean {
   if (!(error instanceof Error)) return false
-  if (error instanceof EgressDeniedError) return true
+  if (error instanceof EgressDeniedError) return refusedBeforeConnecting(error.code)
   switch ((error as NodeJS.ErrnoException).code) {
     case 'ECONNREFUSED':
     case 'ENOTFOUND':

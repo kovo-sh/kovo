@@ -56,6 +56,8 @@ test('only a connection that never opened counts as never connected', () => {
     assert.equal(neverConnected(new Error('fetch failed', { cause: coded(code) })), true, code)
   }
   assert.equal(neverConnected(denied()), true)
+  for (const code of ['response_too_large', 'redirect_blocked', 'redirect_limit'] as const)
+    assert.equal(neverConnected(new EgressDeniedError(code, 'sent')), false, code)
   assert.equal(neverConnected(coded('ECONNRESET')), false, 'the provider may have read the request')
   assert.equal(neverConnected('ECONNREFUSED'), false)
 })
