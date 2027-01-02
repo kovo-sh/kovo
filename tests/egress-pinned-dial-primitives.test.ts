@@ -19,6 +19,8 @@ import {
 } from '../src/server/boundary/egress/gateway-http1.ts'
 import type { EgressGatewayHost } from '../src/server/boundary/egress/gateway-types.ts'
 import { egressFetch, egressFetchStream } from '../src/server/boundary/egress/gateway.ts'
+import { wireFailureOf } from '../src/server/boundary/egress/wire-stream.ts'
+import { listenDisposable } from './helpers/disposable.ts'
 
 const HOST: EgressGatewayHost = {
   httpRequest,
@@ -113,6 +115,31 @@ test('a limit for the connection covers the lookup, and only for the caller that
     over.abort(new Error('the run is over'))
     await sent[1]
     assert.deepEqual(outcomes, [limited, 'other: the run is over'])
+  }
+})
+
+test('a status no `Response` can hold is a named failure that closes the connection; 200 and 599 are answers', async t => {
+  let status = 0
+  const closed: Promise<void>[] = []
+  const { origin } = await listenDisposable(t, (req, res) => {
+    closed.push(new Promise(resolve => req.socket.once('close', () => resolve())))
+    // The body stays open: only Kovo can end this connection.
+    res.writeHead(status).write('{')
+  })
+  const policy = { allowLocalLab: true, allowedOrigins: [origin] }
+  for (const send of [egressFetch, egressFetchStream])
+    for (status of [600, 999]) {
+      await assert.rejects(send(origin, {}, policy), (err: Error) => {
+        assert.equal(wireFailureOf(err), 'unusable_status', send.name)
+        assert.match(err.message, new RegExp(`status ${status}`))
+        return true
+      })
+      await closed.at(-1)
+    }
+  for (status of [200, 599]) {
+    const answer = await egressFetchStream(origin, {}, policy)
+    assert.equal(answer.status, status)
+    await answer.body?.cancel()
   }
 })
 

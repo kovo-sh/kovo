@@ -203,18 +203,24 @@ test('the server that renews sessions is down and the one that signs in is not: 
   assert.deepEqual([app.asked, tokens.asked], [['/login', '/login'], []])
 })
 
-test('an answer that Kovo cannot read is an answer: it counts against the account as ever', async t => {
-  const app = await jsonApp(t)
-  const run = await signedInRun(t, `http://127.0.0.1:${app.port}`)
-  const garbled: Answer = (_req, res) =>
-    void res.writeHead(200, { 'content-encoding': 'gzip' }).end('this is no gzip')
-  Object.assign(app.routes, { '/refresh': garbled, '/login': garbled })
-  for (let i = 0; i < 3; i += 1) {
-    assert.equal(await run.renew(), 'failed')
-    run.later(10_000)
-  }
-  assert.equal(await run.renew(), 'circuit-open')
-})
+const garbled: Answer = (_req, res) =>
+  void res.writeHead(200, { 'content-encoding': 'gzip' }).end('this is no gzip')
+
+for (const [what, answer, says] of [
+  ['an answer that Kovo cannot read', garbled, /./],
+  ['an answer with status 999', json(999, {}), /The answer has status 999/],
+] as const)
+  test(`${what} is an answer: it counts against the account as ever`, async t => {
+    const app = await jsonApp(t)
+    const run = await signedInRun(t, `http://127.0.0.1:${app.port}`)
+    Object.assign(app.routes, { '/refresh': answer, '/login': answer })
+    for (let i = 0; i < 3; i += 1) {
+      assert.equal(await run.renew(), 'failed')
+      run.later(10_000)
+    }
+    assert.equal(await run.renew(), 'circuit-open')
+    assert.match(run.said()[0] ?? '', says)
+  })
 
 test('a replay that gets no answer ends the sign-in, whichever it is: it is no refusal and no control', async t => {
   const app = await jsonApp(t)
