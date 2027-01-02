@@ -141,10 +141,11 @@ test('a rejection repaired while the check has failed: one brief names both', as
 })
 
 test('a failure the recheck has cleared is not in the repair brief', async t => {
-  const rig = kernelStepsRig(t, {
+  const plan = {
     fuzz: [{ after: ['session:start:1', 'recovered'], exit: 1, says: COUNTEREXAMPLE }],
     session: [{ after: FOREVER }, REPAIRS, PASSES],
-  })
+  }
+  const rig = kernelStepsRig(t, plan, { here: 'checks' })
   // The answer is taken in the same turn of this process as the line is written, before it can hear of the fuzzer's end.
   const rechecking = async () => rig.note('recovered')
   const { result, log } = await rig.jobDone({ preFails: [1], recheck: 'recovered', rechecking })
