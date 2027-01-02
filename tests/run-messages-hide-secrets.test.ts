@@ -120,6 +120,8 @@ async function scanWithNote(t: TestContext, note: string) {
 test('the reason of an inconclusive check is kept without the password it quotes', async t => {
   const { store, execution } = await scanWithNote(t, `The app answered: no entry for ${PASSWORD}`)
   const places = resultOf(store, await endOf(store, execution, 'verification'))
+  const open = Object.entries(places).filter(([, text]) => text.includes(PASSWORD))
+  assert.deepEqual(open.map(([holder]) => holder), [], 'these hold the password')
   for (const [holder, text] of Object.entries(places)) {
     assertHidden(text, holder)
     const expected = `Inconclusive: The app answered: no entry for ${SHOWN}`
