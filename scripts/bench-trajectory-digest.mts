@@ -465,11 +465,7 @@ export function runDirOf(dbPath: string): string {
 
 /** Whether a path segment can name a run: no data holder, no output folder of our runners, no run stamp, no `..`. */
 const namesRun = (s: string): boolean =>
-  s !== '' &&
-  s !== '..' &&
-  s !== SCAN_OUT_DIR &&
-  !DATA_DIR_NAMES.has(s) &&
-  !RUN_STAMP_RE.test(s)
+  s !== '' && s !== '..' && s !== SCAN_OUT_DIR && !DATA_DIR_NAMES.has(s) && !RUN_STAMP_RE.test(s)
 
 /**
  * Run label: the nearest path segment below `root` that names the run (stamp suffix stripped). When `root` is the run's
