@@ -3,6 +3,9 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test, type TestContext } from 'node:test'
 import type { WorkerPhase } from '../src/domain.ts'
+import { claimAssignment } from '../src/server/assignment-claim.ts'
+import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
+import { grantStateChangeApprover } from '../src/server/orchestration/execution-grants.ts'
 import { workerSubjectOf, type WorkerSubject } from '../src/shared/worker-subject.ts'
 import { patchRunWithLab, startHeldPatch } from './helpers/held-patch-run.ts'
 
@@ -16,7 +19,10 @@ function subjectLines({ store, runId }: Ctx, workerId: string): string[] {
     .runDetail(runId)
     .evidence.find(e => e.assignmentId === workerId && e.kind === 'handoff')
   assert.ok(file, 'the worker has a handed-over file')
-  return store.artifact(runId, file.id).content.split('\n').filter(line => /^(Chain step|Finding|Stored proof): /.test(line))
+  return store
+    .artifact(runId, file.id)
+    .content.split('\n')
+    .filter(line => /^(Chain step|Finding|Stored proof): /.test(line))
 }
 
 test('the handed-over file of a Verify Fix and of a patch trial names the finding, not a plan step', async t => {
@@ -40,6 +46,37 @@ test('the handed-over file of a planned worker names its plan step, and of a wor
     subjectLines(ctx, store.makeWorker(store.run(runId), phase, asset, 'W', 'W', { stepId }).id)
   assert.deepEqual(made('investigation', 'step-1'), ['Chain step: step-1'])
   assert.deepEqual(made('verification', null), [])
+})
+
+test('the audit of a local-lab approval names the finding of a fix check, and the plan step of a planned worker', async t => {
+  const { store, execution, runId, asset, origin } = await confirmedRun(t)
+  store.updateRun(runId, { capabilityTier: 3 })
+  const run = store.run(runId)
+  /** What the audit record says after a worker of this phase sent one approved state change. */
+  const recorded = (phase: WorkerPhase, stepId: string | null) => {
+    const { id } = store.makeWorker(run, phase, asset, 'W', 'W', { stepId })
+    const claim = claimAssignment(store, { runId, assignmentId: id, leaseKind: 'retest' })
+    assert.ok(claim)
+    using scope = new DisposableStack()
+    scope.defer(() => void claim.release())
+    const job = execution.active.admit(scope, claim, [origin], {
+      controller: new AbortController(),
+      holdsWorkerSlot: false,
+    })
+    const project = store.project(run.projectId)
+    const approve = grantStateChangeApprover(execution, job, run, project, true, () => [])
+    const verdict = approve(requireCanonicalOrigin(origin), 'DELETE', '/api/items/9', {
+      hopCustody: 'isolated_prove',
+    })
+    assert.deepEqual(verdict, { kind: 'approved' })
+    const audit = store.eventsAfter(runId, 0).filter(e => e.kind === 'approval.auto_approved')
+    return audit.at(-1)?.detail.rationale
+  }
+  const during = 'Local-lab Tier-3 state change during'
+  assert.equal(recorded('investigation', 'step-1'), `${during} step "step-1"`)
+  assert.equal(recorded('investigation', null), `${during} step "step"`)
+  for (const phase of ['retest', 'patch_trial'] as const)
+    assert.equal(recorded(phase, 'f-1'), `${during} the fix check of finding "f-1"`)
 })
 
 test('the phase of a worker decides what its stored id is, and no id means no subject', () => {

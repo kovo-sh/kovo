@@ -271,7 +271,10 @@ describe('Run workbench rendered geometry (Playwright)', () => {
         `INSERT INTO assignments (id, run_id, step_id, phase, status, scope_revision, goal_revision, session_id, parent_fact_ids,
            source_origins, title, objective, created_at) VALUES (?, ?, ?, 'retest', 'queued', 1, 1, ?, '[]', '[]', ?, 'Retest', ?)`,
       )
-      for (const i of [0, 1]) insert.run(`w-retest-${i}`, seeded.emptyRunId, seeded.findingIds[i]!, `s-retest-${i}`, `Verify Fix ${i}`, Date.now() + i)
+      for (const i of [0, 1]) {
+        const [id, title] = [`w-retest-${i}`, `Verify Fix ${i}`]
+        insert.run(id, seeded.emptyRunId, seeded.findingIds[i]!, `s-retest-${i}`, title, Date.now() + i)
+      }
     })
     for (const combo of [COMBOS[0]!, COMBOS[3]!]) {
       const { page, ctx } = await open(combo, `/runs/${seeded.emptyRunId}?view=workflow`)

@@ -4,7 +4,6 @@
  * `kovo.fork()` — never the misleading "Tier 3 operator approval required" prompt. An isolated prove round stays
  * approved, and a genuine non-lab Tier-3 destructive request still fails closed as `tier3_approval_required`.
  */
-import type { WorkerPhase } from '../src/domain.ts'
 import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import { UNTRACKED_DISPOSABLE_OBJECTS } from '../src/server/boundary/transport/run-disposable-objects.ts'
 import assert from 'node:assert/strict'
@@ -181,9 +180,9 @@ describe('PULSE17 typed shared-explore destructive refusal', () => {
       },
       stateChangeApprovals: undefined,
     } as unknown as ExecutionContext
-    const job = { assignment: { id: 'asg-exec', phase: 'investigation', stepId: 'step-1' } } as unknown as Parameters<
-      typeof grantStateChangeApprover
-    >[1]
+    const job = {
+      assignment: { id: 'asg-exec', phase: 'investigation', stepId: 'step-1' },
+    } as unknown as Parameters<typeof grantStateChangeApprover>[1]
     const project = { environment: 'local-lab' } as unknown as Parameters<
       typeof grantStateChangeApprover
     >[3]
@@ -201,36 +200,6 @@ describe('PULSE17 typed shared-explore destructive refusal', () => {
       1,
       'only the approved isolated prove hop is audited as a local-lab approval',
     )
-  })
-
-  it('(a) the audit of a local-lab approval names what the worker works on', t => {
-    allowLocalLab(t)
-    const rationaleOf = (phase: WorkerPhase, stepId: string | null) => {
-      const run = { id: 'run-exec', capabilityTier: 3, scopeRevision: 1 }
-      const rationales: string[] = []
-      const storage = {
-        run: () => run,
-        recordAutoApprovalDecision: (_run: unknown, _worker: unknown, d: { rationale: string }) =>
-          rationales.push(d.rationale),
-      }
-      const approve = grantStateChangeApprover(
-        { storage } as unknown as ExecutionContext,
-        { assignment: { id: 'asg-exec', phase, stepId } } as unknown as Parameters<
-          typeof grantStateChangeApprover
-        >[1],
-        run as unknown as Run,
-        { environment: 'local-lab' } as unknown as Parameters<typeof grantStateChangeApprover>[3],
-        true,
-        () => [],
-      )
-      approve(LAB_ORIGIN, 'DELETE', '/api/entries/7', ctx('isolated_prove'))
-      return rationales
-    }
-    const during = (what: string) => [`Local-lab Tier-3 state change during ${what}`]
-    assert.deepEqual(rationaleOf('investigation', 'step-1'), during('step "step-1"'))
-    assert.deepEqual(rationaleOf('investigation', null), during('step "step"'))
-    for (const phase of ['retest', 'patch_trial'] as const)
-      assert.deepEqual(rationaleOf(phase, 'f-1'), during('the fix check of finding "f-1"'))
   })
 
   it('(b) an isolated prove round DELETE is admitted cleanly', t => {
