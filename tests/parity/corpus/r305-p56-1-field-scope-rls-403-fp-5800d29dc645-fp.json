@@ -949,6 +949,25 @@
               "progress": "50%",
               "revision": 3
             }
+          },
+          {
+            "exchangeId": "anon_control",
+            "seq": 7,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/manuscripts",
+            "actorPersona": null,
+            "tenant": null,
+            "role": null,
+            "status": 401,
+            "requestHeaders": {},
+            "responseBody": "{\"error\":\"unauthenticated\"}",
+            "responseJson": {
+              "error": "unauthenticated"
+            },
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            }
           }
         ],
         "mintedCanaries": [
@@ -1153,6 +1172,25 @@
                   ]
                 }
               ]
+            }
+          },
+          {
+            "exchangeId": "anon_control",
+            "seq": 7,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/manuscripts",
+            "actorPersona": null,
+            "tenant": null,
+            "role": null,
+            "status": 401,
+            "requestHeaders": {},
+            "responseBody": "{\"error\":\"unauthenticated\"}",
+            "responseJson": {
+              "error": "unauthenticated"
+            },
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
             }
           }
         ],

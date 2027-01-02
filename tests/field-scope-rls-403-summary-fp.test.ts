@@ -10,6 +10,7 @@ import { buildEvidenceFactGraph } from '../src/server/kernel/index.ts'
 import { evaluateFieldScopeRls } from '../src/server/kernel/oracles/field-scope-rls.ts'
 import type { RawFactExchangeInput } from '../src/server/kernel/index.ts'
 import { isKernelRefutation } from '../src/server/verify/leads/reject-lattice.ts'
+import { withAnonControl } from './helpers/field-scope-anon-control.ts'
 
 const C = 'kovo_tc_5d0e7a41c9b2683f7a1e4c60d8b395f2'
 const OBJ = 'rec-7f31c2'
@@ -50,7 +51,7 @@ const ex = (
 const judge = (exchanges: readonly Ex[]) =>
   evaluateFieldScopeRls({
     graph: buildEvidenceFactGraph({
-      exchanges,
+      exchanges: withAnonControl(exchanges, 'witness'),
       mintedCanaries: [
         {
           value: C,

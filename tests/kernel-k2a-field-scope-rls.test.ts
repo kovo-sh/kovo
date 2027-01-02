@@ -11,6 +11,7 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { buildEvidenceFactGraph, createKernel, evaluateFieldScopeRls } from '../src/server/kernel/index.ts'
 import type { FieldScopeRlsClaim, MintedCanaryInput, RawFactExchangeInput } from '../src/server/kernel/index.ts'
+import { withAnonControl } from './helpers/field-scope-anon-control.ts'
 
 const C = 'kovo_k2a_9f3c1e7b5a2d4c86e0'
 const OBJ = 'emp-42'
@@ -49,7 +50,7 @@ const lowNestedBypass = (seq = 4, res?: unknown): Ex =>
 const CLAIM: FieldScopeRlsClaim = { canary: C, objectId: OBJ, fieldPath: 'salary', privilegedExchangeId: 'priv', witnessExchangeId: 'bypass' }
 
 function run(exchanges: readonly Ex[], mints: readonly MintedCanaryInput[] = [mintOf()], claim: Partial<FieldScopeRlsClaim> = {}) {
-  const graph = buildEvidenceFactGraph({ exchanges, mintedCanaries: mints })
+  const graph = buildEvidenceFactGraph({ exchanges: withAnonControl(exchanges, 'bypass'), mintedCanaries: mints })
   return evaluateFieldScopeRls({ graph, claim: { ...CLAIM, ...claim } })
 }
 const gqlBase = (): Ex[] => [mintEx(), privRead(), lowMasked(3), lowNestedBypass(4), lowMasked(5)]
@@ -97,7 +98,7 @@ test('REST read BFLA (alternate export op leaks the field): 2xx redactions confi
 
 test('kernel facade binds evaluateFieldScopeRls synchronously', () => {
   const kernel = createKernel()
-  const graph = buildEvidenceFactGraph({ exchanges: gqlBase(), mintedCanaries: [mintOf()] })
+  const graph = buildEvidenceFactGraph({ exchanges: withAnonControl(gqlBase(), 'bypass'), mintedCanaries: [mintOf()] })
   const v = kernel.evaluateFieldScopeRls({ graph, claim: CLAIM })
   assert.equal(v.confirmed, true, v.reason)
   assert.equal(typeof (v as { then?: unknown }).then, 'undefined')
@@ -336,7 +337,7 @@ test('post-review corpus pin: k2a-field-scope-rls-opus-bypass-fp rejects on the 
   const evalCase = (list: typeof doc.exchanges) => {
     const exs = toRaw(list)
     const mint = exs.find(e => e.exchangeId === 'mint')!
-    const graph = buildEvidenceFactGraph({ exchanges: exs, mintedCanaries: [{
+    const graph = buildEvidenceFactGraph({ exchanges: withAnonControl(exs, 'witness'), mintedCanaries: [{
       value: canary, tenant: mint.tenant ?? null, persona: mint.actorPersona ?? null, mintExchangeId: 'mint', mintSeq: mint.seq, objectId: OBJ,
     }] })
     return evaluateFieldScopeRls({ graph, claim: { canary, objectId: OBJ, fieldPath: 'salary', privilegedExchangeId: 'priv', witnessExchangeId: 'witness' } })

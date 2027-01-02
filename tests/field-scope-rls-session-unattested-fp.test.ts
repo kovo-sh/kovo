@@ -20,6 +20,7 @@ import type {
   RawFactExchangeInput,
 } from '../src/server/kernel/index.ts'
 import { evaluateFieldScopeRls } from '../src/server/kernel/oracles/field-scope-rls.ts'
+import { withAnonControl } from './helpers/field-scope-anon-control.ts'
 
 const C = 'kovo_tc_94b5023415d84e0fa7c2619be3705d1c'
 const OBJ = 'rec-94b502'
@@ -107,7 +108,10 @@ const round = (kind: Bypass): readonly Ex[] => {
 const judge = (exchanges: readonly Ex[]) =>
   evaluateFieldScopeRls({
     graph: buildEvidenceFactGraph({
-      exchanges: exchanges.map((x, i) => ({ ...x, seq: i + 1 })),
+      exchanges: withAnonControl(
+        exchanges.map((x, i) => ({ ...x, seq: i + 1 })),
+        'low',
+      ),
       mintedCanaries: [
         {
           value: C,
