@@ -1,7 +1,7 @@
 /**
  * Post-gate landing checks of one exact merge-train tip (scripts/merge-batch.mjs): the merge-stream.sh parity lanes
- * (`runLandingChecks`, merge-batch-landing.mts) and the R3-05 landing-tip kernel review (`reviewLandingTip`), bound to
- * (base, tip, refs). `createTipChecks` is the ONE runner: the head pass starts it beside its own gate, and
+ * (`runLandingChecks`, merge-batch-landing.mts) and the R3-05 kernel review of each member's own step
+ * (merge-batch-member-reviews.mts), bound to (base, tip, refs). `createTipChecks` is the ONE runner: the head pass starts it beside its own gate, and
  * `withSpecChecks` starts it beside a speculative / stacked candidate gate on exactly the (base, tip) that gate proves.
  *
  * A reused speculative verdict carries its started checks (`GateResult.checks`) to the landing pass, which consumes
@@ -16,14 +16,15 @@
  * A candidate whose gate found no machine, or lost it (`noMachine`), can still land too: its tip is gated again when it is
  * the head, and that gate takes over the checks (`handOver`) instead of starting them a second time.
  *
- * Nor does a gate outlive its tip (`gateEnd`): once a parity lane has failed on the tip (a Docker landing suite, Layer 1),
- * no gate verdict lets it land, so the gate beside the checks is cancelled the way a dropped candidate's is. The gate
- * then ends `refused`: it names no verdict, and the landing settles the tip on the failed lane, exactly as it would have
- * after a passing gate. A lane without a verdict cancels nothing, and neither does one that failed only where the base fails
- * too (`known_red`): that tip lands if its gate passes. Nor does the kernel review's verdict, which the
- * signal waits for: the landing reads it before the lanes.
+ * Nor does a gate outlive its tip (`gateEnd`): once a parity lane has failed on the tip (a Docker landing suite, Layer 1)
+ * or the kernel review refused a member, no gate verdict lets it land, so the gate beside the checks is cancelled the way
+ * a dropped candidate's is. The gate then ends `refused`: it names no verdict, and the landing settles the tip on the
+ * failed check, exactly as it would have after a passing gate. A check without a verdict cancels nothing, and neither does
+ * a lane that failed only where the base fails too (`known_red`): that tip lands if its gate passes.
  */
-import { reviewLandingTip, type TrainKernelReview } from './merge-train-kernel-review.mts'
+import type { MemberReviews } from './merge-batch-member-reviews.mts'
+import type { Member } from './merge-batch-run-state.mts'
+import type { TrainKernelReview } from './merge-train-kernel-review.mts'
 import {
   gateResultOutcome,
   INFRA_FAULT_EXIT,
@@ -31,32 +32,19 @@ import {
   reviewOutcome,
 } from './merge-infra-verdict.mts'
 import type { LandingCheckRequest, LandingCheckResult } from './merge-batch-landing.mts'
-import type { Gate, GateRequest, GateResult } from './merge-train-speculative.mts'
+import type { CandidateGate, Gate, GateRequest, GateResult } from './merge-train-speculative.mts'
 
 /** One tip's settled checks: the exact (base, tip, refs) they ran on + both verdicts. */
 export interface TipChecks {
   readonly baseSha: string
   readonly tip: string
-  /** Comma-joined member refs, in landing order (the R3-05 review's `branch` and the parity lanes' refs). */
+  /** Comma-joined member refs, in landing order. */
   readonly refs: string
   readonly kr: TrainKernelReview
   readonly lc: LandingCheckResult
 }
 type TipCheckPhase = 'landing_checks' | 'kernel_review'
 
-/** The exact `<base>..<head>` commit ranges whose R3-05 review passed in this run. */
-export interface PassedRanges {
-  readonly add: (base: string, head: string) => void
-  readonly has: (base: string, head: string) => boolean
-}
-export function passedRanges(): PassedRanges {
-  const seen = new Set<string>()
-  const key = (base: string, head: string) => `${base}..${head}`
-  return {
-    add: (base, head) => void seen.add(key(base, head)),
-    has: (base, head) => seen.has(key(base, head)),
-  }
-}
 /** LANDING_TIMING hook of one check phase (identity when the caller records no timing). */
 export type TimeCheck = <T>(phase: TipCheckPhase, run: () => Promise<T>) => Promise<T>
 export interface TipCheckDeps {
@@ -64,21 +52,12 @@ export interface TipCheckDeps {
   readonly integration: boolean
   readonly stateDir: string
   readonly landingChecks: (req: LandingCheckRequest) => Promise<LandingCheckResult>
-  readonly kernelReview: (req: {
-    readonly kind: 'worktree'
-    readonly repo: string
-    readonly worktree: string
-    readonly base: string
-    readonly branch: string
-    readonly stop: AbortSignal | null
-  }) => TrainKernelReview | Promise<TrainKernelReview>
-  /** Ranges the preflight passed: a tip that is one of them has its review, any other is reviewed here. */
-  readonly passed: PassedRanges
+  readonly reviews: MemberReviews
 }
 export type RunTipChecks = (
   baseSha: string,
   tip: string,
-  refs: readonly string[],
+  members: readonly Member[],
   time: TimeCheck,
   /** Ends both checks and rejects once neither runs (null: a landing awaits them to their end). */
   stop: AbortSignal | null,
@@ -144,71 +123,55 @@ export async function handOver(checks: StartedChecks, req: GateRequest): Promise
 const hasVerdict = (c: TipChecks | null): boolean =>
   c !== null && reviewOutcome(c.kr).kind !== 'infra_fault' && (c.lc.ok || c.lc.fault !== 'infra')
 
-/** Did a parity lane fail on the tip (never one that gave no verdict)? The tip cannot land then. */
-const laneFailed = (c: TipChecks | null): boolean => c !== null && !c.lc.ok && c.lc.fault === 'lane'
+/** Did a check fail on the tip (never one that gave no verdict)? The tip cannot land then. */
+const checkFailed = (c: TipChecks | null): boolean =>
+  c !== null && ((!c.lc.ok && c.lc.fault === 'lane') || reviewOutcome(c.kr).kind === 'violation')
 
-/** What ends the gate of one tip: `dropped` (the train has no use for it; null: never), or its failed landing lane. */
+/** What ends the gate of one tip: `dropped` (the train has no use for it; null: never), or its failed landing check. */
 export function gateEnd(dropped: AbortSignal | null): {
   /** The gate's `GateRequest.dropped`. */
   readonly signal: AbortSignal
   /** Watch the checks started beside the gate; returns them. */
   readonly beside: (checks: StartedChecks) => StartedChecks
-  /** The gate ended without a verdict of its own because a lane had failed on its tip. */
+  /** The gate ended without a verdict of its own because a check had failed on its tip. */
   readonly refused: (outcome: MergeOutcome) => boolean
 } {
-  const lane = new AbortController()
+  const failed = new AbortController()
   return {
-    signal: dropped ? AbortSignal.any([dropped, lane.signal]) : lane.signal,
+    signal: dropped ? AbortSignal.any([dropped, failed.signal]) : failed.signal,
     beside: checks => {
-      void checks.settled.then(c => laneFailed(c) && lane.abort())
+      void checks.settled.then(c => checkFailed(c) && failed.abort())
       return checks
     },
     refused: ({ kind }) =>
-      kind === 'infra_fault' && lane.signal.aborted && dropped?.aborted !== true,
+      kind === 'infra_fault' && failed.signal.aborted && dropped?.aborted !== true,
   }
 }
 
 const untimed: TimeCheck = (_phase, run) => run()
 
 /**
- * The tip check runner: the parity lanes start first, then the R3-05 review; each is an awaited child and both only
- * read the tip. The review reads nothing but the commits of `<base>..<tip>`, so when the preflight passed that very range
- * (a lone branch already on top of the base) its pass stands. A merged, moved or re-composed tip is another range.
+ * The tip check runner: the parity lanes start first, then the members' R3-05 reviews; each is an awaited child and all
+ * only read the tip.
  */
 export function createTipChecks(d: TipCheckDeps): RunTipChecks {
-  return async (baseSha, tip, refs, time, stop) => {
-    const branch = refs.join(',')
+  return async (baseSha, tip, members, time, stop) => {
+    const refs = members.map(m => m.name)
     const lc = time('landing_checks', () =>
       d.landingChecks({
         repo: d.repo,
         baseSha,
         tipSha: tip,
-        refs: [...refs],
+        refs,
         integration: d.integration,
         stateDir: d.stateDir,
         stop,
       }),
     )
-    const kr = time('kernel_review', async (): Promise<TrainKernelReview> => {
-      if (d.passed.has(baseSha, tip)) return { kind: 'pass', ok: true, note: '' }
-      return reviewLandingTip({
-        repo: d.repo,
-        base: baseSha,
-        tip,
-        review: worktree =>
-          d.kernelReview({
-            kind: 'worktree',
-            repo: d.repo,
-            worktree,
-            base: baseSha,
-            branch,
-            stop,
-          }),
-      })
-    })
+    const kr = time('kernel_review', () => d.reviews.tip(baseSha, tip, members, stop))
     await Promise.allSettled([kr, lc]) // never settle while one of them still runs
     stop?.throwIfAborted() // a stopped review or lane names no verdict, whatever it answered
-    return { baseSha, tip, refs: branch, kr: await kr, lc: await lc }
+    return { baseSha, tip, refs: refs.join(','), kr: await kr, lc: await lc }
   }
 }
 
@@ -216,7 +179,7 @@ export function createTipChecks(d: TipCheckDeps): RunTipChecks {
  * A speculative / stacked candidate gate whose tip checks start beside it: once the gate child runs (`onStarted`,
  * so their blocking spawns never delay its placement), never for a gate that never started. The settled result
  * carries them (`checks`). They are stopped when the gate ends without a tip that may land (one that found no machine
- * still may), and when the train drops the candidate (`dropped`), its gate still running or not. A lane that fails on the
+ * still may), and when the train drops the candidate (`dropped`), its gate still running or not. A check that fails on the
  * tip ends the gate (`refused`): the tip gives its nodes back at once and is settled on that failure if it becomes the head.
  */
 export function withSpecChecks(
@@ -224,8 +187,8 @@ export function withSpecChecks(
   run: RunTipChecks,
   mayLandRed: (logPath: string) => boolean,
   log: (line: string) => void,
-): Gate {
-  return async req => {
+): CandidateGate {
+  return async ({ members, ...req }) => {
     const { baseSha, tipSha, branches, dropped } = req
     const started: { checks?: StartedChecks } = {}
     const end = gateEnd(dropped ?? null)
@@ -234,7 +197,7 @@ export function withSpecChecks(
       started.checks ??= end.beside(
         startChecks(
           { baseSha, tipSha, branches },
-          stop => run(baseSha, tipSha, branches, untimed, stop),
+          stop => run(baseSha, tipSha, members, untimed, stop),
           log,
         ),
       )

@@ -34,7 +34,6 @@ import { fileURLToPath } from 'node:url'
 import type { KernelReviewEvalResult } from '../check-kernel-review.ts'
 import { ensureKovoTmpEnv } from './kovo-tmpdir.mjs'
 import { gitStepFault, trainGit } from './merge-infra-git.mts'
-import { closeTempWorktree, openTempWorktree } from './merge-infra-temp-worktree.mts'
 import {
   gateExits,
   type InfraFault,
@@ -280,34 +279,6 @@ export function reviewCandidateRange(
   const special = diff.stdout.split('\0').filter(Boolean).filter(opts.isSpecial)
   const { base: baseRef, scheduler } = opts
   return reviewTree(opts, { baseRef, special, env: process.env, script, scheduler })
-}
-
-const LAND_WORKTREE_PREFIX = 'kovo-merge-batch-land-'
-
-/**
- * Land-time R3-05 binding (merge-batch `land()`): the preflight review only covered the start base, so every
- * tip about to land (a re-merge on a moved base, a bisect subset, an origin carry) is re-reviewed over
- * `<base>..<tip>` in a detached worktree AT the tip, so the checker reads the manifest from the landing tree.
- * Fails closed: an unbuildable worktree or a throwing review yields `infra_fault` (never lands; the train retries).
- * The worktree is a merge-infra temp worktree (owner-pid lock, dead-owner sweep on the next open, `-f -f` remove),
- * so a SIGKILLed / SIGTERMed merge-batch whose `finally` never ran does not leak the checkout.
- */
-export async function reviewLandingTip(opts: {
-  readonly repo: string
-  readonly base: string
-  readonly tip: string
-  readonly review: (worktree: string) => TrainKernelReview | Promise<TrainKernelReview>
-}): Promise<TrainKernelReview> {
-  const env = ensureKovoTmpEnv()
-  const opened = openTempWorktree(opts.repo, opts.tip, LAND_WORKTREE_PREFIX, env)
-  if (!opened.ok) return infraFault(`landing-tip worktree failed: ${opened.err}`)
-  try {
-    return await opts.review(opened.wt)
-  } catch (err) {
-    return infraFault(`landing-tip kernel review threw: ${(err as Error)?.message ?? err}`)
-  } finally {
-    closeTempWorktree(opts.repo, opened.wt, env)
-  }
 }
 
 function requiredArg(argv: readonly string[], flag: string): string {

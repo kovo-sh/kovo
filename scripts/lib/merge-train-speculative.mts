@@ -306,6 +306,10 @@ export interface GateResult {
   readonly refused?: boolean
 }
 export type Gate = (req: GateRequest) => Promise<GateResult>
+/** A stacked candidate's gate: its tip checks review each member's own step. */
+export type CandidateGate = (
+  req: GateRequest & { readonly members: readonly TipBranch[] },
+) => Promise<GateResult>
 export interface BatchRow {
   readonly branch: string
   readonly status: string
@@ -340,7 +344,7 @@ export interface SpeculativeIo {
     deps: Record<string, unknown>,
   ) => Promise<BatchSummary>
   /** The speculative candidate's gate: the same placement as the head pass's default gate. */
-  readonly gate: Gate
+  readonly gate: CandidateGate
   /** A speculative batch member's own selection (merge-train-speculative-member-union.mts `memberSelector`). */
   readonly selectMember: SelectMember
   readonly buildTip: (
@@ -602,6 +606,7 @@ export async function runSpeculativeBatches(
           label: labelFor(branches),
           hint: 'any',
           branches,
+          members: built.included,
           priorityLane,
           shardRequest,
           dropped: dropped.signal,

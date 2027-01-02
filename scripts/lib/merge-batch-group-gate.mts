@@ -1,6 +1,6 @@
 /**
  * One gate of one merge-batch group (scripts/merge-batch.mjs): compose the members on the base, gate the tip and start
- * its post-gate checks beside the gate (a lane of them that fails on the tip ends the gate); plus the re-gate plan of a group whose base moved or whose gate was flaky.
+ * its post-gate checks beside the gate (one of them that fails on the tip ends the gate); plus the re-gate plan of a group whose base moved or whose gate was flaky.
  *
  * `shortRun` gates one member on a few named test files instead. Its `ShortRun` is no `GroupGate`, so nothing that lands
  * or re-gates a group (`land`, `settleFail`, `regateOf`) accepts one: a short run can only fail a branch or say nothing.
@@ -12,7 +12,6 @@ import { gateRunMs, planRegate } from './merge-batch-regate.mts'
 import {
   type BatchOpts,
   type FaultRow,
-  type KernelReview,
   type LandingTiming,
   type Made,
   type Member,
@@ -28,7 +27,6 @@ import {
   createTipChecks,
   gateEnd,
   mayLand,
-  type PassedRanges,
   startChecks,
   type StartedChecks,
   type TimeCheck,
@@ -60,7 +58,7 @@ export interface GroupGate {
   /** Null: none were started (a red gate that never said it runs); a landing runs them itself. */
   readonly checks: StartedChecks | null
   /**
-   * The gate was ended without a verdict (`outcome` is an infra fault) because a landing lane failed on the tip, as
+   * The gate was ended without a verdict (`outcome` is an infra fault) because a landing check failed on the tip, as
    * `checks` say: only the landing step settles this group, and it can never land.
    */
   readonly refused: boolean
@@ -115,8 +113,7 @@ export function createGroupGate(d: {
   readonly health: Made<typeof createGateHealthRecorder>
   readonly timing: LandingTiming
   readonly landingChecks: TipCheckDeps['landingChecks']
-  readonly kernelReview: KernelReview
-  readonly passed: PassedRanges
+  readonly reviews: TipCheckDeps['reviews']
   /** merge-batch-flake-attribution.mts `mayLandRedGate`. */
   readonly mayLandRed: (logPath: string) => boolean
   readonly now: () => number
@@ -133,8 +130,7 @@ export function createGroupGate(d: {
     health,
     timing,
     landingChecks,
-    kernelReview,
-    passed,
+    reviews,
     mayLandRed,
     now,
     say,
@@ -186,7 +182,8 @@ export function createGroupGate(d: {
     const end = gateEnd(null)
     const start = (): StartedChecks => {
       const at = { baseSha, tipSha: built.tip, branches: names }
-      const run = (stop: AbortSignal) => tipChecks(baseSha, built.tip, names, timed(rec), stop)
+      const run = (stop: AbortSignal) =>
+        tipChecks(baseSha, built.tip, built.included, timed(rec), stop)
       return startChecks(at, run, say)
     }
     const beside = (checks: StartedChecks): StartedChecks => track(end.beside(checks))
@@ -296,15 +293,14 @@ export function createGroupGate(d: {
     integration: opts.integration,
     stateDir: opts.stateDir,
     landingChecks,
-    kernelReview,
-    passed,
+    reviews,
   })
   const timed =
     (rec: PhaseMs): TimeCheck =>
     (phase, run) =>
       timing.timeAsync(rec, phase, run)
-  const postGateChecks = (baseSha: string, tip: string, refs: readonly string[], rec: PhaseMs) =>
-    tipChecks(baseSha, tip, refs, timed(rec), null)
+  const postGateChecks = (baseSha: string, tip: string, members: readonly Member[], rec: PhaseMs) =>
+    tipChecks(baseSha, tip, members, timed(rec), null)
   /** Checks started beside a gate of this run and not settled yet. */
   const running = new Set<StartedChecks>()
   const track = (checks: StartedChecks): StartedChecks => {

@@ -84,7 +84,7 @@ export function createSettleRed(d: {
   readonly ledger: Made<typeof createBatchDecisionLedger>
   readonly statics: Made<typeof createStaticAttribution<Member>>
   readonly smartTriage: Made<typeof createSmartTriage>
-  readonly preflight: Preflight
+  readonly preflight: Preflight['preflight']
   readonly test: TestGroup
   readonly shortRun: GroupGates['shortRun']
   readonly regateOf: GroupGates['regateOf']
