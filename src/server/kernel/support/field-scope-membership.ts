@@ -19,13 +19,14 @@
  *   5. differential: `ti` is JSON carrying `objectId_i` and not the other object, and either (list) all four 2xx, no
  *      `f` carries either object; or (status) `t` 2xx and `f` 3xx / 404; Trap 4 (capability unlock): every string leaf of
  *      `ti` without `ci` already appears on the outsider's masked reads, so a correct secret unlocks nothing new;
- *   6. Trap 2 (public filter): an anonymous replay of a `t` arm exists and never reproduces its credit;
+ *   6. Trap 2 (public filter): an anonymous replay of a `t` arm got a usable answer, and none reproduces its credit;
  *   7. no exchange but the mint, the arm and an anonymous replay of that arm carries a canary or decoy in its request, and no
  *      committed mutation (Trap 3) lands inside the window spanning the arms and privacy reads.
  */
 import type { ProtocolTransport } from '../../protocol/operation-ir.ts'
 import { hasReflectionInRequest, isHttp2xx } from '../fact-graph/predicates.ts'
 import { canonicalizeReflectionText, threeAlignmentBase64Cores } from '../fact-graph/text-codecs.ts'
+import { isUsableAnonAnswer } from './field-scope-anon-control.ts'
 import type { EvidenceFactGraph, FactExchange } from '../fact-graph/types.ts'
 import type { EvidenceView } from '../evidence-view/types.ts'
 import { evaluateObligationTree, need } from '../primitives/index.ts'
@@ -485,13 +486,11 @@ export function evaluateFieldScopeMembership({
       full,
     )
 
-  // 7. Trap 2: an anonymous replay of a true arm must exist and never reproduce its credit.
+  // 7. Trap 2: an anonymous replay of a true arm must be answered, and no such answer may reproduce its credit.
   const anon = graph.exchanges.filter(f => isPublic(f))
   const controls = anon.filter(a =>
     pairs.some((p, i) => replaysArm(view, a, i === 0 ? t1 : t2, p.canary)),
   )
-  if (controls.length === 0)
-    return verdict('membership_anon_control_missing', 'no anonymous replay of a true arm', full)
   const anonCredit = controls.some(a => {
     if (!isHttp2xx(a.status)) return false
     const l = leaves(responseText(view, a))
@@ -501,6 +500,12 @@ export function evaluateFieldScopeMembership({
     return verdict(
       'membership_public_filter',
       'the anonymous control reproduces the membership split',
+      full,
+    )
+  if (!controls.some(a => isUsableAnonAnswer(view, graph, a)))
+    return verdict(
+      'membership_anon_control_missing',
+      'no usable anonymous replay of a true arm (never sent, lost, cut, 429 or 5xx)',
       full,
     )
 
