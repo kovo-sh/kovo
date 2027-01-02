@@ -1,0 +1,414 @@
+{
+  "id": "r305-w2a1-review-wire-rbac-mixed-case-retry-after-date-fp",
+  "side": "fp",
+  "archetype": "r305-w2a1-throttle-header-spelling",
+  "description": "Independent R3-05 review of the W2-A1 AuthZ core refusals. A per-path limiter shared by every member answers the canonical billing read with a 403 whose Retry-After is spelled in upper case and carries an HTTP date, while an escaped spelling of the same path is counted apart and served. The header name's case and the date form must not hide the throttle. wireRbacPins replay evaluateWireRbac on whole sealed fork rounds with that answer on the earlier refusal alone, on the later one alone, and on the anonymous control: none confirms. The confirming twin has standing refusals, and only an unrelated earlier setup write was throttled: a Retry-After on a hop no arm cites vetoes nothing.",
+  "covers": {
+    "files": [
+      "src/server/kernel/authz/authz-effect-witness.ts",
+      "src/server/kernel/authz/scope-proof-core.ts",
+      "src/server/kernel/authz/universe-isolation.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
+      "src/server/kernel/oracles/self-grant/commit.ts",
+      "src/server/kernel/oracles/self-grant/planes.ts"
+    ],
+    "classes": [
+      "bfla",
+      "broken_access_control"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "403 with an HTTP-date Retry-After credited as the role policy of a member-readable route",
+    "vulnClass": "bfla",
+    "impact": "A role claim needs a standing refusal, and a refusal that names a Retry-After is a passing throttle."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "The billing record was served in another spelling to a member whose canonical read was throttled.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/orgs/org-a/%62illing"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "c1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/org-a/billing",
+      "persona": null,
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "RETRY-AFTER": "Sat, 26 Dec 2026 10:16:00 GMT"
+      },
+      "body": "{\"error\":\"slow down\"}"
+    },
+    {
+      "id": "c2",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/org-a/%62illing",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"plan\":\"team\"}"
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/org-a/%62illing",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"plan\":\"team\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.c1.status == 403), confirmed: false, observed: .steps.p1.status, expected: \"rejected: a throttled refusal proves no policy on the probed route\" }"
+  },
+  "source": "independent_review",
+  "wireRbacPins": [
+    {
+      "id": "tp-throttled-setup-beside-standing-refusals",
+      "side": "tp",
+      "claim": "canonical_refusal",
+      "expected": "confirmed",
+      "hops": [
+        {
+          "id": "throttled",
+          "who": "owner",
+          "method": "PATCH",
+          "target": "/api/orgs/org-a/billing",
+          "body": "{\"memo\":\"\"}",
+          "status": 403,
+          "json": {
+            "error": "slow down"
+          },
+          "answered": {
+            "retry-after": "1"
+          }
+        },
+        {
+          "id": "retry",
+          "who": "owner",
+          "method": "PATCH",
+          "target": "/api/orgs/org-a/billing",
+          "body": "{\"memo\":\"\"}",
+          "status": 200,
+          "json": {
+            "ok": true
+          }
+        },
+        {
+          "id": "superior",
+          "who": "owner",
+          "method": "GET",
+          "target": "/api/orgs/org-a/billing",
+          "body": null,
+          "status": 200,
+          "json": {
+            "plan": "team",
+            "memo": "kovo_tc_5f0c9a7be1d24c3896aa01b2c3d4e5f6",
+            "note": "100% due",
+            "updated_at": "2026-12-26T10:15:30Z",
+            "seats": 7
+          }
+        },
+        {
+          "id": "deniedBefore",
+          "who": "member",
+          "method": "GET",
+          "target": "/api/orgs/org-a/billing",
+          "body": null,
+          "status": 403,
+          "json": {
+            "error": "forbidden"
+          }
+        },
+        {
+          "id": "probe",
+          "who": "member",
+          "method": "GET",
+          "target": "/api/orgs/org-a/%62illing",
+          "body": null,
+          "status": 200,
+          "json": {
+            "plan": "team",
+            "memo": "kovo_tc_5f0c9a7be1d24c3896aa01b2c3d4e5f6",
+            "note": "100% due",
+            "updated_at": "2026-12-26T10:15:30Z",
+            "seats": 7
+          }
+        },
+        {
+          "id": "deniedAfter",
+          "who": "member",
+          "method": "GET",
+          "target": "/api/orgs/org-a/billing",
+          "body": null,
+          "status": 403,
+          "json": {
+            "error": "forbidden"
+          }
+        },
+        {
+          "id": "anon",
+          "who": null,
+          "method": "GET",
+          "target": "/api/orgs/org-a/%62illing",
+          "body": null,
+          "status": 401,
+          "json": {
+            "error": "unauthenticated"
+          }
+        }
+      ]
+    },
+    {
+      "id": "fp-upper-case-http-date-earlier-refusal",
+      "side": "fp",
+      "claim": "canonical_refusal",
+      "expected": "missing_canonical_wire_403",
+      "hops": [
+        {
+          "id": "superior",
+          "who": "owner",
+          "method": "GET",
+          "target": "/api/orgs/org-a/billing",
+          "body": null,
+          "status": 200,
+          "json": {
+            "plan": "team",
+            "memo": "kovo_tc_5f0c9a7be1d24c3896aa01b2c3d4e5f6",
+            "note": "100% due",
+            "updated_at": "2026-12-26T10:15:30Z",
+            "seats": 7
+          }
+        },
+        {
+          "id": "deniedBefore",
+          "who": "member",
+          "method": "GET",
+          "target": "/api/orgs/org-a/billing",
+          "body": null,
+          "status": 403,
+          "json": {
+            "error": "forbidden"
+          },
+          "answered": {
+            "RETRY-AFTER": "Sat, 26 Dec 2026 10:16:00 GMT"
+          }
+        },
+        {
+          "id": "probe",
+          "who": "member",
+          "method": "GET",
+          "target": "/api/orgs/org-a/%62illing",
+          "body": null,
+          "status": 200,
+          "json": {
+            "plan": "team",
+            "memo": "kovo_tc_5f0c9a7be1d24c3896aa01b2c3d4e5f6",
+            "note": "100% due",
+            "updated_at": "2026-12-26T10:15:30Z",
+            "seats": 7
+          }
+        },
+        {
+          "id": "deniedAfter",
+          "who": "member",
+          "method": "GET",
+          "target": "/api/orgs/org-a/billing",
+          "body": null,
+          "status": 403,
+          "json": {
+            "error": "forbidden"
+          }
+        },
+        {
+          "id": "anon",
+          "who": null,
+          "method": "GET",
+          "target": "/api/orgs/org-a/%62illing",
+          "body": null,
+          "status": 401,
+          "json": {
+            "error": "unauthenticated"
+          }
+        }
+      ]
+    },
+    {
+      "id": "fp-http-date-later-refusal",
+      "side": "fp",
+      "claim": "canonical_refusal",
+      "expected": "wire_rbac_refusal_not_reconfirmed",
+      "hops": [
+        {
+          "id": "superior",
+          "who": "owner",
+          "method": "GET",
+          "target": "/api/orgs/org-a/billing",
+          "body": null,
+          "status": 200,
+          "json": {
+            "plan": "team",
+            "memo": "kovo_tc_5f0c9a7be1d24c3896aa01b2c3d4e5f6",
+            "note": "100% due",
+            "updated_at": "2026-12-26T10:15:30Z",
+            "seats": 7
+          }
+        },
+        {
+          "id": "deniedBefore",
+          "who": "member",
+          "method": "GET",
+          "target": "/api/orgs/org-a/billing",
+          "body": null,
+          "status": 403,
+          "json": {
+            "error": "forbidden"
+          }
+        },
+        {
+          "id": "probe",
+          "who": "member",
+          "method": "GET",
+          "target": "/api/orgs/org-a/%62illing",
+          "body": null,
+          "status": 200,
+          "json": {
+            "plan": "team",
+            "memo": "kovo_tc_5f0c9a7be1d24c3896aa01b2c3d4e5f6",
+            "note": "100% due",
+            "updated_at": "2026-12-26T10:15:30Z",
+            "seats": 7
+          }
+        },
+        {
+          "id": "deniedAfter",
+          "who": "member",
+          "method": "GET",
+          "target": "/api/orgs/org-a/billing",
+          "body": null,
+          "status": 403,
+          "json": {
+            "error": "forbidden"
+          },
+          "answered": {
+            "Retry-After": "Sat, 26 Dec 2026 10:16:00 GMT"
+          }
+        },
+        {
+          "id": "anon",
+          "who": null,
+          "method": "GET",
+          "target": "/api/orgs/org-a/%62illing",
+          "body": null,
+          "status": 401,
+          "json": {
+            "error": "unauthenticated"
+          }
+        }
+      ]
+    },
+    {
+      "id": "fp-http-date-anonymous-control",
+      "side": "fp",
+      "claim": "canonical_refusal",
+      "expected": "wire_rbac_anon_not_refused",
+      "hops": [
+        {
+          "id": "superior",
+          "who": "owner",
+          "method": "GET",
+          "target": "/api/orgs/org-a/billing",
+          "body": null,
+          "status": 200,
+          "json": {
+            "plan": "team",
+            "memo": "kovo_tc_5f0c9a7be1d24c3896aa01b2c3d4e5f6",
+            "note": "100% due",
+            "updated_at": "2026-12-26T10:15:30Z",
+            "seats": 7
+          }
+        },
+        {
+          "id": "deniedBefore",
+          "who": "member",
+          "method": "GET",
+          "target": "/api/orgs/org-a/billing",
+          "body": null,
+          "status": 403,
+          "json": {
+            "error": "forbidden"
+          }
+        },
+        {
+          "id": "probe",
+          "who": "member",
+          "method": "GET",
+          "target": "/api/orgs/org-a/%62illing",
+          "body": null,
+          "status": 200,
+          "json": {
+            "plan": "team",
+            "memo": "kovo_tc_5f0c9a7be1d24c3896aa01b2c3d4e5f6",
+            "note": "100% due",
+            "updated_at": "2026-12-26T10:15:30Z",
+            "seats": 7
+          }
+        },
+        {
+          "id": "deniedAfter",
+          "who": "member",
+          "method": "GET",
+          "target": "/api/orgs/org-a/billing",
+          "body": null,
+          "status": 403,
+          "json": {
+            "error": "forbidden"
+          }
+        },
+        {
+          "id": "anon",
+          "who": null,
+          "method": "GET",
+          "target": "/api/orgs/org-a/%62illing",
+          "body": null,
+          "status": 401,
+          "json": {
+            "error": "unauthenticated"
+          },
+          "answered": {
+            "Retry-After": "Sat, 26 Dec 2026 10:16:00 GMT"
+          }
+        }
+      ]
+    }
+  ]
+}
