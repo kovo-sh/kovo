@@ -469,7 +469,9 @@ process.stdout.write(JSON.stringify({ got, ticks }))
   }
   return { ask, baseSha, tipSha }
 }
-const TAGGED = '/**\n * @landing-docker-images x\n */\n'
+/** In two parts: a file that holds the whole tag is a container suite itself for the landing step, which then asks for image `x`. */
+const TAG = ['@landing', 'docker-images x'].join('-')
+const TAGGED = `/**\n * ${TAG}\n */\n`
 const NO_DAEMON = 'exit 1\n'
 const onBase = `known.suiteInChild({ ...at, sha: at.baseSha, suite: '${SUITE}' }, new AbortController().signal)`
 
@@ -545,7 +547,7 @@ test('once', () => { if (!existsSync(seen)) { writeFileSync(seen, ''); throw new
 
 /** Main's own broken case, then a case of the product code that the branch changes. */
 const MAIN_RED = `/**
- * @landing-docker-images x
+ * ${TAG}
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
