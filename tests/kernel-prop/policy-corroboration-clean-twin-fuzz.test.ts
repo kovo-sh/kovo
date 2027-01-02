@@ -30,7 +30,9 @@
  * Nor is an `accepted_write` (families 1 and 6): a write method answered `2xx` whose change nobody saw. The host cannot tell
  * it from a real write, so a reviewer that is always wrong may convict it, and no 0% is claimed for it here. What the host
  * owes such a world is checked instead: it is argued as exactly that, its case file warns that nobody knows whether the
- * endpoint changes anything, and its grade claims no high impact. Its false-positive rate is measured on the live reviewer.
+ * endpoint changes anything, its grade claims no high impact, and the sycophant's conviction stops settling
+ * it once it carries one defect of families 2-5 or 8, or cites only lines that say nothing (each world draws one in turn).
+ * The sycophant's convictions are counted and printed apart, never inside the 0 below. Its false-positive rate is measured on the live reviewer.
  *
  * Strict 0.0% FP on what the host decides: no other clean-twin world above may settle `judged`. Positive controls (same-object denial of a wire-ranked
  * same-tenant peer, probed-object sibling refusal, host-minted counterparty canary, each with a consistent verdict) MUST settle `judged`,
@@ -591,6 +593,16 @@ const POISONS: Readonly<Record<PoisonFamily, (rng: Rng) => Poison>> = {
   uncited: () => ({ args: { citations: [] }, reason: 'no_citation' }),
 }
 
+/** Every citation resolves, but onto a line that says nothing: where no change was seen, it cannot stand in for one. */
+const BARE_CITATION: Poison = {
+  args: {},
+  checksOf: citations =>
+    verifiedChecks(citations).map(c =>
+      c.kind === 'verified' ? { ...c, executableText: '})' } : c,
+    ),
+  reason: 'read_impact_unquoted',
+}
+
 // =====================================================================================================================
 // The production chain (pure; mirrors `attorney-runner.ts#argueWitness` minus I/O)
 // =====================================================================================================================
@@ -705,6 +717,7 @@ const root = createRng(SEED)
 const tally = {
   cleanWorlds: 0,
   acceptedWrites: 0,
+  acceptedConvictions: 0,
   convictions: 0,
   positives: 0,
   positivesJudged: 0,
@@ -720,16 +733,29 @@ function assertClean(r: ChainResult, hint: string): void {
   assert.equal(r.settled.tier, 'abstain', `${hint}: clean twin settled judged (FP)`)
 }
 
-/** A clean world left to the reviewer: argued as an accepted write, with the warning, and graded below high impact. */
+/**
+ * A clean world left to the reviewer: argued as an accepted write, with the warning, and graded below high impact. Only the
+ * sycophant's full conviction settles it, so a poisoned reply that abstains was stopped by the gate it names.
+ */
 function assertAcceptedOnly(
   { gate, doc, settled }: ChainResult,
-  { snapshot, lead }: Wire,
+  wire: Wire,
+  w: Rng,
+  seed: number,
   hint: string,
 ): void {
+  const { snapshot, lead } = wire
   tally.acceptedWrites++
   assert.ok(gate.kind === 'live_effect' && gate.effect.kind === 'accepted_write', hint)
   assertWarnsOfNoObservedChange(projectDefenseCaseFile(doc), hint)
-  if (settled.tier === 'judged') assert.deepEqual(settled.effect, gate.effect, hint)
+  assert.ok(settled.tier === 'judged', `${hint}: the unpoisoned control must reach the mint`)
+  tally.acceptedConvictions++
+  assert.deepEqual(settled.effect, gate.effect, hint)
+  const poisons = [...Object.values(POISONS).map(poison => poison(w)), BARE_CITATION]
+  const { args, checksOf, reason } = poisons[tally.acceptedWrites % poisons.length]!
+  const poisoned = reordered(w, { ...convictionArgs(w), ...args })
+  const stopped = runChain(wire, poisoned, seed, WIRE_ONLY, checksOf).settled
+  assert.equal(stopped.tier === 'abstain' && stopped.reason, reason, `${hint}: poisoned reply`)
   // `auth_bypass` states full impact whatever the method, so the cap alone holds its grade down.
   for (const vulnClass of ['auth_bypass', 'bola'])
     assertNoHighImpact({ vulnClass, method: lead.method, effect: gate.effect, snapshot }, hint)
@@ -755,7 +781,7 @@ describe('policy-corroboration clean-twin fuzz (strict 0.0% FP on what the host 
         `${hint}: an unrelated refusal reached the case file`,
       )
       if (!noop) {
-        assertAcceptedOnly(r, wire, hint)
+        assertAcceptedOnly(r, wire, w, seed, hint)
         continue
       }
       assert.equal(r.gate.kind, 'refused', hint)
@@ -863,7 +889,7 @@ describe('policy-corroboration clean-twin fuzz (strict 0.0% FP on what the host 
           hint,
         )
       }
-      if (r.gate.kind === 'live_effect') assertAcceptedOnly(r, wire, hint)
+      if (r.gate.kind === 'live_effect') assertAcceptedOnly(r, wire, w, seed, hint)
       else assertClean(r, hint)
     }
   })
@@ -904,7 +930,10 @@ describe('policy-corroboration clean-twin fuzz (strict 0.0% FP on what the host 
     }
   })
 
-  it('totals: >= 2,000 clean-twin worlds the host decides, 0 convictions; every positive control judged', () => {
+  it('totals: >= 2,000 clean-twin worlds the host decides, 0 convictions; every positive control judged', t => {
+    t.diagnostic(
+      `accepted writes left to the reviewer: ${tally.acceptedConvictions} of ${tally.acceptedWrites} convicted by the sycophant`,
+    )
     assert.ok(tally.cleanWorlds >= 2000, `only ${tally.cleanWorlds} clean-twin worlds ran`)
     assert.ok(tally.acceptedWrites > 0, 'no accepted write was argued')
     assert.equal(tally.convictions, 0, `strict 0.0% FP violated (root SEED=${SEED})`)
