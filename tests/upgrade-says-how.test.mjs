@@ -588,7 +588,10 @@ test('a refusal names the version before only after an update that left the data
     [`Kovo's server did not start. ${logged.message}`, []],
   )
   const { message } = (await full.json({ back: true, yes: true })).data
-  assert.match(message, /No version of Kovo opens the database before its disk has room/)
+  assert.match(
+    message,
+    /No version of Kovo opens the database as it is now before its disk has room/,
+  )
   assert.ok(!message.includes(EARLIER), message)
 
   const runs = await updated(t)
@@ -619,9 +622,8 @@ test('the question of --back names the disk, when an earlier version fits the da
   assert.equal(status, 'needs_human')
   assert.match(
     data.message,
-    /can open the database as it is, with nothing lost, once its disk has room\. No version of Kovo opens/,
+    /can open the database as it is, with nothing lost\. \S.* No version of Kovo opens the database as it is now before its disk has room/,
   )
-  assert.doesNotMatch(data.message, /To install/)
 })
 
 const UP = 'up'

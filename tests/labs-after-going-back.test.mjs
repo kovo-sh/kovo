@@ -244,7 +244,7 @@ test('--back that makes a lab ready also says that the log of the database does 
   assert.equal(envelope.status, 'ok', said)
   assert.match(
     envelope.data.message,
-    /No version of Kovo opens the database before its disk has room/,
+    /No version of Kovo opens the database as it is now before its disk has room/,
   )
 })
 

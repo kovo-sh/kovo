@@ -564,7 +564,7 @@ export async function cmdBack(ctx, flags, emit, overrides = {}, did = 'changed n
   if (way.kind === 'no_copy') throw new CliError(`Kovo ${did}. ${noCopy(way)}`)
   const copy = way.kind === 'copy' || way.kind === 'either' ? way.copy : null
   const full = look.kind === 'database' && look.logFits === false
-    ? "No version of Kovo opens the database before its disk has room: finished work is still in the database's log."
+    ? 'No version of Kovo opens the database as it is now before its disk has room: finished work is still in its log.'
     : ''
   const older = way.kind === 'unknown' ? null : way.older
   const opens = look.kind === 'database' && (await needsFolders(ctx, config, servers, (copy ?? look).form))
@@ -642,12 +642,11 @@ export async function cmdBack(ctx, flags, emit, overrides = {}, did = 'changed n
   const isSame = way.kind === 'either' && !needsNone && !isItself && servers.own?.form === look.form
   // The way that loses nothing comes first. Who has taken this update back already, and asks once more, means the copy.
   const isFirst = (isUnseen && !isItself) || isSame || (needsNone && servers.own !== null)
-  const first = !opens && !labs.due && isFirst && full === ''
+  const first = !opens && !labs.due && isFirst
     ? await installBefore(ctx, config, flags, servers, look.form)
     : { text: '', fixes: [] }
   const other = needsNone && (!isUnseen || first.text === '')
-    ? ` ${capital(earlierKovo(ctx, last).name)} can open the database as it is, with nothing lost${full === '' ? '' : ', once its disk has room'}. ` +
-      `${full}${first.text}`.trimEnd()
+    ? ` ${capital(earlierKovo(ctx, last).name)} can open the database as it is, with nothing lost. ${first.text}`.trimEnd()
     : ''
   const tryFirst = first.text === '' ? '' : ` First try the version before: nothing is lost with that. ${first.text} ` +
     'Only if that version cannot open the database, go back with this one.'
@@ -659,7 +658,7 @@ export async function cmdBack(ctx, flags, emit, overrides = {}, did = 'changed n
   const going = hasServed ? `A server of Kovo has run since then, and going on with this version loses nothing: \`${goOn}\`. ` : ''
   const key = keyQuestion(home, copy)
   const lost = `${unseen}This puts Kovo's database back as it was on ${minute(copy.madeAt)}, ${before}. ${going}What was done in Kovo since ` +
-    `then is lost to the older version: scans, findings, accounts, settings and model keys.${key}${other}${files}`
+    `then is lost to the older version: scans, findings, accounts, settings and model keys.${key}${other}${full === '' ? '' : ` ${full}`}${files}`
   if (asks) {
     // A server that does not work, or is stopped for the way back already, starts no lab: then they are only named.
     const named = settle ?? { text: labs.stay.map(lab => heldText(ctx, home, lab, again)).join(' '), fixes: [] }
