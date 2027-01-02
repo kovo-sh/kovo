@@ -61,7 +61,6 @@ import {
   routesMeet,
   type LeadPlace,
   type LeadRouteLedger,
-  type SentOperation,
 } from './lead-route-reader.ts'
 import {
   leadStateLabel,
@@ -76,7 +75,13 @@ import {
   type EnforcedControlWire,
   type LeadWireRow,
 } from './lead-wire-answer.ts'
-import { leadsSealedBy, PolicySealLedger, replayPolicySealToLead } from './policy-sealed-leads.ts'
+import type { PolicySealFact } from './policy-seal-facts.ts'
+import {
+  isWorkedOn,
+  leadsSealedBy,
+  PolicySealLedger,
+  replayPolicySealToLead,
+} from './policy-sealed-leads.ts'
 import { attestedOperationOf, attestedOriginOf } from './prove-rejection-disposition.ts'
 import { RevisionedMap } from './revisioned-map.ts'
 import { assertNever } from './seam-contracts.ts'
@@ -250,15 +255,23 @@ export class BoardLeadLifecycle {
   private readonly enforcedRounds = new Map<string, EnforcedProof>()
   /** The anomalies in which the wire served what a lead may claim: one entry per kind and operation, never a board post. */
   private readonly anomalies: WireAnomaly[] = []
-  private readonly seals = new PolicySealLedger()
   private readonly count: (name: string) => void
   /** Reads the run's surface ledger once the coordinator binds it; a board without one knows of no variant and no mount. */
   private readonly routes = new LeadRouteReader()
+  /** The proofs sealed for the policy review, and which of them stand on an operation. */
+  readonly seals: PolicySealLedger
   /** The unrouted lead `attachRoute` is posting the routed form of: that post is born in its place. */
   private attaching: { readonly row: BoardLeadRow; readonly state: LiveLeadState } | null = null
 
-  constructor(count: (name: string) => void) {
+  /** `announceSeal` posts the board event of a new access-control seal on an operation somebody may be at work on. */
+  constructor(count: (name: string) => void, announceSeal: (seal: PolicySealFact) => void) {
     this.count = count
+    this.seals = new PolicySealLedger(this.routes, seal => {
+      if (!isWorkedOn(seal, this.routes, this.unsettledRows(), this.frontierLeases())) return false
+      this.count('board.policy_seal_posted')
+      announceSeal(seal)
+      return true
+    })
   }
 
   /** Every proof sealed for the policy review, in settling order, whether or not it settled a lead. */
@@ -274,7 +287,6 @@ export class BoardLeadLifecycle {
   /** Bind the ledger of declared variants and observed mounts, read again at each match: one may be recorded later. */
   bindDeclaredVariants(ledger: LeadRouteLedger): void {
     this.routes.bind(ledger)
-    this.seals.bind(ledger)
   }
 
   /** `at` naming the operation its route is about: undeclared page filters left out (`withoutPageFilters`). */
@@ -391,8 +403,7 @@ export class BoardLeadLifecycle {
   /** Settle each open lead another worker's seal answers: run as leads open and before one is claimed, so nobody proves it again. */
   private replaySeals(): void {
     for (const row of this.openRows()) {
-      const isOn = (sent: SentOperation) => this.routes.isOnRoute(row.lead, sent)
-      const seal = replayPolicySealToLead(row, this.seals.on(isOn))
+      const seal = replayPolicySealToLead(row, this.seals.settling(row.lead))
       if (seal === null) continue
       this.apply(row, { kind: 'proof_policy_sealed', roundId: seal.roundId, oracle: seal.oracle })
       this.count('board.lead_policy_seal_replayed')
@@ -785,10 +796,3 @@ export class BoardLeadLifecycle {
     return refused(`#${seq} is not a lead (open leads: ${seqs.join(' ') || 'none'})`)
   }
 }
-
-/** What moves a held unrouted lead on (`''`: the lead names its route). */
-export const unroutedLeadHint = ({ seq, route }: Pick<BoardLeadEvent, 'seq' | 'route'>): string =>
-  route === null
-    ? `#${seq} names no route yet: read which request reaches that code, then ` +
-      `kovo-board attach ${seq} --route 'METHOD /path'.`
-    : ''

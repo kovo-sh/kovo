@@ -458,7 +458,10 @@ describe('(d) a lead on several lines and requests', () => {
     for (const line of ['const line7 = 7\n', 'const line70 = 70\n'])
       assert.ok(claimed.includes(line))
     assert.equal(h.routeLedger.tally().discovered, 2, 'each route is source-attested')
-    const replayed = new BoardLeadLifecycle(() => {})
+    const replayed = new BoardLeadLifecycle(
+      () => {},
+      () => {},
+    )
     for (const e of h.board.readDeltaSince(0).events) replayed.observe(e)
     const [row] = replayed.rows()
     assert.deepEqual(row!.lead, h.board.leads.rows()[0]!.lead)
@@ -604,8 +607,9 @@ describe('the verbs of a session in the production engine', () => {
     const proof = bash(`kovo-run --prove ${ORACLE} -e 'await kovo.probe(async () => {})'`)
     const turns = [
       ...[post('first'), bash('kovo-board claim 1'), proof, bash('kovo-board leads')],
-      ...[post('second'), bash('kovo-board claim 2'), proof],
-      bash('kovo-board acquit 2 --basis wire --round p2 the other workspace is refused'),
+      // The first proof's seal is the board's #2.
+      ...[post('second'), bash('kovo-board claim 3'), proof],
+      bash('kovo-board acquit 3 --basis wire --round p2 the other workspace is refused'),
     ]
     let transcript = ''
     const { rt, c } = chaosRuntime({
@@ -634,7 +638,7 @@ describe('the verbs of a session in the production engine', () => {
       transcript,
       /\[sealed for policy review by proof \S+:p1 \(cross_tenant_read\)\] #1 lead/,
     )
-    assert.match(transcript, /acquitted #2 for \[GET \/api\/reports\/:id cross_tenant_read\]/)
+    assert.match(transcript, /acquitted #3 for \[GET \/api\/reports\/:id cross_tenant_read\]/)
     assert.equal(c('board.lead_settled_policy_sealed'), 1)
     assert.equal(c('board.lead_acquitted_wire'), 1)
   })

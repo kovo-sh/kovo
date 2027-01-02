@@ -16,7 +16,7 @@ export type RootWakeEvent =
   | { readonly kind: 'worker_settled' }
   /** A running sub-worker fell silent. */
   | { readonly kind: 'worker_quiet' }
-  /** A sub-worker's proof was sealed for the policy review (no board event says so). */
+  /** A sub-worker's proof was sealed for the policy review, whatever it sealed. */
   | { readonly kind: 'policy_sealed_foothold' }
   | { readonly kind: 'board'; readonly event: SwarmBoardEvent }
 
@@ -38,6 +38,8 @@ function boardEventWakes(e: SwarmBoardEvent): boolean {
     case 'confirmed':
       return true
     case 'lifecycle':
+    // Woken by its `policy_sealed_foothold` already.
+    case 'policy_sealed':
       return false
     case 'note':
       switch (e.audience) {
