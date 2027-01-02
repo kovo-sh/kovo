@@ -36,8 +36,8 @@ export interface MadeUpTwinReport {
  * credentials (`anon-control.ts`). `page_twin`: once a visitor was answered, with made-up credentials, and then, where
  * those did not open it, with the cookies the start page hands a visitor. `settled`: the target answered; the kernel
  * reads a visitor's answer itself, and a twin's `isPublic` says that it was served the owner's planted value, so the page
- * is public. `unobserved`: the send failed, or the target answered it `429` / `5xx`, so whether the page is public is
- * unknown (`answer`: what came back).
+ * is public. `unobserved`: the send failed, or the target answered it `429` / `5xx` (a visitor's `500` is an answer), so
+ * whether the page is public is unknown (`answer`: what came back).
  */
 export type MadeUpTwinOutcome =
   | {

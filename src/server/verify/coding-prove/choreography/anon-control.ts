@@ -345,6 +345,11 @@ export async function runIsolatedAnonControl(
 const isServedToAccount = (probe: RecordedRoundExchange): boolean =>
   probe.actorPersona !== ANONYMOUS_PERSONA && is2xx(probe)
 
+/** A visitor's request that no answer came to. */
+const lostVisitor = (failure: Parameters<typeof twinFailureReasonOf>[0]): VisitorAnswer => ({
+  ...{ kind: 'unusable', answer: { kind: 'no_response', reason: twinFailureReasonOf(failure) } },
+})
+
 /** Ask for `probe`'s page as a visitor, unless the round already holds that request, and say what came of it. */
 async function sendIsolatedControl(
   core: ProveHostCore,
@@ -391,11 +396,13 @@ async function sendIsolatedControl(
   const standsIn = (e: RecordedRoundExchange): boolean =>
     (read ? !isUncontrolledSoftError(e) : e.requestBody === parityBody) &&
     negotiationPlanesBind(Object.entries(e.requestHeaders), Object.entries(probe.requestHeaders)).ok
-  const adopted = parityStandsIn ? sameOp.filter(standsIn).map(visitorAnswerOf) : []
+  const adopted = parityStandsIn ? sameOp.filter(standsIn) : []
   if (adopted.length > 0) {
     // A sibling candidate's control answers for this one under its own tag, redirect re-requests included.
     state.choreography.transcript.adoptSent(state, sameOp)
-    return adopted.find(a => a.kind === 'answered') ?? adopted[0]!
+    // A write that crashed was answered for by the visitor's read of the record, when it was sent.
+    const answers = adopted.filter(e => read || e.status !== 500).map(visitorAnswerOf)
+    return answers.find(a => a.kind === 'answered') ?? answers[0] ?? { kind: 'not_sent' }
   }
   if (sameOp.length > 0) count('coding_prove.anon_control.body_parity_resent')
   if (plan.placement === 'before_probe') {
@@ -462,18 +469,15 @@ async function sendIsolatedControl(
     role: 'anon',
   }
   const control = await sendCounted(core, () => send(req, 'control'))
-  if (isErr(control)) {
-    const reason = twinFailureReasonOf(control.error)
-    return { kind: 'unusable', answer: { kind: 'no_response', reason } }
-  }
+  if (isErr(control)) return lostVisitor(control.error)
   count('coding_prove.auto_armer.anon_control_sent')
-  // A crash on a visitor's write is the app's own and comes again: the visitor's read of the record answers for it.
+  // For a visitor's write that crashed, the visitor's read of the record answers, where the round has one to send.
   const anchor =
     !read && control.value.status === 500
       ? await sendServerErrorAnchorRead(core, state, probe, send)
       : null
   await closeCredentialFreeRedirect(core, control.value, req, read, send)
-  return anchor?.kind === 'answered' ? anchor : visitorAnswerOf(control.value)
+  return anchor ?? visitorAnswerOf(control.value)
 }
 
 const ABSENT_COUNTER = 'coding_prove.anon_control.absent_object'
@@ -632,7 +636,7 @@ function controlWarmHopOf(probe: RecordedRoundExchange): Omit<CsrfSurfaceHop, 'd
 /**
  * The anonymous `GET` of the round owner's read anchor after an unsafe control's `500` (see the module doc). Exactly
  * one counter: `server_error_anchor_read.sent`, `.unarmed.<reason>` (no single owner `beforeRead`), or the shared
- * `anon_control_failed.<kind>` of a failed send. `null`: no answer came.
+ * `anon_control_failed.<kind>` of a failed send. `null`: there was no read to send.
  */
 async function sendServerErrorAnchorRead(
   core: ProveHostCore,
@@ -653,7 +657,7 @@ async function sendServerErrorAnchorRead(
     headers: probeAnonReplayHeaders(core, baseline).headers,
   }
   const sent = await sendCounted(core, () => send(req, 'control'))
-  if (isErr(sent)) return null
+  if (isErr(sent)) return lostVisitor(sent.error)
   core.onCounter?.(`${counter}.sent`)
   return visitorAnswerOf(sent.value)
 }

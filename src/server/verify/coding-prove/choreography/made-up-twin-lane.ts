@@ -87,12 +87,16 @@ export function noteUnobservedTwin(
   core.onCounter?.('coding_prove.anon_control.made_up_twin_unobserved')
 }
 
-/** What the target's answer to a visitor tells: a `429` / `5xx` says nothing of who may see the page. */
+/**
+ * What the target's answer to a visitor tells: a `429`, or a `5xx` other than `500`, says nothing of who may see the page
+ * and may be gone when it is asked again. A `500` is the app's own crash on a request without an account and comes again
+ * each time, so the kernel judges it as it stands.
+ */
 export const visitorAnswerOf = ({
   status,
   exchangeId,
 }: Pick<RecordedProveExchange, 'status' | 'exchangeId'>): VisitorAnswer =>
-  isSettledStatus(status)
+  isSettledStatus(status) || status === 500
     ? { kind: 'answered', exchangeId }
     : { kind: 'unusable', answer: { kind: 'http_status', status } }
 

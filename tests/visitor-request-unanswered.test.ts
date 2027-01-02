@@ -37,7 +37,7 @@ const READS = [
 ] as const
 
 /** The board, which turns every made-up cookie away, and loses the first `losses` requests of a visitor without any. */
-function losingBoard(board: 'open' | 'members', loss: Loss, losses = Infinity) {
+function losingBoard(board: 'open' | 'members', loss: Loss | 500, losses = Infinity) {
   const app = appOf(board)
   let [left, visits, strangers] = [losses, 0, 0]
   const handler = (req: IncomingMessage, res: ServerResponse): void => {
@@ -98,6 +98,16 @@ describe('a read whose visitor request got no usable answer', () => {
         assert.deepEqual(rt.notJudgedGaps().gaps, [])
       })
     }
+  for (const { name, run, leak } of READS)
+    it(`members' page, 500 on every visit: judged as it stands (${name})`, async t => {
+      const app = losingBoard('members', 500)
+      const rt = await rig(t, app, 'both')
+      const out = await rt.kernel.runProofScript(run)
+      assert.ok(app.visits() > 0)
+      if (leak === 'confirmed') assert.equal(out.confirmed, true, why(out))
+      else assert.equal(out.reasonCode, leak, why(out))
+      assertNothingUnjudged(rt)
+    })
   it('a gateway that is down once earns its registered resend, and the claim is judged', async t => {
     const app = losingBoard('members', 503, HOST_CONTROL_ORIGIN_DOWN_RESENDS)
     const rt = await rig(t, app, 'both')
@@ -201,10 +211,12 @@ describe('a write, a delete or an admin page whose visitor request got no usable
         const judged = await rt.kernel.runProofScript(run)
         assert.equal(judged.reasonCode, 'effect_policy_open', why(judged))
       })
-  it("a write that crashes on a visitor is judged by the visitor's read of the record", async t => {
-    const { rt, lost } = await docsApp(t, 500)
-    const out = await rt.kernel.runProofScript(EFFECTS[0].run)
-    assert.ok(lost() > 0)
-    assert.equal(out.reasonCode, 'effect_policy_open', why(out))
-  })
+  // The app's own crash on a request without an account comes again each time, so no retry would ever judge the claim.
+  for (const { name, run } of EFFECTS)
+    it(`${name}, 500 on every visit: left to review`, async t => {
+      const { rt, lost } = await docsApp(t, 500)
+      const out = await rt.kernel.runProofScript(run)
+      assert.ok(lost() > 0)
+      assert.equal(out.reasonCode, 'effect_policy_open', why(out))
+    })
 })
