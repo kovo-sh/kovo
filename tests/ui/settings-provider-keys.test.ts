@@ -907,4 +907,53 @@ describe('Settings: API keys per provider (PROVIDER-KEYS a)', { timeout: 180_000
     }
     assert.deepEqual(pageErrors, [], 'no uncaught page errors')
   })
+
+  it('a click on Edit works when the page wakes up a minute later in another time zone', async t => {
+    if (skipReason || !browser || !booted || !context)
+      return t.skip(skipReason ?? 'browser setup unavailable')
+    // One label counts minutes; the other is a date that is already the next day in the browser's zone (UTC+14).
+    withSqlite(booted.dataDir, db => {
+      const set = db.prepare('UPDATE model_profiles SET updated_at = ? WHERE name = ?')
+      set.run(Date.now() - 5 * 60_000, 'Model one')
+      set.run(Date.UTC(2026, 5, 10, 12), 'Model two')
+    })
+    const late = await browser.newContext({
+      viewport: { width: 1280, height: 720 },
+      timezoneId: 'Pacific/Kiritimati',
+      storageState: await context.storageState(),
+    })
+    try {
+      await installHydrationLatch(late)
+      const p = await late.newPage()
+      const errors: string[] = []
+      p.on('pageerror', err => errors.push(err.message))
+      p.on('console', msg => {
+        if (msg.type() === 'error') errors.push(msg.text())
+      })
+      await p.clock.install({ time: Date.now() + 60_000 })
+      // Hold the scripts until the test has the button the server drew.
+      const drawn = Promise.withResolvers<void>()
+      await p.route('**/assets/*.js', async route => {
+        await drawn.promise
+        await route.continue()
+      })
+      await p.goto(`${booted.server.origin}/settings`, { waitUntil: 'commit' })
+      const row = p.getByRole('row').filter({ hasText: 'Model one' }).filter({ hasText: 'Updated' })
+      await row.getByText('Updated 5 minutes ago').waitFor({ state: 'visible' })
+      const edit = await row.getByRole('button', { name: /^Edit/ }).elementHandle()
+      drawn.resolve()
+      await waitHydratedAndSettled(p)
+      assert.deepEqual(
+        errors.filter(e => /418|hydrat/i.test(e)),
+        [],
+      )
+      await edit!.click()
+      await p
+        .getByRole('dialog')
+        .filter({ hasText: 'Edit profile · Model one' })
+        .waitFor({ state: 'visible' })
+    } finally {
+      await late.close()
+    }
+  })
 })

@@ -35,6 +35,7 @@
  * never changes the CLI exit code.
  */
 import { foldedConvictionKeysOf, standingRootCausesOf } from './judged-root-causes.ts'
+import { argueVerdict, invocationOf } from './verdict-conversation.ts'
 import { readTier2AttorneyConfig } from '../core/config/index.ts'
 import { tier2CvssOf } from '../verify/tier2-cvss-facts.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../verify/policy-corroboration/lexical-liveness.ts'
@@ -60,7 +61,6 @@ import type { ReviewLeadSet } from './run-session-leads.ts'
 import {
   runTier2JudgedPass,
   type AbstainedOutcome,
-  type AttorneyInvocation,
   type AttorneyPort,
   type Tier2JudgedPass,
 } from '../verify/policy-corroboration/attorney-runner.ts'
@@ -70,7 +70,6 @@ import type { SealedEffectSource } from '../verify/policy-corroboration/thin-wir
 import type { ProviderStrainFeed } from '../verify/policy-corroboration/attorney-burst-pacer.ts'
 import type { PinnedRepo, RepoIntakePin } from '../verify/policy-corroboration/intake-pin.ts'
 import { NO_FIRST_REVIEWS, type FirstReviews } from '../verify/policy-corroboration/first-review.ts'
-import { createVerdictSubmissions } from '../verify/policy-corroboration/verdict-submissions.ts'
 import { VERDICT_CONFIDENCES } from '../verify/policy-corroboration/reviewer-reply.ts'
 import { sealedAbstainDetailOf } from '../verify/policy-corroboration/attorney-outcomes.ts'
 import {
@@ -217,6 +216,7 @@ function countReview(session: Tier2JudgedSession, summary: PassSummary): void {
     summary.effects.minted_credential_reach,
   )
   trace.count('policy.review.effect.stored_sink_execution', stored_sink_execution)
+  trace.count('policy.review.effect.accepted_write', summary.effects.accepted_write)
   trace.count(
     'policy.review.effect.admin_equals_member_identical_body',
     summary.effects.admin_equals_member_identical_body,
@@ -731,7 +731,7 @@ export async function startTier2JudgedPass(
 
 /**
  * Production binder: the shared pinned-repo reviewer (`pinned-repo-reviewer.ts`) with the one verdict handling:
- * one `submit_verdict` conversation per case (`verdict-submissions.ts`).
+ * one `submit_verdict` conversation per case (`verdict-conversation.ts`).
  */
 export function bindLiveAttorney(
   input: Tier2AttorneyBindInput,
@@ -754,27 +754,9 @@ export function bindLiveAttorney(
   )
   if (reviewer.kind === 'unavailable') return reviewer
   const { model, spendUsd, poolStats, close } = reviewer
-  const argue: AttorneyPort['argue'] = (brief, signal, exchangeRead) => {
-    const submissions = createVerdictSubmissions(brief, {
-      repo: input.repo,
-      liveness: LEXICAL_SPAN_LIVENESS,
-    })
-    return reviewer.review<AttorneyInvocation>(
-      brief,
-      {
-        submit: (turnToolCalls, raw) => {
-          const checked = submissions.submit(turnToolCalls, raw)
-          return checked.kind === 'rejected'
-            ? { kind: 'rejected', toolResult: checked.toolResult }
-            : { kind: 'accepted', end: checked.invocation }
-        },
-        turnEnded: submissions.turnEnded,
-        exchangeRead,
-        unfinished: submissions.unfinished,
-      },
-      signal,
-    )
-  }
+  const source = { repo: input.repo, liveness: LEXICAL_SPAN_LIVENESS }
+  const argue: AttorneyPort['argue'] = async (brief, signal, exchangeRead) =>
+    invocationOf(await argueVerdict(reviewer, source, brief, signal, exchangeRead))
   const bound: Extract<Tier2AttorneyBinding, { kind: 'bound' }> = {
     kind: 'bound',
     port: { argue },

@@ -30,7 +30,7 @@ import { assertVmHostPath } from '../sandbox-rule-vm.ts'
 import { startLapClock } from './vm-clone-materializer.ts'
 import { openSealedVm } from './vm-clone-relays.ts'
 import {
-  awaitVmExit,
+  awaitVmEnd,
   bootGuest,
   claimTemplateDir,
   claimVm,
@@ -340,13 +340,14 @@ async function loadOntoDisk(
   // Nothing of the run is relayed to it.
   const relays = await openSealedVm({ socketBaseDir: vm.socketDir })
   scope.defer(() => relays.close())
-  const { qmp, agent, appHostPort } = await bootGuest(scope, {
+  const launched = await bootGuest(scope, {
     ...{ host, vm, guest, relays, step },
     machine: {
       ...{ mode: 'capture', ramFile, ramWrites: 'to_file' },
       ...{ overlayDisk: disk, backingDisk: backing, generationId: randomUUID() },
     },
   })
+  const { qmp, agent, appHostPort } = launched
   const loaded = await RunScope.run(async engineScope => {
     const { socketDir } = relays
     const cloneId = `vm-image-layer-${vm.vmToken}`
@@ -361,7 +362,7 @@ async function loadOntoDisk(
     return guestImages
   }, signal)
   qmpValue('quit', await qmp.execute('quit', {}))
-  await awaitVmExit(vm, step())
+  await awaitVmEnd(launched, step())
   return loaded
 }
 

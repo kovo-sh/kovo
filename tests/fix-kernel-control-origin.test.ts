@@ -41,7 +41,7 @@ import '../src/server/terminal-oracle-registry.ts'
 import {
   evaluateAccessDifferential,
   evaluateOriginParity,
-  evaluateStateDeltaAndConservation,
+  evaluateLegacyEquationConservation,
   evaluateWireFramingAndCacheDifferential,
   findPreMutationDeniedControl,
   normalizeExchangeOrigin,
@@ -205,12 +205,13 @@ test('@kernel D2=B evaluateWireFramingAndCacheDifferential: control (and cache p
   assert.equal(run(EDGE, EDGE, IDP).reason, 'control_origin_mismatch', 'a prime on another origin never primes this variant')
 })
 
-test('@kernel D2=B evaluateStateDeltaAndConservation: baseline and final readbacks must share one origin', () => {
-  const run = (bOrigin?: string, fOrigin?: string) => evaluateStateDeltaAndConservation({
+test('@kernel D2=B evaluateLegacyEquationConservation: baseline and final readbacks must share one origin', () => {
+  const run = (bOrigin?: string, fOrigin?: string) => evaluateLegacyEquationConservation({
+    equation: 'balance_minting',
     baselineReadback: rec('base', { status: 200, timestampMs: 900, json: { balance: 10 }, ...(bOrigin ? { origin: bOrigin } : {}) }),
     actions: [rec('act', { status: 200, method: 'POST', timestampMs: 1_000, origin: EDGE })],
     finalReadback: rec('final', { status: 200, timestampMs: 1_200, json: { balance: 90 }, ...(fOrigin ? { origin: fOrigin } : {}) }),
-    quantitySelector: '$.balance', authorizedDelta: 20,
+    balancesBefore: { w_1: 10 }, balancesAfter: { w_1: 90 }, authorizedDeposits: 20,
   })
   assert.equal(run(EDGE, `${EDGE}:443`).satisfied, true)
   assert.equal(run(IDP, EDGE).reason, 'baseline_final_control_origin_mismatch')

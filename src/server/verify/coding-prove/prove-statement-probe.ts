@@ -389,6 +389,8 @@ export async function sendStatementProbe(
     })),
   )
   const journal = journalOf(state, reads)
+  const sensed = journal.kind === 'truncated' ? 'unavailable' : 'read'
+  core.onCounter?.(`coding_prove.sensors.statement_journal.${sensed}`)
   const closeOrder = nextHostTick(state)
   return { probe, canary, bracket: { openOrder, closeOrder }, journal }
 }

@@ -97,7 +97,7 @@ export const CRED_KIND_SET: ReadonlySet<string> = wordSet(
   'token session role invite pat async_job webhook_callback',
 )
 export const ECON_EQ_SET: ReadonlySet<string> = wordSet(
-  'over_refund balance_minting underpaid_fulfillment ineligible_discount quantity_conservation',
+  'over_refund balance_minting underpaid_fulfillment ineligible_discount',
 )
 export const PARSER_MODE_SET: ReadonlySet<string> = wordSet('parser_differential cache_primed')
 export const CACHE_MODE_ALIASES: ReadonlySet<string> = wordSet(

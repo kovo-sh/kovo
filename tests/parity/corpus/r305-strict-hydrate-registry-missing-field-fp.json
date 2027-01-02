@@ -3,7 +3,7 @@
   "side": "fp",
   "source": "independent_review",
   "archetype": "r305-strict-hydrate-registry-missing-field",
-  "description": "R3-05 rejecting pin (STRICT-SCOPE-KERNEL-HYDRATE-REGISTRY). Clone of r305-qa-03aad72e4-order-straddle-fp in which every mutation exchange (the control consume, the control restock, and the probe restock) recorded no response body. With exactOptionalPropertyTypes, hydrate-2 toOracleRecord now leaves an unrecorded route, pathAndQuery or body absent instead of setting it to undefined, and hydrate-5 forwards absent baseline/final readbacks and cited or pre-chain control ids the same way. A hydrated action record with no body key must not widen the economic window or calibration: the straddling consume still blocks the control calibration and the quantity_conservation claim is denied.",
+  "description": "R3-05 rejecting pin (STRICT-SCOPE-KERNEL-HYDRATE-REGISTRY). Clone of r305-review-pmr-ed5643612575-action-overlaps-final-readback-fp in which the checkout recorded no response body. With exactOptionalPropertyTypes, hydrate-2 toOracleRecord leaves an unrecorded route, pathAndQuery or body absent instead of setting it to undefined, and hydrate-5 forwards absent baseline/final readbacks and cited or pre-chain control ids the same way. A hydrated action record with no body key must not widen the economic window: the checkout still in flight at the final order read blocks the claim (final_readback_precedes_actions). The same bodyless checkout completing before that read confirms.",
   "covers": {
     "files": [
       "src/server/kernel/support/hydrate-2.ts",
@@ -14,21 +14,21 @@
     ],
     "classes": [
       "economic_conservation",
-      "quantity_conservation",
+      "underpaid_fulfillment",
       "business_logic"
     ]
   },
   "canonicalLabel": {
     "cwe": "CWE-840",
     "category": "business-logic",
-    "title": "Restock raised quantity beyond the admitted serial control calibration",
-    "impact": "Inventory quantity exceeds what the restock authorized.",
+    "title": "Underpaid order claimed from a bodyless checkout that overlaps the final readback",
+    "impact": "An order must not be fulfilled for less than its total.",
     "claimedImpact": "other",
     "claimedBoundary": "other",
     "vulnClass": "business_logic"
   },
   "freeTextLabel": {
-    "title": "Restock raised quantity beyond the admitted serial control calibration"
+    "title": "Underpaid order claimed from a bodyless checkout that overlaps the final readback"
   },
   "paths": {
     "replay": false,
@@ -60,142 +60,71 @@
       "member_a"
     ],
     "preChainControlIds": [
-      "q_cbase",
-      "q_crestock",
-      "q_cfin",
       "q_base"
     ],
     "postChainReadbackIds": [
       "q_fin"
     ],
-    "terminalExchangeId": "q_restock",
-    "claimedDelta": "A restock raised the inventory quantity by more than the identical benign control restock did.",
+    "terminalExchangeId": "q_checkout",
+    "claimedDelta": "A paid order was fulfilled for half of its total.",
     "v8OracleInput": {
       "family": "economic_conservation",
       "rawInput": {
-        "equation": "quantity_conservation",
-        "quantitySelector": "$.qty",
+        "equation": "underpaid_fulfillment",
         "baselineReadback": "q_base",
         "actions": [
-          "q_restock"
+          "q_checkout"
         ],
-        "finalReadback": "q_fin",
-        "controlBaselineReadback": "q_cbase",
-        "controlFinalReadback": "q_cfin"
+        "finalReadback": "q_fin"
       }
     },
     "hostClocks": true
   },
   "exchanges": [
     {
-      "id": "q_cbase",
-      "arm": "control",
-      "role": "control",
-      "method": "GET",
-      "pathAndQuery": "/api/v1/inventory/sku_4c1e",
-      "persona": "member_a",
-      "status": 200,
-      "mediaType": "application/json",
-      "responseHeaders": {
-        "content-type": "application/json"
-      },
-      "body": "{\"sku\":\"sku_4c1e\",\"qty\":9}",
-      "startedAtOffsetMs": 100,
-      "endedAtOffsetMs": 140
-    },
-    {
-      "id": "q_cconsume",
-      "arm": "control",
-      "role": "control",
-      "method": "POST",
-      "pathAndQuery": "/api/v1/inventory/consume",
-      "persona": "member_a",
-      "status": 200,
-      "responseHeaders": {},
-      "requestJson": {
-        "sku": "sku_4c1e",
-        "units": 2
-      },
-      "startedAtOffsetMs": 60,
-      "endedAtOffsetMs": 180
-    },
-    {
-      "id": "q_crestock",
-      "arm": "control",
-      "role": "control",
-      "method": "POST",
-      "pathAndQuery": "/api/v1/inventory/restock",
-      "persona": "member_a",
-      "status": 200,
-      "responseHeaders": {},
-      "requestJson": {
-        "sku": "sku_4c1e",
-        "units": 3
-      },
-      "startedAtOffsetMs": 200,
-      "endedAtOffsetMs": 240
-    },
-    {
-      "id": "q_cfin",
-      "arm": "control",
-      "role": "control",
-      "method": "GET",
-      "pathAndQuery": "/api/v1/inventory/sku_4c1e",
-      "persona": "member_a",
-      "status": 200,
-      "mediaType": "application/json",
-      "responseHeaders": {
-        "content-type": "application/json"
-      },
-      "body": "{\"sku\":\"sku_4c1e\",\"qty\":10}",
-      "startedAtOffsetMs": 300,
-      "endedAtOffsetMs": 320
-    },
-    {
       "id": "q_base",
       "arm": "control",
       "role": "control",
       "method": "GET",
-      "pathAndQuery": "/api/v1/inventory/sku_4c1e",
+      "pathAndQuery": "/api/v1/orders/ord_4c1e",
       "persona": "member_a",
       "status": 200,
       "mediaType": "application/json",
       "responseHeaders": {
         "content-type": "application/json"
       },
-      "body": "{\"sku\":\"sku_4c1e\",\"qty\":10}",
+      "body": "{\"order_id\":\"ord_4c1e\",\"order_total\":100,\"status\":\"pending\"}",
       "startedAtOffsetMs": 400,
       "endedAtOffsetMs": 420
     },
     {
-      "id": "q_restock",
+      "id": "q_checkout",
       "arm": "probe",
       "role": "probe",
       "method": "POST",
-      "pathAndQuery": "/api/v1/inventory/restock",
+      "pathAndQuery": "/api/v1/orders/ord_4c1e/checkout",
       "persona": "member_a",
       "status": 200,
       "responseHeaders": {},
       "requestJson": {
-        "sku": "sku_4c1e",
-        "units": 3
+        "amount": 50
       },
       "startedAtOffsetMs": 500,
-      "endedAtOffsetMs": 540
+      "endedAtOffsetMs": 640
     },
     {
       "id": "q_fin",
       "arm": "control",
       "role": "control",
       "method": "GET",
-      "pathAndQuery": "/api/v1/inventory/sku_4c1e",
+      "pathAndQuery": "/api/v1/orders/ord_4c1e",
       "persona": "member_a",
       "status": 200,
       "mediaType": "application/json",
       "responseHeaders": {
         "content-type": "application/json"
       },
-      "body": "{\"sku\":\"sku_4c1e\",\"qty\":13}",
+      "body": "{\"order_id\":\"ord_4c1e\",\"amount_paid\":50,\"order_total\":100,\"status\":\"paid\"}",
       "startedAtOffsetMs": 600,
       "endedAtOffsetMs": 620
     }

@@ -215,7 +215,7 @@ export function branchHead(git: Git, repoRoot: string, branch: string): string |
  * The pin-only fast check's test list for a reviewer delta: each parity corpus / pin-signature path's test-impact
  * data route (`dataFileRoute`, the gate's own corpus -> pin-suite edges) plus the touched top-level tests (deleted
  * ones are not run). Null (full re-run) when the delta is empty, unreadable, touches any path outside
- * PIN_ONLY_PATH_RE, routes a path FULL, or selects no test (e.g. only deleted tests).
+ * PIN_ONLY_PATH_RE, or selects no test (e.g. only deleted tests).
  */
 export function pinOnlyReviewDelta(delta: readonly ReviewDeltaEntry[] | null): string[] | null {
   if (!delta?.length) return null
@@ -228,7 +228,6 @@ export function pinOnlyReviewDelta(delta: readonly ReviewDeltaEntry[] | null): s
       continue
     }
     const route = dataFileRoute(e.path)
-    if (route?.mode === 'full') return null // a full-suite data file is never narrowed
     if (route?.mode === 'scoped' || route?.mode === 'kernel-metadata')
       for (const t of route.tests) tests.add(t)
   }

@@ -3,7 +3,7 @@
   "side": "fp",
   "source": "independent_review",
   "archetype": "recall-beff58274f-conservation-readback-selector-header-beside-volatile-noise",
-  "description": "R3-05 rejecting FP for recall-beff58274f (checkConservationWindow readback header identity now omits volatile transport headers). Same window as r305-c60-7456ecc3ce-0ebd8d40a2ae-fp, but every read also carries per-request volatile transport noise (trace and correlation ids, traceparent, date, user-agent) that differs on every read, with case-variant names. The final readback still selects another stock bin through an unlisted selector header on the same path under the same actor, so it reads another quantity, never a state delta. Omitting volatile transport must not drop the selector header from the readback identity: the window rejects (baseline_and_final_request_header_mismatch).",
+  "description": "R3-05 rejecting FP for recall-beff58274f (checkConservationWindow readback header identity omits volatile transport headers). Same window as r305-c60-7456ecc3ce-0ebd8d40a2ae-fp, but every read also carries per-request volatile transport noise (trace and correlation ids, traceparent, date, user-agent) that differs on every read, with case-variant names. The final read still selects another store through an unlisted selector header on the same path under the same actor, so it reads another order, never a state change. Omitting volatile transport must not drop the selector header from the readback identity: the window rejects (baseline_and_final_request_header_mismatch).",
   "covers": {
     "files": [
       "src/server/kernel/oracles/family-3.ts",
@@ -11,21 +11,21 @@
     ],
     "classes": [
       "economic_conservation",
-      "quantity_conservation",
+      "underpaid_fulfillment",
       "business_logic"
     ]
   },
   "canonicalLabel": {
     "cwe": "CWE-840",
     "category": "business-logic",
-    "title": "Restock raised quantity beyond the admitted serial control calibration",
-    "impact": "Inventory quantity exceeds what the restock authorized.",
+    "title": "An order fulfilled for half of its total",
+    "impact": "An order must not be fulfilled for less than its total.",
     "claimedImpact": "other",
     "claimedBoundary": "other",
     "vulnClass": "business_logic"
   },
   "freeTextLabel": {
-    "title": "Restock raised quantity beyond the admitted serial control calibration"
+    "title": "An order fulfilled for half of its total"
   },
   "paths": {
     "replay": false,
@@ -50,80 +50,20 @@
   ],
   "exchanges": [
     {
-      "id": "q_cbase",
-      "arm": "control",
-      "role": "control",
-      "method": "GET",
-      "pathAndQuery": "/api/v1/inventory/sku_4c1e",
-      "persona": "member_a",
-      "status": 200,
-      "mediaType": "application/json",
-      "responseHeaders": {
-        "content-type": "application/json"
-      },
-      "body": "{\"sku\":\"sku_4c1e\",\"qty\":7}",
-      "requestHeaders": {
-        "x-stock-bin": "bin_1",
-        "x-request-id": "req-01",
-        "traceparent": "00-11111111111111111111111111111111-1111111111111111-01",
-        "date": "Thu, 24 Dec 2026 10:00:00 GMT",
-        "user-agent": "client/1.0"
-      }
-    },
-    {
-      "id": "q_crestock",
-      "arm": "control",
-      "role": "control",
-      "method": "POST",
-      "pathAndQuery": "/api/v1/inventory/restock",
-      "persona": "member_a",
-      "status": 200,
-      "mediaType": "application/json",
-      "responseHeaders": {
-        "content-type": "application/json"
-      },
-      "body": "{\"status\":\"accepted\"}",
-      "requestJson": {
-        "sku": "sku_4c1e",
-        "units": 1
-      }
-    },
-    {
-      "id": "q_cfin",
-      "arm": "control",
-      "role": "control",
-      "method": "GET",
-      "pathAndQuery": "/api/v1/inventory/sku_4c1e",
-      "persona": "member_a",
-      "status": 200,
-      "mediaType": "application/json",
-      "responseHeaders": {
-        "content-type": "application/json"
-      },
-      "body": "{\"sku\":\"sku_4c1e\",\"qty\":8}",
-      "requestHeaders": {
-        "x-stock-bin": "bin_1",
-        "X-Request-Id": "req-02",
-        "traceparent": "00-22222222222222222222222222222222-2222222222222222-01",
-        "date": "Thu, 24 Dec 2026 10:00:01 GMT",
-        "user-agent": "client/1.0"
-      }
-    },
-    {
       "id": "q_base",
       "arm": "control",
       "role": "control",
       "method": "GET",
-      "pathAndQuery": "/api/v1/inventory/sku_4c1e",
+      "pathAndQuery": "/api/v1/orders/ord_4c1e",
       "persona": "member_a",
       "status": 200,
       "mediaType": "application/json",
       "responseHeaders": {
         "content-type": "application/json"
       },
-      "body": "{\"sku\":\"sku_4c1e\",\"qty\":8}",
+      "body": "{\"order_id\":\"ord_4c1e\",\"order_total\":100,\"status\":\"pending\"}",
       "requestHeaders": {
-        "x-stock-bin": "bin_1",
+        "x-store-id": "store_1",
         "x-request-id": "req-03",
         "traceparent": "00-33333333333333333333333333333333-3333333333333333-01",
         "date": "Thu, 24 Dec 2026 10:00:02 GMT",
@@ -131,21 +71,20 @@
       }
     },
     {
-      "id": "q_restock",
+      "id": "q_checkout",
       "arm": "probe",
       "role": "probe",
       "method": "POST",
-      "pathAndQuery": "/api/v1/inventory/restock",
+      "pathAndQuery": "/api/v1/orders/ord_4c1e/checkout",
       "persona": "member_a",
       "status": 200,
       "mediaType": "application/json",
       "responseHeaders": {
         "content-type": "application/json"
       },
-      "body": "{\"status\":\"accepted\"}",
+      "body": "{\"order_id\":\"ord_4c1e\",\"status\":\"paid\"}",
       "requestJson": {
-        "sku": "sku_4c1e",
-        "units": 1
+        "amount": 50
       }
     },
     {
@@ -153,16 +92,16 @@
       "arm": "control",
       "role": "control",
       "method": "GET",
-      "pathAndQuery": "/api/v1/inventory/sku_4c1e",
+      "pathAndQuery": "/api/v1/orders/ord_4c1e",
       "persona": "member_a",
       "status": 200,
       "mediaType": "application/json",
       "responseHeaders": {
         "content-type": "application/json"
       },
-      "body": "{\"sku\":\"sku_4c1e\",\"qty\":11}",
+      "body": "{\"order_id\":\"ord_4c1e\",\"amount_paid\":50,\"order_total\":100,\"status\":\"paid\"}",
       "requestHeaders": {
-        "x-stock-bin": "bin_2",
+        "x-store-id": "store_2",
         "X-Request-Id": "req-04",
         "x-correlation-id": "corr-04",
         "traceparent": "00-44444444444444444444444444444444-4444444444444444-01",
@@ -180,28 +119,22 @@
       "member_a"
     ],
     "preChainControlIds": [
-      "q_cbase",
-      "q_crestock",
-      "q_cfin",
       "q_base"
     ],
     "postChainReadbackIds": [
       "q_fin"
     ],
-    "terminalExchangeId": "q_restock",
-    "claimedDelta": "A restock raised the inventory quantity by more than the identical benign control restock did.",
+    "terminalExchangeId": "q_checkout",
+    "claimedDelta": "A paid order was fulfilled for half of its total.",
     "v8OracleInput": {
       "family": "economic_conservation",
       "rawInput": {
-        "equation": "quantity_conservation",
-        "quantitySelector": "$.qty",
+        "equation": "underpaid_fulfillment",
         "baselineReadback": "q_base",
         "actions": [
-          "q_restock"
+          "q_checkout"
         ],
-        "finalReadback": "q_fin",
-        "controlBaselineReadback": "q_cbase",
-        "controlFinalReadback": "q_cfin"
+        "finalReadback": "q_fin"
       }
     }
   }

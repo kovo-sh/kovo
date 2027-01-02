@@ -189,7 +189,7 @@ describe('the lab copy gate as kovo starts it', { skip }, () => {
     assert.deepEqual(await recordLab(engine, home, lab), { kind: 'done' })
   }
 
-  const idOf = (name: string): Promise<string> => inspect(name, '{{.Id}}')
+  const idOf = (name: string): Promise<string> => inspect(name, '{{.ID}}')
   const copiesNow = (): Promise<string[]> =>
     docker('exec', gate, 'cat', '/state/journal.json').then(text =>
       (JSON.parse(text).made as { name: string }[]).map(({ name }) => name),

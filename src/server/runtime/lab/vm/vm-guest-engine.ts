@@ -2,18 +2,22 @@
  * One snapshot-fork guest as the host holds it (`layer: runtime`), shared by the template builder and the clone
  * materializer: its pre-spawn custody, its QEMU process, its QMP session, and the container engine running inside it.
  *
- * - Custody: the VM is claimed in the run's crash record before its directories or any pid exist. QEMU carries the
- *   `vmToken` on its command line and every relay process the socket directory, so teardown finds each process by name,
- *   removes the directories only once none is left, and otherwise keeps the claim for recovery.
+ * - Custody: the VM is claimed in the run's crash record before its directories or any pid exist. QEMU
+ *   (its control socket) and every relay process carry the socket directory on their command line, so teardown finds each
+ *   process by name, removes the directories only once none is left, and otherwise keeps the claim for recovery.
+ * - Lifetime: QEMU is a child of this process and ends with it, however this process ends (`-run-with exit-with-parent`).
  * - Engine (Seam Edge `E7`): the guest's `docker.sock` is a `0600` host socket. Whatever runs over it carries its
  *   `guest` {@link EngineEndpoint}, so no host lookup mistakes a guest container for one of the host's.
  */
 import { randomBytes } from 'node:crypto'
 import { channel } from 'node:diagnostics_channel'
-import { mkdirSync, readFileSync, rmSync } from 'node:fs'
-import { connect } from 'node:net'
+import { once } from 'node:events'
+import { mkdirSync, rmSync } from 'node:fs'
+import { Socket, connect } from 'node:net'
 import { join } from 'node:path'
-import { setTimeout as delay } from 'node:timers/promises'
+import type { Readable } from 'node:stream'
+import { setTimeout as delay, setImmediate as nextImmediate } from 'node:timers/promises'
+import { isMainThread } from 'node:worker_threads'
 import { QMP_REPLY_TIMEOUT_MS } from '../../../../../packages/cli/src/runtime/qmp.mjs'
 import { assertNever } from '../../../../shared/run-status.ts'
 import { RunScope } from '../../../core/fx/run-scope.ts'
@@ -22,6 +26,7 @@ import type { EngineEndpoint } from '../../../core/ports/engine-endpoint.ts'
 import {
   HOSTFWD_BIND_MAX_ATTEMPTS,
   LAB_CONTAINER_RM_TIMEOUT_MS,
+  QEMU_STDERR_TAIL_BYTES,
 } from '../../../run-safety-budgets.ts'
 import { listenDisposableStream, spawnDisposable } from '../../disposable-handles.ts'
 import { LAB_VM_DIR_PREFIX } from '../../sandbox/container-supervisor-contract.ts'
@@ -39,7 +44,7 @@ import type { DbPlantExecutor } from '../db-plant.ts'
 import { createLabDbExecutor } from '../db-plant-read-session.ts'
 import type { VmGuestDockerRunner } from '../lab-cgroup-resolver.ts'
 import { assertSandboxRuleVmArgv, assertVmHostPath } from '../sandbox-rule-vm.ts'
-import { openCorrelatedQmpSession } from './qmp-session.ts'
+import { openCorrelatedQmpSession, qmpConnectionLost } from './qmp-session.ts'
 import type { QmpLiveSession, QmpResult } from './qmp-session.ts'
 import type { HostVmCapability } from './vm-capability.ts'
 import type { VmCloneRelays } from './vm-clone-relays.ts'
@@ -189,19 +194,6 @@ async function killVm(vm: VmCloneArtifact): Promise<void> {
   }
 }
 
-/**
- * Wait until QEMU ended by itself (after `quit`: it flushes its disk before it exits). Only QEMU carries the token; a peer
- * relay names the socket directory alone, and runs until its relays close.
- */
-export async function awaitVmExit(
-  { vmToken }: Pick<VmCloneArtifact, 'vmToken'>,
-  signal: AbortSignal,
-): Promise<void> {
-  const runs = (): boolean =>
-    PROC_VM_PROCESSES.pids().some(pid => PROC_VM_PROCESSES.cmdline(pid).includes(vmToken))
-  while (runs()) await delay(VM_EXIT_POLL_MS, undefined, { signal })
-}
-
 /** Claim one VM and create its directories; `scope` ends every process of it, removes them, then drops the claim. */
 export function claimVm(
   scope: TeardownHost,
@@ -305,8 +297,95 @@ function directKernelOf(boot: VmGuestBoot): Pick<VmMachineSpec, 'directKernel'> 
   }
 }
 
+/** Pause between two dials of a QEMU that does not serve its control socket yet. */
+const QMP_DIAL_PAUSE_MS = 10
+
+interface QemuChild {
+  readonly pid: number
+  /** Aborts once the process ended; the reason carries what it printed. */
+  readonly ended: AbortSignal
+}
+
+/** Everything `stderr` says, read as it comes so that its writer never blocks; only the last part is kept. */
+function stderrTail(stderr: Readable): () => string {
+  let tail = Buffer.alloc(0)
+  let dropped = 0
+  stderr.on('data', (chunk: Buffer) => {
+    const all = Buffer.concat([tail, chunk])
+    tail = all.subarray(Math.max(0, all.length - QEMU_STDERR_TAIL_BYTES))
+    dropped += all.length - tail.length
+  })
+  return () => {
+    const text = tail.toString('utf8').trim()
+    return dropped === 0 ? text : `[${dropped} earlier bytes dropped] ${text}`
+  }
+}
+
+/** Start QEMU as a child in its own process group, which `scope` ends unless it ended by itself. */
+async function startQemu(
+  scope: TeardownHost,
+  launcher: VmLauncher,
+  args: readonly string[],
+): Promise<QemuChild> {
+  // Linux ends the child with the thread that started it, and only the main thread lives as long as the process.
+  if (!isMainThread) throw new Error('QEMU must be started on the main thread')
+  const [program = '', ...prefix] = launcher.argv
+  const ended = new AbortController()
+  // Once it ended, its pid may be another process's.
+  const whileRunning: TeardownHost = {
+    defer: end => scope.defer(() => (ended.signal.aborted ? undefined : end())),
+  }
+  const { child } = spawnDisposable(whileRunning, program, [...prefix, ...args], {
+    env: { ...launcher.env },
+    stdio: ['ignore', 'ignore', 'pipe'],
+  })
+  const { pid, stderr } = child
+  if (pid === undefined || stderr === null) {
+    const [err] = await once(child, 'error')
+    throw err
+  }
+  const said = stderrTail(stderr)
+  // Not `close`: a guest's relays inherit stderr and may hold it open.
+  child.once('exit', async (code, killedBy) => {
+    // What QEMU said last may still be unread: between two immediates the event loop reads all that is there.
+    await nextImmediate()
+    await nextImmediate()
+    ended.abort(new Error(`${program} ended with ${code ?? killedBy}: ${said()}`))
+  })
+  child.unref()
+  if (stderr instanceof Socket) stderr.unref()
+  return { pid, ended: ended.signal }
+}
+
+/**
+ * Dial QEMU's control socket until it negotiates. The socket is there before the ports are bound, but QEMU answers a
+ * command only once the whole machine is set up, so by then it holds them. Throws at once when `ended` or `signal` aborts.
+ */
+async function awaitQmp(
+  path: string,
+  ended: AbortSignal,
+  signal: AbortSignal,
+): Promise<QmpLiveSession> {
+  const stop = AbortSignal.any([ended, signal])
+  for (;;) {
+    stop.throwIfAborted()
+    const socket = connect({ path })
+    const drop = (): void => void socket.destroy()
+    stop.addEventListener('abort', drop, { once: true })
+    const opened = await openCorrelatedQmpSession(socket, { replyTimeoutMs: QMP_REPLY_TIMEOUT_MS })
+    stop.removeEventListener('abort', drop)
+    if (opened.kind === 'ok') return opened.session
+    socket.destroy()
+    stop.throwIfAborted()
+    if (!qmpConnectionLost(opened)) throw new Error(`QMP: ${opened.reason}`)
+    await delay(QMP_DIAL_PAUSE_MS)
+  }
+}
+
 export interface LaunchedVm {
   readonly pid: number
+  /** Aborts when the machine ends, with the reason. */
+  readonly ended: AbortSignal
   readonly qmp: QmpLiveSession
   readonly agent: VmGuestAgentTarget
   /** The loopback port of the guest's app. */
@@ -333,6 +412,9 @@ export async function launchVm(
   },
 ): Promise<LaunchedVm> {
   const { host, vm, guest, relays, signal } = input
+  // Torn down after the next one, which already killed it: only its exit is left to wait for.
+  const qemu = new RunScope()
+  scope.defer(() => qemu.dispose())
   scope.defer(async () => {
     try {
       // `killVm` would end them too, but by SIGKILL, which `vm-podman-peer-relay.ts` must not end by.
@@ -341,9 +423,8 @@ export async function launchVm(
       await killVm(vm)
     }
   })
-  const pidfile = join(vm.overlayDir, 'vm.pid')
   const qmpSocket = join(relays.socketDir, 'qmp.sock')
-  const start = async () => {
+  const start = async (): Promise<LaunchedVm> => {
     const ports = await reserveLoopbackPorts(2)
     try {
       const [agentHostPort = 0, appHostPort = 0] = ports
@@ -351,21 +432,24 @@ export async function launchVm(
         ...input.machine,
         ...directKernelOf(host.guestImage.boot),
         ...{ shape: guest.shape, firmwareDir: host.firmwareDir, socat: host.socat },
-        ...{ qmpSocket, pidfile, guestForwards: relays.guestForwards },
+        ...{ qmpSocket, guestForwards: relays.guestForwards },
         hostForwards: [
           { hostPort: agentHostPort, guestPort: guest.agentPort },
           { hostPort: appHostPort, guestPort: guest.appPort },
         ],
       })
       assertSandboxRuleVmArgv(argv)
-      await runHostTool([...host.qemu.argv, ...argv], { ...host.qemu.env }, signal)
-      return { agentHostPort, appHostPort, topologyDigest }
+      signal.throwIfAborted()
+      const { pid, ended } = await startQemu(qemu, host.qemu, argv)
+      const qmp = await awaitQmp(qmpSocket, ended, signal)
+      const agent = { hostPort: agentHostPort, key: guest.agentKey }
+      return { pid, ended, qmp, agent, appHostPort, topologyDigest }
     } finally {
-      // QEMU holds them itself by now (`-daemonize` returns once it serves), or ended.
+      // QEMU holds them itself by now, or ended, or teardown ends it.
       releaseLoopbackPorts(ports)
     }
   }
-  const startOnFreePorts = async () => {
+  const startOnFreePorts = async (): Promise<LaunchedVm> => {
     for (let attempt = 1; ; attempt += 1) {
       try {
         return await start()
@@ -373,31 +457,29 @@ export async function launchVm(
         if (signal.aborted) throw err
         if (!isHostfwdBindCollision(err) || attempt >= HOSTFWD_BIND_MAX_ATTEMPTS)
           throw new Error(formatQemuExitError(errorText(err)), { cause: err })
-        rmSync(pidfile, { force: true })
         hostfwdRetried.publish({ by: 1, attempt })
       }
     }
   }
-  const { agentHostPort, appHostPort, topologyDigest } = await startOnFreePorts()
-  const pid = Number(readFileSync(pidfile, 'utf8').trim())
-  const socket = connect({ path: qmpSocket })
-  const opened = await openCorrelatedQmpSession(socket, { replyTimeoutMs: QMP_REPLY_TIMEOUT_MS })
-  if (opened.kind === 'error') {
-    socket.destroy()
-    throw new Error(`QMP: ${opened.reason}`)
-  }
-  scope.defer(() => opened.session.close())
-  const agent = { hostPort: agentHostPort, key: guest.agentKey }
-  return { pid, qmp: opened.session, agent, appHostPort, topologyDigest }
+  const launched = await startOnFreePorts()
+  scope.defer(() => launched.qmp.close())
+  return launched
 }
 
-/** Wait for the guest's agent; a booting guest drops connections, so each attempt ends with the QMP reply timeout. */
-async function awaitGuestAgent(agent: VmGuestAgentTarget, signal: AbortSignal): Promise<void> {
+/**
+ * Wait for the guest's agent; a booting guest drops connections, so each attempt ends with the QMP reply timeout. Throws
+ * at once when the machine `ended`.
+ */
+async function awaitGuestAgent(
+  { agent, ended }: Pick<LaunchedVm, 'agent' | 'ended'>,
+  signal: AbortSignal,
+): Promise<void> {
   let last = 'no attempt ended'
   for (;;) {
+    ended.throwIfAborted()
     if (signal.aborted) throw new Error(`the guest agent never answered: ${last}`)
     try {
-      const attempt = AbortSignal.any([signal, AbortSignal.timeout(QMP_REPLY_TIMEOUT_MS)])
+      const attempt = AbortSignal.any([signal, ended, AbortSignal.timeout(QMP_REPLY_TIMEOUT_MS)])
       return void (await readVmGuestClock(agent, attempt))
     } catch (err) {
       if (!signal.aborted) last = errorText(err)
@@ -418,9 +500,19 @@ export async function bootGuest(
 ): Promise<LaunchedVm> {
   const { step, guest, machine } = input
   const launched = await launchVm(scope, { ...input, signal: step() })
-  await awaitGuestAgent(launched.agent, step())
-  await sendVmGuestGeneration(launched.agent, guest.shape, machine.generationId, step())
+  const { agent, ended } = launched
+  await awaitGuestAgent(launched, step())
+  const alive = AbortSignal.any([step(), ended])
+  await sendVmGuestGeneration(agent, guest.shape, machine.generationId, alive)
   return launched
+}
+
+/** Wait until the machine ended by itself (after `quit`: it flushes its disk before it exits). */
+export async function awaitVmEnd(
+  { ended }: Pick<LaunchedVm, 'ended'>,
+  signal: AbortSignal,
+): Promise<void> {
+  if (!ended.aborted) await once(ended, 'abort', { signal })
 }
 
 /** The value of a QMP step that has to succeed. */

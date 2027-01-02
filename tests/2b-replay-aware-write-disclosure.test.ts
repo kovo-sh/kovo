@@ -84,7 +84,8 @@ const settledOf = (snapshot: KernelInputSnapshotV1): string => {
 }
 
 const keyed = (key: string, name = 'Idempotency-Key'): Headers => ({ [name]: key })
-const NOT_ADMITTED = 'served_only'
+/** The member's own create was accepted; the record in its answer is never credited to it as a disclosure. */
+const NO_DISCLOSURE = 'accepted_write'
 
 describe("a replay of another principal's stored answer is no write disclosure", () => {
   test('decoy: a shared key, a cache header and the identical body', () => {
@@ -92,13 +93,13 @@ describe("a replay of another principal's stored answer is no write disclosure",
       { sent: keyed(KEY) },
       { sent: keyed(KEY), answered: { 'X-Served-From-Cache': 'true' } },
     )
-    assert.equal(settledOf(replay), NOT_ADMITTED)
+    assert.equal(settledOf(replay), NO_DISCLOSURE)
   })
 
   test('decoy: a shared key and the identical body, whichever header name carries the key', () => {
-    assert.equal(settledOf(round({ sent: keyed(KEY) }, { sent: keyed(KEY) })), NOT_ADMITTED)
+    assert.equal(settledOf(round({ sent: keyed(KEY) }, { sent: keyed(KEY) })), NO_DISCLOSURE)
     const alias = keyed(KEY, 'x-idempotency-key')
-    assert.equal(settledOf(round({ sent: keyed(KEY) }, { sent: alias })), NOT_ADMITTED)
+    assert.equal(settledOf(round({ sent: keyed(KEY) }, { sent: alias })), NO_DISCLOSURE)
   })
 
   test('decoy: the answer says it is a stored one, and the key was not recorded', () => {
@@ -111,12 +112,12 @@ describe("a replay of another principal's stored answer is no write disclosure",
       { 'x-cache': 'MISS, Hit from edge' },
     ]
     for (const answered of stated)
-      assert.equal(settledOf(round({}, { answered })), NOT_ADMITTED, JSON.stringify(answered))
+      assert.equal(settledOf(round({}, { answered })), NO_DISCLOSURE, JSON.stringify(answered))
   })
 
   test('decoy: a write the host cannot order before or after the probe may be the one replayed', () => {
     const unordered = round({ sent: keyed(KEY), over: { seq: null } }, { sent: keyed(KEY) })
-    assert.equal(settledOf(unordered), NOT_ADMITTED)
+    assert.equal(settledOf(unordered), NO_DISCLOSURE)
   })
 })
 

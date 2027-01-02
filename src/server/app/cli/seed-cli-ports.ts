@@ -71,6 +71,7 @@ import {
 import { type Store, store as operatorStore } from '../../store.ts'
 import { spawnDisposable } from '../../runtime/disposable-handles.ts'
 import { dockerEnv } from '../../runtime/sandbox/worker-backend.ts'
+import { engineImageId } from '../../runtime/sandbox/worker-backend-owner.ts'
 import { CAPTURED_WIRE_VAULT_MAX_BYTES } from '../../run-safety-budgets.ts'
 import type {
   SeedCliDeps,
@@ -257,7 +258,7 @@ async function localImageDigest(
   image: string,
   signal: AbortSignal,
 ): Promise<string> {
-  const inspect = ['image', 'inspect', '--format', '[{{json .RepoDigests}},{{json .Id}}]', image]
+  const inspect = ['image', 'inspect', '--format', '[{{json .RepoDigests}},{{json .ID}}]', image]
   let raw: string
   try {
     raw = await docker.output(inspect, signal)
@@ -279,8 +280,8 @@ async function localImageDigest(
     .sort()
     .map(ref => ref.slice(ref.lastIndexOf('@') + 1))
     .find(digest => IMAGE_DIGEST_RE.test(digest))
-  const digest = registry ?? id
-  if (!IMAGE_DIGEST_RE.test(digest))
+  const digest = registry ?? engineImageId(id)
+  if (digest === null || !IMAGE_DIGEST_RE.test(digest))
     throw new Error(`seed pin: image ${image} has no sha256 digest`)
   return digest
 }
@@ -433,7 +434,7 @@ export async function observeSeedOriginBootGeneration(
     signal,
   )
   const raw = await docker.output(
-    ['inspect', '--format', '[{{json .Id}},{{json .State.StartedAt}},{{json .Config.Labels}}]', id],
+    ['inspect', '--format', '[{{json .ID}},{{json .State.StartedAt}},{{json .Config.Labels}}]', id],
     signal,
   )
   const [containerId, startedAt, labels] = inspectSchema.parse(JSON.parse(raw.trim()) as unknown)

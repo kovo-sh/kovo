@@ -23,6 +23,7 @@ import type { WorkerPortabilityPlan } from '../sandbox/container-runtime-profile
 import { planLabDbTap, startLabDbTap } from './lab-db-tap-sidecar.ts'
 import { recordDbWireAst } from './lab-db-wire-ast.ts'
 import type { DbWireAstJournal } from './lab-db-wire-ast.ts'
+import type { LabRunId } from './lab-run-id.ts'
 import type { ForkPgResolverPlan } from './lab-fork-pg-bridge.ts'
 import type { LabDbTap, LabDbTapPlan } from './lab-db-tap-sidecar.ts'
 import { labNetSinkholeIp, startLabNetSinkhole } from './lab-net-sinkhole-sidecar.ts'
@@ -61,7 +62,7 @@ interface ArmedRun {
 }
 
 /** Removes a run's named sensor containers (the runner's write-ahead aware reaper). */
-type ReapContainers = (runId: string, containerNames: readonly string[]) => Promise<void>
+type ReapContainers = (runId: LabRunId, containerNames: readonly string[]) => Promise<void>
 
 /** How one service container launches: its resolver, its network identity, and whether a tap fronts it. */
 export interface LabServiceWirePlan {
@@ -96,7 +97,7 @@ async function drainAll(
 }
 
 export class LabRunWireSensors {
-  readonly #runs = new Map<string, ArmedRun>()
+  readonly #runs = new Map<LabRunId, ArmedRun>()
   readonly #reap: ReapContainers
 
   constructor(reap: ReapContainers) {
@@ -107,7 +108,7 @@ export class LabRunWireSensors {
   async arm(
     docker: DockerRunner,
     input: {
-      readonly runId: string
+      readonly runId: LabRunId
       readonly networkName: string
       readonly subnet: string
       readonly sensorDir: string
@@ -149,7 +150,7 @@ export class LabRunWireSensors {
   }
 
   launchPlanFor(
-    runId: string,
+    runId: LabRunId,
     input: { kind: LabDatabaseKind | null; isPrimary: boolean },
   ): LabServiceWirePlan {
     const armed = this.#runs.get(runId)
@@ -173,7 +174,7 @@ export class LabRunWireSensors {
   async startTap(
     docker: DockerRunner,
     input: {
-      readonly runId: string
+      readonly runId: LabRunId
       readonly plan: Extract<LabDbTapPlan, { kind: 'tapped' }>
       readonly service: string
       readonly aliases: readonly string[]
@@ -221,14 +222,14 @@ export class LabRunWireSensors {
    * Record every later SQL command of the run's taps on `journal`; returns the detach. A run with no sensors armed in
    * this process (an attached stack, a lab launched elsewhere) has no tap to observe, so nothing is attached.
    */
-  attachDbWireJournal(runId: string, journal: DbWireAstJournal): () => void {
+  attachDbWireJournal(runId: LabRunId, journal: DbWireAstJournal): () => void {
     const journals = this.#runs.get(runId)?.journals
     journals?.add(journal)
     return () => void journals?.delete(journal)
   }
 
   /** The run's tap statement logs (one per SQL dialect a started tap fronts; none when no SQL tap runs). */
-  statementLogsFor(runId: string): readonly LabTapStatementLog[] {
+  statementLogsFor(runId: LabRunId): readonly LabTapStatementLog[] {
     return [...(this.#runs.get(runId)?.statementLogs.values() ?? [])]
   }
 
@@ -236,7 +237,7 @@ export class LabRunWireSensors {
    * The resolver plan of an isolated fork bridge of the run: its own sinkhole on the run's sensor plane (sensor dir,
    * image, uid, witness sink) when the run armed one, else the engine resolver.
    */
-  forkResolverFor(runId: string): ForkPgResolverPlan {
+  forkResolverFor(runId: LabRunId): ForkPgResolverPlan {
     const armed = this.#runs.get(runId)
     if (armed === undefined) return { kind: 'engine_internal' }
     const { sensorDir, image, user, portability, emit } = armed
@@ -244,7 +245,7 @@ export class LabRunWireSensors {
   }
 
   /** The bridge address the run's sinkhole answers every foreign name with (`undefined`: none armed). */
-  sinkholeIpFor(runId: string): LabBridgeIpv4 | undefined {
+  sinkholeIpFor(runId: LabRunId): LabBridgeIpv4 | undefined {
     return this.#runs.get(runId)?.sinkholeIp
   }
 
@@ -252,12 +253,12 @@ export class LabRunWireSensors {
    * The tap containers fronting a DB container known by any of `dbNames` (its engine-attested names): each answers
    * the DB service's aliases and forwards to it, so a fork must pin them away from the live DB too.
    */
-  frontsOf(runId: string, dbNames: readonly string[]): readonly string[] {
+  frontsOf(runId: LabRunId, dbNames: readonly string[]): readonly string[] {
     const taps = this.#runs.get(runId)?.taps ?? []
     return taps.filter(tap => dbNames.includes(tap.upstream)).map(tap => tap.container)
   }
 
-  async release(runId: string): Promise<void> {
+  async release(runId: LabRunId): Promise<void> {
     const armed = this.#runs.get(runId)
     if (armed === undefined) return
     this.#runs.delete(runId)

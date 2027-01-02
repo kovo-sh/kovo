@@ -1,5 +1,5 @@
 /**
- * A scripted QEMU for the real clone materializer (`$0`, no Docker, no KVM): a process of its own that daemonizes, serves
+ * A scripted QEMU for the real clone materializer (`$0`, no Docker, no KVM): a process that ends with its parent, serves
  * QMP and the guest agent, and can refuse its first starts the way QEMU does. An aarch64 one has no `vmgenid` device, so
  * its agent reports only the generation id the host sent it, or the one it was captured with.
  */
@@ -15,6 +15,7 @@ import { RunForkTemplate } from '../../src/server/runtime/lab/lab-fork-snapshot.
 import { restoreClone } from '../../src/server/runtime/lab/vm/vm-clone-materializer.ts'
 import { openSealedVm } from '../../src/server/runtime/lab/vm/vm-clone-relays.ts'
 import type { VmGuestEngine } from '../../src/server/runtime/lab/vm/vm-guest-engine.ts'
+import type { captureTemplate } from '../../src/server/runtime/lab/vm/vm-template-builder.ts'
 import { kvmGuestShape, topologyDigestOf } from '../../src/server/runtime/lab/vm/vm-machine-spec.ts'
 import {
   createCaptureRam,
@@ -93,130 +94,120 @@ export const HEALTHY: Machine = {
 }
 
 /**
- * `node fake.cjs <plan> <QEMU argv>`: starts itself again detached, as `-daemonize`, and exits once that one serves. That
- * one ends with its plan or its test at the latest: where the product cannot end it (no `/proc`), or its test was killed.
+ * `node fake.cjs <plan> <QEMU argv>`: ends with its parent only when the argv asks for it, as QEMU does, and with its plan
+ * or its test at the latest: where the product cannot end it (no `/proc`), or its test was killed.
  */
 const FAKE_QEMU = `
-const fs = require('fs'), net = require('net'), { spawn } = require('child_process')
+const fs = require('fs'), net = require('net')
 const { createHmac, randomBytes } = require('crypto')
 const [planFile, ...argv] = process.argv.slice(2)
 const plan = JSON.parse(fs.readFileSync(planFile, 'utf8'))
 const after = flag => argv[argv.indexOf(flag) + 1]
-const pidfile = after('-pidfile')
-if (!process.env.FAKE_SERVES) {
-  const netdev = after('-netdev')
-  const starts = plan.log + '.starts'
-  const nth = fs.existsSync(starts) ? fs.readFileSync(starts, 'utf8').trim().split('\\n').length : 0
-  fs.appendFileSync(starts, JSON.stringify({ argv, netdev, stalePidfile: fs.existsSync(pidfile) }) + '\\n')
-  if (nth < plan.refusals.length) {
-    const port = /hostfwd=tcp:127\\.0\\.0\\.1:(\\d+)/.exec(netdev)[1]
-    fs.writeFileSync(pidfile, '1')
-    fs.writeSync(2, 'qemu-system-x86_64: -netdev ' + netdev + ': ' + plan.refusals[nth].replace('<port>', port) + '\\n')
-    process.exit(1)
-  }
-  const child = spawn(process.execPath, process.argv.slice(1), {
-    detached: true, stdio: ['ignore', 'ignore', 'ignore', 'ipc'], env: { FAKE_SERVES: '1' },
-  })
-  child.once('message', () => process.exit(0))
-  child.once('exit', () => process.exit(1))
-} else {
-  setInterval(() => {
-    try { fs.accessSync(planFile); process.kill(plan.testPid, 0) } catch { process.exit(0) }
-  }, 500)
-  let state = argv.includes('-incoming') ? 'inmigrate' : 'running', conts = 0, loaded = plan.load === 'done'
-  const device = argv.find(a => a.startsWith('vmgenid,guid='))
-  let generation = device ? device.slice(13) : argv.includes('-incoming') ? plan.templateGenId : null
-  const log = line => fs.appendFileSync(plan.log, line + '\\n')
-  const lines = (socket, onLine) => {
-    let buffer = ''
-    socket.on('error', () => socket.destroy())
-    socket.on('data', chunk => {
-      buffer += chunk
-      for (let nl; (nl = buffer.indexOf('\\n')) >= 0; ) {
-        const line = buffer.slice(0, nl)
-        buffer = buffer.slice(nl + 1)
-        onLine(JSON.parse(line))
-      }
-    })
-  }
-  const qmp = net.createServer(socket => {
-    log('connect')
-    socket.write('{"QMP":{}}\\n')
-    lines(socket, ({ execute, arguments: args, id }) => {
-      const reply = value => socket.write(JSON.stringify({ ...value, id }) + '\\n')
-      if (execute === 'migrate-incoming') state = 'paused'
-      if (execute === 'migrate-incoming' && plan.load === 'slow') setTimeout(() => {
-        loaded = true
-        const timestamp = { seconds: 1, microseconds: 0 }
-        socket.write(JSON.stringify({ event: 'MIGRATION', data: { status: 'completed' }, timestamp }) + '\\n')
-      }, 300)
-      if (execute === 'stop') state = 'paused'
-      if (execute === 'migrate') {
-        fs.writeFileSync(args.uri.slice('file:'.length), 'vmstate')
-        reply({ return: {} })
-        const timestamp = { seconds: 1, microseconds: 0 }
-        return socket.write(JSON.stringify({ event: 'MIGRATION', data: { status: 'completed' }, timestamp }) + '\\n')
-      }
-      if (execute === 'quit') return socket.write(JSON.stringify({ return: {}, id }) + '\\n', () => process.exit(0))
-      if (execute === 'query-migrate') return reply({ return: { status: loaded ? 'completed' : 'active' } })
-      if (execute === 'query-status') return reply({ return: { status: state } })
-      if (execute !== 'cont') return reply({ return: {} })
-      const how = plan.conts[conts++]
-      log('cont ' + how)
-      switch (how) {
-        case 'ok': state = 'running'; return reply({ return: {} })
-        case 'drop_taken': state = 'running'; return socket.destroy()
-        case 'drop_untaken': return socket.destroy()
-        case 'drop_and_shut_down': state = 'shutdown'; return socket.destroy()
-        case 'garbage': state = 'running'; return socket.write('{"return":\\n')
-        case 'refuse': return reply({ error: { class: 'GenericError', desc: 'no' } })
-        case 'die': return process.exit(1)
-      }
-    })
-  })
-  const agent = net.createServer(socket => {
-    if (plan.guest === 'mute') return void log('dialed')
-    const challenge = randomBytes(16).toString('hex')
-    const send = (...parts) => {
-      const length = Buffer.alloc(4), raw = Buffer.concat(parts)
-      length.writeUInt32BE(raw.length)
-      socket.write(Buffer.concat([length, raw]))
-    }
-    send(Buffer.from(JSON.stringify({ v: 2, challenge })))
-    let held = Buffer.alloc(0)
-    socket.on('error', () => socket.destroy())
-    socket.on('data', chunk => {
-      held = Buffer.concat([held, chunk])
-      if (held.length < 4 || held.length < 4 + held.readUInt32BE()) return
-      const body = held.toString('utf8', 36, 4 + held.readUInt32BE())
-      held = Buffer.alloc(0)
-      const { op, nonce, realtimeNs, generationId } = JSON.parse(body)
-      log(op + ' ' + state)
-      if (plan.guest === 'mute_after_clock' && op !== 'clock_step') return
-      if (op === 'generation_reset') {
-        if (plan.guest === 'refuses_generation') return socket.destroy()
-        if (plan.guest !== 'ignores_generation') generation = generationId
-      }
-      if (op === 'vmgenid_read' && generation === null) return socket.destroy()
-      const facts = {
-        clock_step: { realtimeNs },
-        clock_read: { realtimeNs: String(Date.now()) + '000000' },
-        vmgenid_read: { generationId: generation },
-      }
-      const answer = JSON.stringify({ ok: true, ...facts[op] })
-      const parts = ['kovo-vm-guest/1', 'reply', challenge, nonce, answer]
-      const mac = createHmac('sha256', Buffer.from(plan.key, 'hex')).update(JSON.stringify(parts)).digest()
-      setTimeout(() => send(mac, Buffer.from(answer)), plan.guest === 'slow' ? 300 : 0)
-    })
-  })
-  const [agentPort] = after('-netdev').split(',').filter(o => o.startsWith('hostfwd='))
-  qmp.listen(after('-qmp').slice('unix:'.length).split(',')[0], () =>
-    agent.listen(Number(agentPort.split(':')[2].split('-')[0]), '127.0.0.1', () => {
-      fs.writeFileSync(pidfile, String(process.pid))
-      process.send('serving')
-      process.disconnect()
-    }))
+const netdev = after('-netdev')
+const starts = plan.log + '.starts'
+const nth = fs.existsSync(starts) ? fs.readFileSync(starts, 'utf8').trim().split('\\n').length : 0
+fs.appendFileSync(starts, JSON.stringify({ argv, netdev }) + '\\n')
+if (nth < plan.refusals.length) {
+  const port = /hostfwd=tcp:127\\.0\\.0\\.1:(\\d+)/.exec(netdev)[1]
+  fs.writeSync(2, 'qemu-system-x86_64: -netdev ' + netdev + ': ' + plan.refusals[nth].replace('<port>', port) + '\\n')
+  process.exit(1)
 }
+setInterval(() => {
+  try { fs.accessSync(planFile); process.kill(plan.testPid, 0) } catch { process.exit(0) }
+}, 500)
+if (argv.includes('-run-with') && after('-run-with') === 'exit-with-parent=on') {
+  const parent = process.ppid
+  setInterval(() => process.ppid === parent || process.exit(0), 20)
+}
+let state = argv.includes('-incoming') ? 'inmigrate' : 'running', conts = 0, loaded = plan.load === 'done'
+const device = argv.find(a => a.startsWith('vmgenid,guid='))
+let generation = device ? device.slice(13) : argv.includes('-incoming') ? plan.templateGenId : null
+const log = line => fs.appendFileSync(plan.log, line + '\\n')
+const lines = (socket, onLine) => {
+  let buffer = ''
+  socket.on('error', () => socket.destroy())
+  socket.on('data', chunk => {
+    buffer += chunk
+    for (let nl; (nl = buffer.indexOf('\\n')) >= 0; ) {
+      const line = buffer.slice(0, nl)
+      buffer = buffer.slice(nl + 1)
+      onLine(JSON.parse(line))
+    }
+  })
+}
+const qmp = net.createServer(socket => {
+  log('connect')
+  socket.write('{"QMP":{}}\\n')
+  lines(socket, ({ execute, arguments: args, id }) => {
+    const reply = value => socket.write(JSON.stringify({ ...value, id }) + '\\n')
+    if (execute === 'migrate-incoming') state = 'paused'
+    if (execute === 'migrate-incoming' && plan.load === 'slow') setTimeout(() => {
+      loaded = true
+      const timestamp = { seconds: 1, microseconds: 0 }
+      socket.write(JSON.stringify({ event: 'MIGRATION', data: { status: 'completed' }, timestamp }) + '\\n')
+    }, 300)
+    if (execute === 'stop') state = 'paused'
+    if (execute === 'migrate') {
+      fs.writeFileSync(args.uri.slice('file:'.length), 'vmstate')
+      reply({ return: {} })
+      const timestamp = { seconds: 1, microseconds: 0 }
+      return socket.write(JSON.stringify({ event: 'MIGRATION', data: { status: 'completed' }, timestamp }) + '\\n')
+    }
+    if (execute === 'quit') return socket.write(JSON.stringify({ return: {}, id }) + '\\n', () => process.exit(0))
+    if (execute === 'query-migrate') return reply({ return: { status: loaded ? 'completed' : 'active' } })
+    if (execute === 'query-status') return reply({ return: { status: state } })
+    if (execute !== 'cont') return reply({ return: {} })
+    const how = plan.conts[conts++]
+    log('cont ' + how)
+    switch (how) {
+      case 'ok': state = 'running'; return reply({ return: {} })
+      case 'drop_taken': state = 'running'; return socket.destroy()
+      case 'drop_untaken': return socket.destroy()
+      case 'drop_and_shut_down': state = 'shutdown'; return socket.destroy()
+      case 'garbage': state = 'running'; return socket.write('{"return":\\n')
+      case 'refuse': return reply({ error: { class: 'GenericError', desc: 'no' } })
+      case 'die': return qmp.close(), process.exit(1) // closed first: a late dial is refused, never reset
+    }
+  })
+})
+const agent = net.createServer(socket => {
+  if (plan.guest === 'mute') return void log('dialed')
+  const challenge = randomBytes(16).toString('hex')
+  const send = (...parts) => {
+    const length = Buffer.alloc(4), raw = Buffer.concat(parts)
+    length.writeUInt32BE(raw.length)
+    socket.write(Buffer.concat([length, raw]))
+  }
+  send(Buffer.from(JSON.stringify({ v: 2, challenge })))
+  let held = Buffer.alloc(0)
+  socket.on('error', () => socket.destroy())
+  socket.on('data', chunk => {
+    held = Buffer.concat([held, chunk])
+    if (held.length < 4 || held.length < 4 + held.readUInt32BE()) return
+    const body = held.toString('utf8', 36, 4 + held.readUInt32BE())
+    held = Buffer.alloc(0)
+    const { op, nonce, realtimeNs, generationId } = JSON.parse(body)
+    log(op + ' ' + state)
+    if (plan.guest === 'mute_after_clock' && op !== 'clock_step') return
+    if (op === 'generation_reset') {
+      if (plan.guest === 'refuses_generation') return socket.destroy()
+      if (plan.guest !== 'ignores_generation') generation = generationId
+    }
+    if (op === 'vmgenid_read' && generation === null) return socket.destroy()
+    const facts = {
+      clock_step: { realtimeNs },
+      clock_read: { realtimeNs: String(Date.now()) + '000000' },
+      vmgenid_read: { generationId: generation },
+    }
+    const answer = JSON.stringify({ ok: true, ...facts[op] })
+    const parts = ['kovo-vm-guest/1', 'reply', challenge, nonce, answer]
+    const mac = createHmac('sha256', Buffer.from(plan.key, 'hex')).update(JSON.stringify(parts)).digest()
+    setTimeout(() => send(mac, Buffer.from(answer)), plan.guest === 'slow' ? 300 : 0)
+  })
+})
+const [agentPort] = after('-netdev').split(',').filter(o => o.startsWith('hostfwd='))
+agent.listen(Number(agentPort.split(':')[2].split('-')[0]), '127.0.0.1', () =>
+  qmp.listen(after('-qmp').slice('unix:'.length).split(',')[0]))
 `
 
 /** A sealed template on the scripted QEMU, and what a clone of it leaves on the host. */
@@ -291,9 +282,10 @@ export async function scripted(
     assert.deepEqual(readdirSync(base), [], 'no overlay, no socket')
     assert.equal(held.size, 0, 'no claim')
   }
-  const lines = (): string[] => readFileSync(log, 'utf8').trim().split('\n')
-  /** The argv and `-netdev` of every start, and whether a pidfile lay in its way. */
-  const starts = (): { argv: string[]; netdev: string; stalePidfile: boolean }[] =>
+  const lines = (): string[] =>
+    existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n') : []
+  /** The argv and `-netdev` of every start. */
+  const starts = (): { argv: string[]; netdev: string }[] =>
     existsSync(`${log}.starts`)
       ? readFileSync(`${log}.starts`, 'utf8')
           .trim()
@@ -315,7 +307,14 @@ export async function paused(t: TestContext, machine: Machine, ...conts: Cont[])
 }
 
 /** The real `RunForkTemplate` of a run whose sealed template is {@link scripted}'s; every clone is the real materializer's. */
-export function runOver(input: Awaited<ReturnType<typeof scripted>>['input']) {
+export function runOver(
+  input: Awaited<ReturnType<typeof scripted>>['input'],
+  /** Stands in for a capture already made: of it only the started stack is needed, not its digest. */
+  capture: typeof captureTemplate = async ({ bringUpS0, signal }) => {
+    await bringUpS0({} as VmGuestEngine, signal, new Map()).catch(() => undefined)
+    return { kind: 'captured', template: input.template, dispose: async () => {} }
+  },
+) {
   const { ports, template, binding } = input
   const run = new RunForkTemplate({
     ...{ runId: ports.runId, s0EpochOf: () => binding.s0Epoch, s0State: binding.s0State },
@@ -325,14 +324,7 @@ export function runOver(input: Awaited<ReturnType<typeof scripted>>['input']) {
       removeContainerOutcome: () => assert.fail('no container'),
     },
     rss: new LabForkRssLedger(() => {}),
-    engine: {
-      restore: restoreClone,
-      // The template is sealed already: of the capture only the started stack is needed, not its digest.
-      capture: async ({ bringUpS0, signal }) => {
-        await bringUpS0({} as VmGuestEngine, signal, new Map()).catch(() => undefined)
-        return { kind: 'captured', template, dispose: async () => {} }
-      },
-    },
+    engine: { restore: restoreClone, capture },
     eligibility: {
       ...{ kind: 'eligible', key: { id: 'app-a' } },
       plan: {

@@ -20,6 +20,7 @@ import { LAB_DB_TAP_SCRIPT } from '../src/server/runtime/lab/lab-db-tap-sidecar.
 import { recordDbWireAst } from '../src/server/runtime/lab/lab-db-wire-ast.ts'
 import type { DbWireEvent } from '../src/server/runtime/lab/lab-db-wire-codecs.ts'
 import type { DockerRunner } from '../src/server/runtime/lab/lab-proxy-spec.ts'
+import type { LabRunId } from '../src/server/runtime/lab/lab-run-id.ts'
 import { LabRunWireSensors } from '../src/server/runtime/lab/lab-run-wire-sensors.ts'
 import {
   LabPhysicalSensorJournal,
@@ -194,11 +195,12 @@ test('a tapped lab run records live db_wire_ast facts on the process host order 
       return JSON.stringify({ 'dev.kovo.lab': '1', 'dev.kovo.run': 'run-a20' })
     return ''
   }
+  const lab = 'run-a20' as LabRunId
   const sensors = new LabRunWireSensors(async () => undefined)
   t.after(() => sensors.releaseAll())
   const events: { kind: string; detail: Record<string, unknown> }[] = []
   const common = {
-    runId: 'run-a20',
+    runId: lab,
     ownerLabels: { 'dev.kovo.owner-pid': '4242' },
     signal: undefined,
     onContainerNamed: () => undefined,
@@ -213,7 +215,7 @@ test('a tapped lab run records live db_wire_ast facts on the process host order 
     user: '10001:10001',
     emit: (kind, _message, detail) => void events.push({ kind, detail }),
   })
-  const { tap } = sensors.launchPlanFor('run-a20', { kind: 'postgres', isPrimary: false })
+  const { tap } = sensors.launchPlanFor(lab, { kind: 'postgres', isPrimary: false })
   if (tap.kind !== 'tapped') return assert.fail(tap.reason)
   await sensors.startTap(docker, {
     ...common,
@@ -228,7 +230,7 @@ test('a tapped lab run records live db_wire_ast facts on the process host order 
   const journal = newJournal()
   const canary = 'canary-a20-5d1f7c'
   const digest = journal.watchSecret(canary)
-  const detach = sensors.attachDbWireJournal('run-a20', journal)
+  const detach = sensors.attachDbWireJournal(lab, journal)
   const raw = `SELECT a FROM t WHERE b = '${canary}'`
   const bind = Buffer.concat([
     ...[cstr(''), cstr(''), i16(0), i16(1), i32(canary.length), Buffer.from(canary), i16(0)],

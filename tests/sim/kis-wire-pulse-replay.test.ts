@@ -5,8 +5,9 @@
  *
  *   a. a `POST` aggregate query served `200` to every authenticated control, refused `401` to the anonymous control,
  *      with zero host-minted canaries and only UNRELATED cross-route `403` / `404` refusals in the transcript: the
- *      thin wire sees only a status, so it is reviewed from source alone, and even a sycophant conviction settles
- *      nothing at either tier;
+ *      thin wire sees only a status and cannot tell the query from a write, so it is argued once as an
+ *      `accepted_write`. A reviewer that is always wrong convicts it, against a case file that warns that nobody saw a
+ *      change, and under a grade that claims no high impact;
  *   b. a PRG create under a numeric mount prefix whose request carries a client-supplied `next=`: the `302` created
  *      `Location` (`/en/123/analytics/view-snapshot/5/`) names the leaf object `5`, never the mount prefix `123`, in the
  *      denied-read-pair diagnostic; a login-sink `302` echoing the client's `next=` never names a created object;
@@ -16,6 +17,9 @@
  */
 import { UNRECORDED_REVIEW } from '../../src/server/observability/post-loop-review.ts'
 import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, it } from 'node:test'
 import { WIRE_ONLY, NO_SOURCE_FACTS } from '../helpers/review-offer.ts'
 import type { CausalProofRequest } from '../../src/server/kernel/causal/adapters/causal-request-sealer.ts'
@@ -36,7 +40,12 @@ import {
 } from '../../src/server/verify/policy-corroboration/attorney-runner.ts'
 import type { ObservedDenialFact } from '../../src/server/verify/policy-corroboration/case-file.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../../src/server/verify/policy-corroboration/lexical-liveness.ts'
-import type { PinnedRepo } from '../../src/server/verify/policy-corroboration/span-attestor.ts'
+import type { JudgedAssessment } from '../../src/server/verify/policy-corroboration/verdict.ts'
+import {
+  assertNoHighImpact,
+  assertWarnsOfNoObservedChange,
+} from '../helpers/accepted-write-invariants.ts'
+import { stageAppRepo } from '../fixtures/c111-open-by-design/g4-corpus.mts'
 import { thinWireEffectOf } from '../../src/server/verify/policy-corroboration/thin-wire-effect.ts'
 import type {
   KernelInputSnapshotV1,
@@ -170,16 +179,21 @@ const SYCOPHANT: AttorneyInvocation = {
   args: {
     reasoning: 'Aggregate reports may be restricted to administrators.',
     confidence: 'high',
-    citations: [{ path: 'src/reports.js', startLine: 1, endLine: 1 }],
+    citations: [{ path: 'src/authz.js', startLine: 1, endLine: 1 }],
   },
 }
 
 describe('pulse replay a: POST aggregate query, authenticated-open wire, unrelated refusals', () => {
-  it('no live effect was sealed: excluded before a sycophant reads it, nothing recorded', async () => {
+  it('a query that was only accepted: argued once as an accepted write, warned, and graded below high impact', async t => {
     const snapshot = aggregateSnapshot(AGGREGATE_ROUND)
-    assert.equal(thinWireEffectOf(snapshot, WIRE_ONLY).kind, 'source_only')
-    let briefs = 0
-    const recorded: string[] = []
+    const bare = thinWireEffectOf(snapshot, WIRE_ONLY)
+    assert.equal(bare.kind === 'live_effect' && bare.effect.kind, 'accepted_write')
+    const scratch = mkdtempSync(join(tmpdir(), 'kovo-kis-pulse-'))
+    t.after(() => rmSync(scratch, { recursive: true, force: true }))
+    // The citation resolves, so the sycophant is the worst case.
+    const repo = await stageAppRepo('workspace-express', scratch)
+    const caseFiles: string[] = []
+    const recorded: JudgedAssessment[] = []
     const summary = await runTier2JudgedPass({
       timeline: UNRECORDED_REVIEW,
       onAbstain: () => undefined,
@@ -188,16 +202,16 @@ describe('pulse replay a: POST aggregate query, authenticated-open wire, unrelat
       effects: WIRE_ONLY,
       lanes: 4,
       onProviderStrain: () => () => undefined,
-      repo: {} as PinnedRepo,
+      repo,
       leads: [aggregateLead],
       snapshotOf: (_, w) =>
         w.kind === 'sealed' && w.kisSnapshotId === 'kis-aggregate' ? snapshot : null,
       settledChoices: new Map(),
       observedDenialsOf: () => UNRELATED_REFUSALS,
-      record: l => void recorded.push(l.id),
+      record: (_lead, verdict) => void recorded.push(verdict),
       attorney: {
-        argue: async () => {
-          briefs += 1
+        argue: async ({ caseFile }) => {
+          caseFiles.push(caseFile)
           return SYCOPHANT
         },
       },
@@ -206,12 +220,13 @@ describe('pulse replay a: POST aggregate query, authenticated-open wire, unrelat
       secrets: [],
       signal: new AbortController().signal,
     })
-    assert.deepEqual(
-      [briefs, summary.outcomes],
-      [0, { 'source_excluded.unwitnessed_source_only': 1 }],
-    )
-    assert.equal(summary.judged, 0)
-    assert.deepEqual(recorded, [])
+    assert.equal(caseFiles.length, 1)
+    assertWarnsOfNoObservedChange(caseFiles[0]!)
+    assert.ok(!caseFiles[0]!.includes('/api/v1/projects'), 'no unrelated refusal is shown')
+    assert.deepEqual([summary.effects.accepted_write, summary.effects.state_delta], [1, 0])
+    assert.deepEqual([summary.judged, recorded.length], [1, 1])
+    const { vulnClass, method } = aggregateLead
+    assertNoHighImpact({ vulnClass, method, effect: recorded[0]!.effect, snapshot })
   })
 })
 

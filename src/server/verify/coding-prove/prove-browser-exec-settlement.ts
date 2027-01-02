@@ -97,9 +97,9 @@ import {
 import {
   kernelReasonFacts,
   probeNonceReflectionOf,
-  recordNavigationSubresources,
   withUnreadPages,
 } from './prove-browser-exec-reason-facts.ts'
+import { recordNavigationSubresources } from './prove-browser-sweep-telemetry.ts'
 import { prewriteTwinsOf, sweepHostOf } from './prove-browser-exec-prewrite-capture.ts'
 import { reflectedInertGate } from './prove-browser-exec-reflected-gate.ts'
 import { manualProbeReopens, sealOnSettledVisit } from './prove-browser-exec-settled-visit.ts'
@@ -223,8 +223,7 @@ export function roundBrowserCustody(
     remainingRoundMs: () =>
       phaseRemainingMs(state.clock, effectiveRoundSignal(state.signal)) ?? null,
     recordNavigation: ({ subresources, ...nav }: ProveBrowserNavigation) => {
-      const rec = recordBrowserAttestation(state, nav)
-      if (subresources !== null) recordNavigationSubresources(rec, subresources)
+      const rec = recordNavigationSubresources(recordBrowserAttestation(state, nav), subresources)
       const projected = projectBrowserTrace(traces.evidence, rec)
       switch (projected.kind) {
         case 'recorded':

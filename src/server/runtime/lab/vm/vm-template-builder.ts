@@ -18,7 +18,7 @@ import { RunScope } from '../../../core/fx/run-scope.ts'
 import { vmFileMigrationUri } from '../sandbox-rule-vm.ts'
 import { startLapClock } from './vm-clone-materializer.ts'
 import {
-  awaitVmExit,
+  awaitVmEnd,
   bootGuest,
   claimTemplateDir,
   claimVm,
@@ -155,7 +155,9 @@ async function capture(
         : await tryResultAsync(boot, cause => layerUnusable('no_boot', cause))
     input.signal.throwIfAborted()
     if (!booted.ok) return err(booted.error)
-    const { qmp, agent, appHostPort, topologyDigest } = booted.value
+    const { qmp, agent, appHostPort, ended, topologyDigest } = booted.value
+    /** One step of the target's, over at once when its machine ends. */
+    const alive = (): AbortSignal => AbortSignal.any([healthy(), ended])
     // The engine's streams end before the machine stops: none may be frozen into the snapshot.
     const staging = await RunScope.run(async engineScope => {
       const engine = await openGuestEngine(engineScope, {
@@ -174,7 +176,7 @@ async function capture(
       if (!onDisk.ok) return err(onDisk.error)
       const { guestImages, imageStages } = onDisk.value
       const imagesMs = clock.lap()
-      await input.bringUpS0(engine, healthy(), guestImages)
+      await input.bringUpS0(engine, alive(), guestImages)
       return ok({ bootMs, imagesMs, imageStages })
     }, input.signal)
     if (!staging.ok) return err(staging.error)
@@ -184,7 +186,7 @@ async function capture(
     const migrated = await qmp.migrateOnce(vmFileMigrationUri(files.vmstate), snapshotting)
     if (migrated.kind === 'error') throw new Error(`QMP migrate: ${migrated.reason}`)
     qmpValue('quit', await migrated.session.quit())
-    await awaitVmExit(vm, snapshotting)
+    await awaitVmEnd(booted.value, snapshotting)
     const { bootMs, imagesMs, imageStages } = staging.value
     machine = {
       ...{ topologyDigest, imageStages },

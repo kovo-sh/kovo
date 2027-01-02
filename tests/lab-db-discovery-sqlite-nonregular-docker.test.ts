@@ -61,7 +61,7 @@ const prepare = (name: string, ...script: readonly string[]): string =>
   )
 
 async function found(t: TestContext, name: string) {
-  const id = docker('inspect', '--format', '{{.Id}}', name).trim()
+  const id = docker('inspect', '--format', '{{.ID}}', name).trim()
   const read = await inspectContainerMeta(exec, id, t.signal)
   assert.ok(read.kind === 'inspected')
   return findSqlite(read.meta, exec, t.signal)

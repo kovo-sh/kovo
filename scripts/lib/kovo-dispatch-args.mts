@@ -44,6 +44,7 @@ import { PREMERGE_FLAGS } from './kovo-dispatch-preflight-review.mjs'
 import { CRITICAL_REASON_FLAG } from './kovo-dispatch-pressure.mts'
 import { expandRepoDir, isExternalRepo, REPO_FLAG } from './kovo-dispatch-repo.mts'
 import { KovoDispatchUsageError } from './kovo-dispatch-results.mjs'
+import { retiredJobKeysLine } from './kovo-dispatch-retired-job-keys.mts'
 import {
   applyDagSignoffOrigin,
   MILESTONE_ID_FLAG,
@@ -57,7 +58,6 @@ import {
 } from './kovo-dispatch-target-branch.mts'
 import { ALREADY_FIXED_AFTER_FLAG, BRANCH_PREFIX, POOL_CHOICES } from './kovo-dispatch-usage.mts'
 import { applyDispatchDrumAutoTag } from './merge-train-drum-autotag.mts'
-import { REPEAT_PATCH_FLAG_KEYS } from './repeat-patch-tripwire.mts'
 import type { ActiveDrum } from './merge-train-drum.mts'
 import type {
   DispatchDagNode,
@@ -92,7 +92,6 @@ Object.assign(SINGLE_FLAGS, {
   [ORIGIN_ROOM_FLAG]: 'originRoom',
   [MILESTONE_ID_FLAG]: 'milestoneId',
 })
-Object.assign(SINGLE_FLAGS, REPEAT_PATCH_FLAG_KEYS)
 SINGLE_FLAGS[ALREADY_FIXED_AFTER_FLAG] = 'alreadyFixedAfterSha' // ci-auto-heal: the failed run's head sha
 SINGLE_FLAGS['--prove-flip'] = 'proveFlip' // <case-id-csv>: the Proof-GT replay gate before R3-05 / enqueue
 Object.assign(SINGLE_FLAGS, {
@@ -277,6 +276,8 @@ export function parseDispatchArgs(
       UsageError: KovoDispatchUsageError,
     })
     const { path, list, waveTitle, allowDeepDagReason } = read
+    const retired = retiredJobKeysLine(list)
+    if (retired !== null) notice?.(retired)
     opts.waveTitle ||= waveTitle
     // Each job node's `job` is the `normalizeJob` result handed in here (the manifest module types only what it reads).
     const dag = parseDagManifest(list, {
@@ -309,7 +310,7 @@ export function parseDispatchArgs(
   for (const line of applyDispatchDrumAutoTag(opts.jobs, { ...lanes, active: activeDrum }))
     notice?.(line)
   for (const job of opts.jobs) jobMergeLane(job, opts) // every drum vs its enqueued lane before any node runs
-  // The one per-job validator --append also runs (agent-docs leases, repeat-patch tripwire, sign-off origin).
+  // The one per-job validator --append also runs (agent-docs leases, kernel lease flags, sign-off origin).
   validateDispatchJobs(opts.dag ?? opts.jobs.map(job => ({ job, lease: job.lease })), {
     origin: {
       kind: 'launch',
@@ -320,7 +321,6 @@ export function parseDispatchArgs(
     notice: line => notice?.(line),
     repoDir: opts.repo ?? cwd,
     externalRepo: opts.repo !== undefined && isExternalRepo(opts.repo, defaultGit),
-    env,
   })
   if (
     opts.effort !== undefined &&
