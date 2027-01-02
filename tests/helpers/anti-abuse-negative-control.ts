@@ -8,8 +8,11 @@
 import assert from 'node:assert/strict'
 import { EFFECT_POLICY_OPEN } from '../../src/server/core/ports/reject-reason-codes.ts'
 import * as kernelFacade from '../../src/server/kernel/index.ts'
-import type { AntiAbuseExchange, AntiAbuseParityInput } from '../../src/server/kernel/index.ts'
-import * as oracleModule from '../../src/server/kernel/oracles/anti-abuse-parity.ts'
+import type {
+  AntiAbuseExchange,
+  AntiAbuseParityInput,
+} from '../../src/server/verify/coding-prove/oracles/anti-abuse-parity.variant.ts'
+import * as variantModule from '../../src/server/verify/coding-prove/oracles/anti-abuse-parity.variant.ts'
 import { tokenShapeAlphabet } from '../../src/server/kernel/support/anti-abuse-readback-control.ts'
 import { settlePreparedAntiAbuse } from '../../src/server/verify/coding-prove/projector/anti-abuse-settlement.ts'
 import { testProveHostCore } from './prove-host-test-ports.ts'
@@ -100,11 +103,11 @@ export function withLivenessReplay(input: PinInput): PinInput {
 
 /**
  * The Tier-1 `anti_abuse_parity` evaluator is deleted, so no recorded round can confirm: neither the kernel facade, its
- * bound instance nor the oracle module spells it, and the host settlement leaves the sealed round `effect_policy_open`.
+ * bound instance nor the host variant spells it, and the host settlement leaves the sealed round `effect_policy_open`.
  * A trace with no valid control is never sealed (`missing_valid_control`), so only the first half applies to it.
  */
 export function assertAntiAbuseUnconfirmable(input: RoundInput, label = 'anti-abuse round'): void {
-  for (const surface of [kernelFacade, kernelFacade.createKernel(), oracleModule])
+  for (const surface of [kernelFacade, kernelFacade.createKernel(), variantModule])
     assert.equal('evaluateAntiAbuseParity' in surface, false, label)
   const control = input.validControl
   if (!control) return

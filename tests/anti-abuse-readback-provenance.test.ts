@@ -14,7 +14,7 @@ import {
   attestPrincipalValue,
   freezeObservedAuthCustodyFacts,
 } from '../src/server/core/http/auth-custody-facts.ts'
-import type { AntiAbuseParityInput } from '../src/server/kernel/index.ts'
+import type { AntiAbuseParityInput } from '../src/server/verify/coding-prove/oracles/anti-abuse-parity.variant.ts'
 import { tokenShapeAlphabet } from '../src/server/kernel/support/anti-abuse-readback-control.ts'
 import {
   assertAntiAbuseUnconfirmable,

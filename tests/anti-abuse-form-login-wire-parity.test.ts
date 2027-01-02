@@ -10,7 +10,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import type { AntiAbuseParityInput } from '../src/server/kernel/oracles/anti-abuse-parity.ts'
+import type { AntiAbuseParityInput } from '../src/server/verify/coding-prove/oracles/anti-abuse-parity.variant.ts'
 import {
   classifyKernelRejectCode,
   isKernelRefutation,

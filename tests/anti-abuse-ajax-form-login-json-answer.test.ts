@@ -8,7 +8,7 @@ import { describe, test } from 'node:test'
 import type {
   AntiAbuseExchange,
   AntiAbuseParityInput,
-} from '../src/server/kernel/oracles/anti-abuse-parity.ts'
+} from '../src/server/verify/coding-prove/oracles/anti-abuse-parity.variant.ts'
 import {
   aflCustody,
   aflInput,

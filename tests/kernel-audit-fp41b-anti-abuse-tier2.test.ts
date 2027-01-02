@@ -6,10 +6,11 @@
  * leaves every sealed round `effect_policy_open` for the Tier-2 policy review.
  */
 import assert from 'node:assert/strict'
+import { existsSync } from 'node:fs'
 import { describe, it } from 'node:test'
 import * as kernelFacade from '../src/server/kernel/index.ts'
-import type { AntiAbuseExchange } from '../src/server/kernel/index.ts'
-import * as oracleModule from '../src/server/kernel/oracles/anti-abuse-parity.ts'
+import type { AntiAbuseExchange } from '../src/server/verify/coding-prove/oracles/anti-abuse-parity.variant.ts'
+import * as variantModule from '../src/server/verify/coding-prove/oracles/anti-abuse-parity.variant.ts'
 import {
   ANTI_ABUSE_PARITY_ORACLE,
   settlePreparedAntiAbuse,
@@ -17,6 +18,7 @@ import {
 import { rejectedSettlement } from '../src/server/verify/coding-prove/prove-terminal-evidence.ts'
 import { testProveHostCore } from './helpers/prove-host-test-ports.ts'
 
+const KERNEL_ORACLE = new URL('../src/server/kernel/oracles/anti-abuse-parity.ts', import.meta.url)
 const LOGIN = '/api/session'
 const arm = (i: number, status: number, password: string): AntiAbuseExchange => ({
   exchangeId: `fp41b-${i}`,
@@ -45,9 +47,9 @@ const settleBurst = (guesses: number) => {
 
 describe('FP-41b: anti_abuse_parity is unconfirmable on Tier 1 (@kernel)', () => {
   it('no kernel surface spells the evaluator, not even as a stub', () => {
-    for (const surface of [kernelFacade.createKernel(), kernelFacade, oracleModule])
+    for (const surface of [kernelFacade.createKernel(), kernelFacade, variantModule])
       assert.equal('evaluateAntiAbuseParity' in surface, false)
-    assert.deepEqual(Object.keys(oracleModule), ['burstAnswerOf'])
+    assert.equal(existsSync(KERNEL_ORACLE), false)
   })
 
   it('a sealed round of any length is left open for the policy review', () => {

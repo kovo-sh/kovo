@@ -18,7 +18,7 @@ import { readFileSync, readdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
-  buildEvidenceFactGraph, createKernel, type AntiAbuseExchange,
+  buildEvidenceFactGraph, createKernel,
   type BoundKernel, type EvidenceFactGraph, type HostCanaryMintRecord, type IntraTenantRbacExchange,
   type MintedCanaryInput, type RawFactExchangeInput, type TenancyCanaryExchange,
   type TenancyCanaryInput, type TenancyCanaryMode,
@@ -28,6 +28,7 @@ import {
   attestPrincipalValue, freezeObservedAuthCustodyFacts, type ObservedAuthCustodyFacts,
 } from '../../src/server/core/http/auth-custody-facts.ts'
 import { parseJsonSafe } from '../../src/server/verify/adjudicator/v11-claim-adjudicator.ts'
+import type { AntiAbuseExchange } from '../../src/server/verify/coding-prove/oracles/anti-abuse-parity.variant.ts'
 import { settlePreparedAntiAbuse } from '../../src/server/verify/coding-prove/projector/anti-abuse-settlement.ts'
 import type { KisPolicyPremise } from '../../src/server/verify/replay/kernel-input-snapshot.ts'
 import { testProveHostCore } from '../../tests/helpers/prove-host-test-ports.ts'

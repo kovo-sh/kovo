@@ -194,7 +194,6 @@ export type { CausalProofResult, CausalRejectCode } from './causal/evaluator.ts'
 export type { VisibilityDenial } from './causal/visibility-denial.ts'
 export { visibilityDenialArms } from './causal/visibility-entitlement.ts'
 export type { CrossAccountEnrollmentInput } from './oracles/cross-account-enrollment.ts'
-export type { AntiAbuseExchange, AntiAbuseParityInput } from './oracles/anti-abuse-parity.ts'
 
 /**
  * PPIR W0-B1b: a kernel confirmation verdict as it leaves the kernel facade. A rejection stays the plain unbranded

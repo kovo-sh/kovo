@@ -22,7 +22,6 @@ const REFUTED = {
   non_auth_failure_in_burst: 'attempt_defect',
   principal_not_fixed: 'attempt_defect',
   ratelimit_remaining_decay: 'target_safe',
-  retry_after_present: 'attempt_defect',
   server_error_in_burst: 'attempt_defect',
   tarpit_backoff_detected: 'target_safe',
 } as const satisfies Record<string, RefutedReading>

@@ -13,7 +13,7 @@ import {
   attestPrincipalValue,
   freezeObservedAuthCustodyFacts,
 } from '../src/server/core/http/auth-custody-facts.ts'
-import type { AntiAbuseParityInput } from '../src/server/kernel/index.ts'
+import type { AntiAbuseParityInput } from '../src/server/verify/coding-prove/oracles/anti-abuse-parity.variant.ts'
 import { assertAntiAbuseUnconfirmable } from './helpers/anti-abuse-negative-control.ts'
 
 const CASE = JSON.parse(

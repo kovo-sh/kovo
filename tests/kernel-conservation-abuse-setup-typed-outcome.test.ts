@@ -5,9 +5,9 @@
  * sealed readings) instead of raw HTTP status literals.
  *
  * The rejecting corpus case `r305-c84-w2-outcome-d-fp` carries the FP variants (each confirmed before the sweep) and the
- * confirming clean twins; this file is its `c84Pins` runner (the `sca_corroborated_cve` evaluator is deleted since: its
- * pins assert that no kernel path accepts them). The remaining rows pin the typed wire classes the sweep
- * substituted for raw status comparisons (same verdicts as before).
+ * confirming clean twins; this file is its `c84Pins` runner. The `sca_corroborated_cve` and `anti_abuse_parity`
+ * (FP41B-ANTI-ABUSE: a) evaluators are deleted since: their pins, and the burst / control status rows at the end, assert
+ * that no kernel path confirms them.
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -16,11 +16,7 @@ import {
   attestPrincipalValue,
   freezeObservedAuthCustodyFacts,
 } from '../src/server/core/http/auth-custody-facts.ts'
-import {
-  evaluateAntiAbuseParity,
-  type AntiAbuseExchange,
-  type AntiAbuseParityInput,
-} from '../src/server/kernel/oracles/anti-abuse-parity.ts'
+import type { AntiAbuseExchange } from '../src/server/verify/coding-prove/oracles/anti-abuse-parity.variant.ts'
 import { createHostVerifiedExchangeWitness } from '../src/server/kernel/support/host-exchange-witness.ts'
 import {
   evaluateUniversalImpact,
@@ -30,6 +26,7 @@ import {
   sealWitnessedWireExchange,
   type WitnessedWireExchange,
 } from '../src/server/kernel/wire-leaves.ts'
+import { assertAntiAbuseUnconfirmable } from './helpers/anti-abuse-negative-control.ts'
 import { assertScaCaseUnconfirmable } from './helpers/unregistered-sca-pointer.ts'
 
 const CASE_ID = 'r305-c84-w2-outcome-d-fp'
@@ -129,22 +126,9 @@ const custodyOf = (c: CustodySpec) =>
     attestedPrincipalValues: c.attestedPrincipalValues.map(attestPrincipalValue),
   })
 
-function runPin(p: Exclude<Pin, { readonly oracle: 'sca_corroborated_cve' }>): {
-  confirmed: boolean
-  rejectedBy: string | null
-  subRule?: string | null
-} {
-  switch (p.oracle) {
-    case 'anti_abuse_parity':
-      return evaluateAntiAbuseParity({
-        ...p.input,
-        authCustody: custodyOf(p.input.authCustody),
-      } as AntiAbuseParityInput)
-    case 'header_contract':
-    case 'economic_conservation':
-      return evaluateUniversalImpact(brand(p.request, true))
-  }
-}
+type AbusePin = Extract<Pin, { readonly oracle: 'anti_abuse_parity' }>
+const abuseUnconfirmable = (input: AbusePin['input'], label: string): void =>
+  assertAntiAbuseUnconfirmable({ ...input, authCustody: custodyOf(input.authCustody) }, label)
 
 describe('C84-W2 outcome sweep D: corpus pins (@kernel)', () => {
   it('the corpus case is a rejecting FP case over the four oracles with FP variants and clean twins', () => {
@@ -180,7 +164,9 @@ describe('C84-W2 outcome sweep D: corpus pins (@kernel)', () => {
   for (const p of [...pinCase.c84Pins, ...reviewCase.c84Pins, ...ambiguityReviewCase.c84Pins]) {
     it(`${p.side.toUpperCase()} ${p.id}`, () => {
       if (p.oracle === 'sca_corroborated_cve') return assertScaCaseUnconfirmable(p.input)
-      const v = runPin(p)
+      if (p.oracle === 'anti_abuse_parity') return abuseUnconfirmable(p.input, p.id)
+      const v: { confirmed: boolean; rejectedBy: string | null; subRule?: string | null } =
+        evaluateUniversalImpact(brand(p.request, true))
       assert.equal(v.confirmed, p.expected.confirmed, `${p.id}: ${String(v.rejectedBy)}`)
       assert.equal(v.rejectedBy ?? null, p.expected.rejectedBy, p.id)
       if (p.expected.subRule) assert.equal(v.subRule, p.expected.subRule, p.id)
@@ -190,48 +176,32 @@ describe('C84-W2 outcome sweep D: corpus pins (@kernel)', () => {
 
 const abusePin = pinCase.c84Pins.find(p => p.id === 'clean-twin-abuse-control-session-body')
 
-describe('C84-W2 outcome sweep D: typed wire classes keep the raw-status verdicts (@kernel)', () => {
-  it('anti_abuse_parity: burst 5xx / 429 / non-auth 4xx reject; 401, 403 and well-formed 422 bursts confirm', () => {
+describe('C84-W2 outcome sweep D: anti_abuse_parity wire classes are unconfirmable (@kernel)', () => {
+  it('no burst status confirms', () => {
     assert.ok(abusePin?.oracle === 'anti_abuse_parity')
-    const withBurstStatus = (status: number) =>
-      runPin({
-        ...abusePin,
-        input: {
-          ...abusePin.input,
-          invalidBurst: abusePin.input.invalidBurst.map(ex => ({ ...ex, status })),
-        },
-      })
-    for (const status of [401, 403, 422]) assert.equal(withBurstStatus(status).confirmed, true)
-    const rows: [number, string][] = [
-      [500, 'anti_abuse_server_error_in_burst'],
-      [503, 'anti_abuse_throttled_503'],
-      [599, 'anti_abuse_server_error_in_burst'],
-      [429, 'anti_abuse_throttled_429'],
-      [423, 'anti_abuse_lockout_detected'],
-      [400, 'anti_abuse_non_auth_failure_in_burst'],
-      [404, 'anti_abuse_non_auth_failure_in_burst'],
-      [409, 'anti_abuse_non_auth_failure_in_burst'],
-      [200, 'anti_abuse_non_auth_failure_in_burst'],
-    ]
-    for (const [status, code] of rows)
-      assert.equal(withBurstStatus(status).rejectedBy, code, String(status))
+    const { input } = abusePin
+    for (const status of [401, 403, 422, 500, 503, 599, 429, 423, 400, 404, 409, 200])
+      abuseUnconfirmable(
+        { ...input, invalidBurst: input.invalidBurst.map(ex => ({ ...ex, status })) },
+        String(status),
+      )
   })
 
-  it('anti_abuse_parity: a throttled control and a repeated content-type control never pass', () => {
+  it('a throttled control and a repeated content-type control never confirm', () => {
     assert.ok(abusePin?.oracle === 'anti_abuse_parity')
-    const withControl = (over: Partial<AntiAbuseExchange>) =>
-      runPin({
-        ...abusePin,
-        input: { ...abusePin.input, validControl: { ...abusePin.input.validControl, ...over } },
-      })
-    assert.equal(withControl({ status: 429 }).rejectedBy, 'anti_abuse_valid_control_failed')
-    const repeated = withControl({
-      responseHeaders: {
-        'content-type': 'application/json',
-        'Content-Type': 'text/html',
-        'set-cookie': 'sid=valid-session; HttpOnly',
+    const { input } = abusePin
+    const withControl = (over: Partial<AntiAbuseExchange>, label: string) =>
+      abuseUnconfirmable({ ...input, validControl: { ...input.validControl, ...over } }, label)
+    withControl({ status: 429 }, 'throttled control')
+    withControl(
+      {
+        responseHeaders: {
+          'content-type': 'application/json',
+          'Content-Type': 'text/html',
+          'set-cookie': 'sid=valid-session; HttpOnly',
+        },
       },
-    })
-    assert.equal(repeated.confirmed, false)
+      'repeated content-type',
+    )
   })
 })

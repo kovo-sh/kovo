@@ -5,7 +5,10 @@
  */
 import { EFFECT_POLICY_OPEN } from '../../../core/ports/reject-reason-codes.ts'
 import { normalizePathTemplate } from '../../../core/url/path-shape.ts'
-import type { AntiAbuseExchange, AntiAbuseParityInput } from '../../../kernel/index.ts'
+import type {
+  AntiAbuseExchange,
+  AntiAbuseParityInput,
+} from '../oracles/anti-abuse-parity.variant.ts'
 import type { RoundExecutionResult } from '../prove-round-state.ts'
 import { rejectedSettlement } from '../prove-terminal-evidence.ts'
 import type { JudgePort } from './kernel-kis-judge.ts'
