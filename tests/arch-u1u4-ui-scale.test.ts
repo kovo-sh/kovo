@@ -16,6 +16,7 @@ import {
 } from '../src/server/app/rpc/run-projection.ts'
 import { computeServerScopeRanking } from '../src/server/app/rpc/scope-ranking.ts'
 import type { Detail, RunEvent } from '../src/components/run/model.ts'
+import { hideSecrets } from '../src/server/core/redact/hidden-text.ts'
 import * as tables from '../src/server/storage/schema.ts'
 import { Store } from '../src/server/store.ts'
 
@@ -228,7 +229,8 @@ test('U1: buildBoundedRunProjection caps inline slices with exact totals and que
   }
   const runRow = db.run(run.id)
   for (let i = 0; i < 18; i += 1) {
-    db.message(run.id, runRow.coordinatorId, 'coordinator', `Coordinator update ${i + 1}`)
+    const update = hideSecrets(`Coordinator update ${i + 1}`, [])
+    db.message(run.id, runRow.coordinatorId, 'coordinator', update, `question-${i + 1}`)
   }
   for (let i = 0; i < 16; i += 1) {
     db.addFact(runRow, worker, {

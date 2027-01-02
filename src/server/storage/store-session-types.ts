@@ -11,6 +11,7 @@ import type { DeclarativeReplaySpec } from '../../replay-spec.ts'
 import type { FindingProvenance, FindingVerificationClass } from '../../report-summary.ts'
 import type { RunEventDto } from '../../shared/run-events.ts'
 import type { Result } from '../core/fx/result.ts'
+import type { HiddenText } from '../core/redact/hidden-text.ts'
 import type { NamedSecret } from '../redact.ts'
 import type { FilesToRemove } from './store-files-to-remove.ts'
 import type { DbContext, DbWriteOptions } from './db-context.ts'
@@ -396,6 +397,19 @@ export interface PendingExchangeWrite {
 
 export type StoreDb = ReturnType<typeof drizzle>
 
+/** An answer of the model is stored only with its secrets hidden. What the operator typed is stored as typed. */
+export type MessageArgs =
+  | [runId: string, threadId: string, role: 'coordinator', content: HiddenText, replyTo: string]
+  | [
+      runId: string,
+      threadId: string,
+      role: 'operator' | 'worker' | 'kovo',
+      content: string,
+      replyTo?: string | undefined,
+      evidenceIds?: string[] | undefined,
+      secrets?: readonly NamedSecret[] | undefined,
+    ]
+
 /**
  * Shared persistence session passed to every domain repository (`ProjectsRepository`,
  * `RunsRepository`, `FindingsRepository`). Owns SQLite transaction nesting, queued exchange
@@ -460,15 +474,7 @@ export interface DbSession {
   unstoredEvents(runId: string): number
   /** The run was deleted: nobody asks for its count again. */
   forgetUnstoredEvents(runId: string): void
-  message(
-    runId: string,
-    threadId: string,
-    role: typeof tables.messages.$inferSelect.role,
-    content: string,
-    replyTo?: string,
-    evidenceIds?: string[],
-    secrets?: readonly NamedSecret[],
-  ): string
+  message(...args: MessageArgs): string
   onRunEvent(runId: string, fn: (event: RunEventDto) => void): () => void
   onWake(fn: () => void): () => void
   emitWake(): void

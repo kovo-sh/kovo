@@ -1,0 +1,23 @@
+/**
+ * Text in which the secrets of a run were hidden. Only this file makes it, so a function that asks for `HiddenText` cannot
+ * be given a text nobody hid anything in. Two of them joined with `+` are plain text again: use the template.
+ */
+import { type NamedSecret, redact } from '../../redact.ts'
+
+declare const hiddenTextTag: unique symbol
+
+export type HiddenText = string & { readonly [hiddenTextTag]: true }
+
+/** The list is required: who has no secret to name says so with `[]`. */
+export const hideSecrets = (text: string, secrets: readonly NamedSecret[]): HiddenText =>
+  redact(text, secrets) as HiddenText
+
+/** A sentence: fixed words around texts that were hidden already. */
+export const hiddenText = (
+  words: TemplateStringsArray,
+  ...values: readonly (HiddenText | number)[]
+): HiddenText => String.raw({ raw: words }, ...values) as HiddenText
+
+/** The first `max` characters. */
+export const clipHidden = (text: HiddenText, max: number): HiddenText =>
+  text.slice(0, max) as HiddenText
