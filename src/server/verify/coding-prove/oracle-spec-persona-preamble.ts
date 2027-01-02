@@ -32,10 +32,11 @@ if (!a || !b) throw new Error('needs two authenticated personas in distinct tena
       // an earlier guard, so a lowest-tier probe never exercises the outranking-role check.
       return `// a outranks b in ONE tenant by declared role rank (p.rank), never kovo.personas order.
 // b = the tier directly below a (highest rank under it), never the lowest-ranked persona.
+const rank = p => p.rank ?? -1
 const ranked = kovo.personas.filter(p => p.authenticated && p.tenant !== null && p.rank !== null)
-  .sort((x, y) => y.rank - x.rank)
-const a = ranked.find(p => ranked.some(q => q.tenant === p.tenant && q.rank < p.rank))
-const b = ranked.find(q => q.tenant === a?.tenant && q.rank < a.rank)
+  .sort((x, y) => rank(y) - rank(x))
+const a = ranked.find(p => ranked.some(q => q.tenant === p.tenant && rank(q) < rank(p)))
+const b = ranked.find(q => q.tenant === a?.tenant && rank(q) < rank(a))
 if (!a || !b) throw new Error('needs two same-tenant personas with distinct declared role ranks (kovo.personas[i].rank)')
 `
     case 'same_tenant_principals':

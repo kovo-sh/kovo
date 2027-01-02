@@ -26,14 +26,14 @@ export function personaIdDeclaration(binding: KovoPersonaBinding): string {
   switch (binding.kind) {
     case 'unbound':
       return [
-        "/** A persona id (`kovo.personas[i].id`) or `'anonymous'`; it is ALWAYS the 1st argument, before the url. */",
+        "/** A persona id (`kovo.personas[i].id`) or `'anonymous'`, as `kovo.user(id)` takes it. */",
         'type KovoPersonaId = string',
       ].join('\n')
     case 'run':
       return [
         "/** This run's persona ids (`kovo.personas[i].id`; the same list is `/kovo-shared/personas.json`). */",
         `type KovoRosterPersonaId = ${unionOf([...binding.ids].sort())}`,
-        '/** A persona id, ALWAYS the 1st argument, before the url; a `loginAs` result registers its own id. */',
+        '/** A persona id, as `kovo.user(id)` takes it; a `loginAs` result registers its own id. */',
         `type KovoPersonaId = KovoRosterPersonaId | ${unionOf(ANONYMOUS_IDS)}`,
         `  | \`\${KovoRosterPersonaId}#g\${number}\` | \`${AUTH_HANDSHAKE_PERSONA_PREFIX}\${string}\``,
         "/** `kovo.users.<id>`: this run's personas by id, where no `kovo.users` member or built-in name takes the id. */",
