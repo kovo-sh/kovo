@@ -3,7 +3,7 @@
  * `tests/reject-lattice-misuse-totality.test.ts` (the classification and real prove-host pins stay runtime tests
  * there): every `reasonCode` a `ProveSandboxApiMisuseError` can carry across `src/` + `worker/` (literal 3rd argument,
  * a resolved const, a forwarding wrapper's call sites and default, a typed subclass's `super(..)`, or a
- * `ProveHttpBodyError` pass-through) is a member of the typed `ProveSandboxMisuseCode` union, every member has a live
+ * `BodyNotBuilt` pass-through) is a member of the typed `ProveSandboxMisuseCode` union, every member has a live
  * producer, and no producer argument is unresolvable.
  */
 import { posix } from 'node:path'
@@ -27,7 +27,7 @@ function sourceFiles(ctx: RepoInvariantContext): Parsed[] {
     for (const path of ctx.files(root)) {
       if (!/\.m?ts$/.test(path) || path.endsWith('.d.ts')) continue
       const text = ctx.read(path)
-      if (text.includes('ProveSandboxApiMisuseError') || text.includes('ProveHttpBodyError'))
+      if (text.includes('ProveSandboxApiMisuseError') || text.includes('bodyNotBuilt('))
         out.push({ path, sf: ctx.sourceFile(path) })
     }
   return out
@@ -132,18 +132,24 @@ function producerCodes(ctx: RepoInvariantContext): { codes: Set<string>; unresol
         extendsMisuseError(n)
       )
         resolve(path, sf, n.arguments[2])
+      if (
+        ts.isCallExpression(n) &&
+        ts.isIdentifier(n.expression) &&
+        n.expression.text === 'bodyNotBuilt' &&
+        n.arguments[0]
+      )
+        resolve(path, sf, n.arguments[0])
       if (ts.isNewExpression(n) && ts.isIdentifier(n.expression)) {
         const args = n.arguments ?? []
-        if (n.expression.text === 'ProveHttpBodyError' && args[0]) resolve(path, sf, args[0])
         if (n.expression.text === 'ProveSandboxApiMisuseError') {
           const arg = args[2]
           if (!arg) codes.add('sandbox_api_misuse')
           else if (
             ts.isPropertyAccessExpression(arg) &&
             arg.name.text === 'reasonCode' &&
-            sf.text.includes('instanceof ProveHttpBodyError')
+            sf.text.includes('BodyNotBuilt')
           ) {
-            // A `ProveHttpBodyError` pass-through: its codes are collected from that class's constructions.
+            // A `BodyNotBuilt` pass-through: its codes are collected from the calls of `bodyNotBuilt`.
           } else if (ts.isIdentifier(arg)) {
             const fn = enclosingFunction(n)
             const index = fn?.parameters.findIndex(

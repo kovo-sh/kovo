@@ -51,6 +51,7 @@ import {
   rejectedAs,
   ROTATE,
 } from './helpers/review-lead-premise-fixture.ts'
+import { sourceDirOf } from './helpers/source-repo.ts'
 
 const DONE: LiveRunSessionClose = {
   workerStatus: 'complete',
@@ -216,18 +217,23 @@ describe('1. a review runs while the scan does', () => {
     const s = await closeScan(t)
     const { bodies, profile } = await modelServer(t, [submits(ACQUITS)])
     const graph = s.compose('ahead', undefined, { ...EDGES, profiles: [profile] })
-    await runRunSession(graph, s.storage.run(s.runId), {
-      kind: 'llm',
-      worker: { title: 'scan', objective: 'scan' },
-      prepare: (_graph, run) => run,
-      drive: async session => {
-        s.seal(stripped())
-        await until('the model is asked', () => bodies.length === 1)
-        assert.equal(session.closed, false)
-        await until('the reply is in', () => eventsOf(s, 'timeline.post_loop_review').length > 2)
-        session.close(DONE)
+    await runRunSession(
+      graph,
+      s.storage.run(s.runId),
+      {
+        kind: 'llm',
+        worker: { title: 'scan', objective: 'scan' },
+        prepare: (_graph, run) => run,
+        drive: async session => {
+          s.seal(stripped())
+          await until('the model is asked', () => bodies.length === 1)
+          assert.equal(session.closed, false)
+          await until('the reply is in', () => eventsOf(s, 'timeline.post_loop_review').length > 2)
+          session.close(DONE)
+        },
       },
-    })
+      sourceDirOf(s.storage, s.runId),
+    )
     assert.equal(bodies.length, 1, 'the close reuses the answer')
     assert.deepEqual(reasonsOf(s), ['label_intentionally_open'])
     assert.equal(s.storage.run(s.runId).status, 'complete')

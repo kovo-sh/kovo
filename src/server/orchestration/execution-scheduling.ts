@@ -3,7 +3,7 @@
  */
 import type { ExecutionContext } from './execution-contract.ts'
 import { evictCapabilityVault, trackMaintenance } from './execution-run-lifecycle.ts'
-import { approvedOriginsSet, authorize } from './execution-grants.ts'
+import { authorize } from './execution-grants.ts'
 import { assessmentAssignments, type Assignment, type Run } from '../store.ts'
 import { recordVerificationOrRetestFailure } from '../run-actor.ts'
 import {
@@ -138,8 +138,12 @@ function retireStoredReplays(
   return replays.length > 0
 }
 
-export function driveVerification(ctx: ExecutionContext, run: Run): void {
-  const approvedOrigins = approvedOriginsSet(run)
+/** `approvedOrigins`: what `runTargetsOf` answered. No worker is started at any other address. */
+export function driveVerification(
+  ctx: ExecutionContext,
+  run: Run,
+  approvedOrigins: ReadonlySet<string>,
+): void {
   const workers = ctx.storage.workerList(run.id)
   const maxConc = Math.max(
     1,

@@ -28,6 +28,7 @@ import { ORACLE_SPEC_REGISTRY } from '../src/server/verify/coding-prove/oracle-s
 import { withEnv } from './helpers/with-env.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { placeRun } from './helpers/place-run.ts'
+import { sourceDirOf } from './helpers/source-repo.ts'
 
 const { createLabCa } = await import('../packages/cli/src/lab-ca.mjs' as string)
 
@@ -83,33 +84,38 @@ async function promptsOf(
     storage.run(runId),
   )
   const prompts: string[] = []
-  await runRunSession(graph, storage.run(runId), {
-    kind: 'null',
-    worker: { title: 'run facts', objective: 'render the prompts of the run' },
-    prepare: (_graph, run) => run,
-    drive: async session => {
-      const seam = buildV9LiveSeam(session, { kind: 'disabled_no_llm' })
-      const facts = seamHostFactsOf(seam, target)
-      during()
-      for (const kind of ['root', 'root_solo', 'child_prover'] as const)
-        prompts.push(
-          buildWorkerSystemPrompt(
-            {
-              ...facts,
-              allowedOrigins: [target, ...others],
-              personas: [],
-              kernel: { listOracles: () => ORACLE_SPEC_REGISTRY.map(s => s.canonicalName) },
-              telemetry: { recordCounter: () => {} },
-            },
-            target,
-            kind,
-          ),
-        )
-      seam.onComplete?.({
-        ...{ turnsExecuted: 0, assets: [], stopReason: 'finished' },
-      } as never)
+  await runRunSession(
+    graph,
+    storage.run(runId),
+    {
+      kind: 'null',
+      worker: { title: 'run facts', objective: 'render the prompts of the run' },
+      prepare: (_graph, run) => run,
+      drive: async session => {
+        const seam = buildV9LiveSeam(session, { kind: 'disabled_no_llm' })
+        const facts = seamHostFactsOf(seam, target)
+        during()
+        for (const kind of ['root', 'root_solo', 'child_prover'] as const)
+          prompts.push(
+            buildWorkerSystemPrompt(
+              {
+                ...facts,
+                allowedOrigins: [target, ...others],
+                personas: [],
+                kernel: { listOracles: () => ORACLE_SPEC_REGISTRY.map(s => s.canonicalName) },
+                telemetry: { recordCounter: () => {} },
+              },
+              target,
+              kind,
+            ),
+          )
+        seam.onComplete?.({
+          ...{ turnsExecuted: 0, assets: [], stopReason: 'finished' },
+        } as never)
+      },
     },
-  })
+    sourceDirOf(storage, runId),
+  )
   disposeRunScope(runId)
   return prompts
 }

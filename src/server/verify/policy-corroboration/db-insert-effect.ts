@@ -16,6 +16,7 @@
  * Pure over the sealed facts.
  */
 import { createHash } from 'node:crypto'
+import { assertNever } from '../../../shared/run-status.ts'
 import type { SealedDbEffectFact } from '../../core/ports/sealed-effect-witness.ts'
 import type { DbMutatedRow, HostDbRowSnapshotFact } from '../../host-db-snapshot-log.ts'
 import { quiescedOver } from '../../kernel/causal/db-row-diff-run-vetoes.ts'
@@ -34,8 +35,13 @@ import { bracketMutationsOf, changedTablesOf } from '../../runtime/lab/lab-db-mu
 import { mayHaveLandedWrite } from '../coding-prove/support/wire-reading.ts'
 import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
 import { isCredentialFree } from './credential-free.ts'
-import { stateLeavesOf } from './readback-delta.ts'
-import { isAnonymousKisFact, outcomeExchangeOf, pathAndQueryOf } from './wire-facts.ts'
+import {
+  isAnonymousKisFact,
+  outcomeExchangeOf,
+  pathAndQueryOf,
+  responseLeavesOf,
+  stateLeavesOf,
+} from './wire-facts.ts'
 
 const sha256 = (text: string): string => createHash('sha256').update(text, 'utf8').digest('hex')
 
@@ -168,10 +174,36 @@ function probeRowsOf({ warm0, warm1, s0, s1, s2, s3, s4 }: InsertReads): readonl
   return durable.filter(({ table }) => created.has(table) && !noisy.has(table))
 }
 
-/** Whether a whole answer shows `id`; `null`: the answer cannot be read, so it says nothing either way. */
-function shows(f: KisFact, id: string): boolean | null {
-  const leaves = stateLeavesOf(f)
-  return leaves === null ? null : leaves.some(([, value]) => carriesToken(String(value), id))
+/** Whether the state an owner was served holds `id`. `neither`: it was shown no state, so nothing says. */
+function ownerSees(f: KisFact, id: string): 'held' | 'missing' | 'neither' {
+  const shown = stateLeavesOf(f)
+  if (shown.kind !== 'state') return 'neither'
+  return shown.leaves.some(([, v]) => carriesToken(String(v), id)) ? 'held' : 'missing'
+}
+
+/** An error that carries `id` among its words. */
+function errorNames(f: KisFact, id: string): boolean {
+  const words = responseLeavesOf(f)
+  return (
+    (words.kind === 'json' || words.kind === 'markup') &&
+    [...words.leaves.values()].some(v => carriesToken(v, id))
+  )
+}
+
+/** Whether the stranger's answer `f` may have shown the row `id` the probe made. */
+function mayShowStranger(f: KisFact, id: string, probe: KisFact): boolean {
+  const shown = stateLeavesOf(f)
+  switch (shown.kind) {
+    case 'state':
+      return shown.leaves.some(([, v]) => carriesToken(String(v), id))
+    case 'no_state':
+      return errorNames(f, id)
+    case 'unread':
+      // It hides nothing only when it surely ended before the probe made the row.
+      return !inOrder([f, probe])
+    default:
+      return assertNever(shown, 'StateReading')
+  }
 }
 
 /** The owner's page gained this very row: an id of its own that no earlier read held and no stranger is shown. */
@@ -185,16 +217,14 @@ function isOwnersNewRow(
   const strangers = snapshot.facts.filter(
     f => f.exchangeId !== probe.exchangeId && isAnonymousKisFact(snapshot, f) && isServed(f),
   )
-  // An unreadable answer hides nothing only when it surely ended before the probe made the row.
-  const mayShow = (f: KisFact, id: string): boolean => shows(f, id) ?? !inOrder([f, probe])
   return row.changedCells.some(({ after }) => {
     if (after.kind !== 'text' || !isValidBaselineObjectId(after.spelling)) return false
     const id = after.spelling
     return (
-      shows(ownerAfter, id) === true &&
-      shows(ownerBefore, id) === false &&
+      ownerSees(ownerAfter, id) === 'held' &&
+      ownerSees(ownerBefore, id) === 'missing' &&
       !held.some(text => carriesToken(text, id)) &&
-      !strangers.some(f => mayShow(f, id))
+      !strangers.some(f => mayShowStranger(f, id, probe))
     )
   })
 }

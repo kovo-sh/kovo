@@ -17,6 +17,7 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { after, describe, it } from 'node:test'
+import { valueOf } from './helpers/result-arms.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
 import {
@@ -206,7 +207,7 @@ describe('C93 W0-D anonymous replay body', () => {
       ],
     }
     const blank = (t: string) => t.split('SECRET').join('')
-    const out = anonReplayBodyOf(wire, 'transcript text', blank, n => counters.push(n))
+    const out = valueOf(anonReplayBodyOf(wire, 'transcript text', blank, n => counters.push(n)))
     assert.equal(out.body, undefined, 'never the text transcript')
     assert.equal(out.multipartParts?.length, 2)
     assert.equal(out.multipartParts?.[0]?.value, 'keep-VICTIM secret-')
@@ -214,10 +215,9 @@ describe('C93 W0-D anonymous replay body', () => {
     assert.equal(out.multipartParts?.[1]?.filename, 'a.png')
     assert.deepEqual(counters, ['coding_prove.anon_control.wire_body_preserved'])
     // A text body stays a (blanked) text body.
-    assert.deepEqual(
-      anonReplayBodyOf(undefined, 'a SECRET b', blank, () => {}),
-      { body: 'a  b' },
-    )
+    assert.deepEqual(valueOf(anonReplayBodyOf(undefined, 'a SECRET b', blank, () => {})), {
+      body: 'a  b',
+    })
   })
 })
 

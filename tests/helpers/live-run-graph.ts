@@ -15,10 +15,16 @@ import {
   createNullTurnSource,
 } from '../../src/server/orchestration/run-session-turn-sources.ts'
 import type { Run } from '../../src/server/store.ts'
+import { sourceDirOf } from './source-repo.ts'
 
 /** The agentic (`LlmTurnSource`) session for `run` over a freshly composed `RunGraph`. */
 export function openLiveTestSession(deps: RunComposeDeps, run: Run): RunSession {
-  return openRunSession(composeRun(deps, run), run, createLlmTurnSource())
+  return openRunSession(
+    composeRun(deps, run),
+    run,
+    createLlmTurnSource(),
+    sourceDirOf(deps.storage, run.id),
+  )
 }
 
 /** The live Option 7 seam for `run` (replaces the retired `buildV9LiveSeam(host, run)` two-argument form). */
@@ -28,5 +34,10 @@ export function buildLiveTestSeam(deps: RunComposeDeps, run: Run): V9Option7Exec
 
 /** The `--no-llm` (`NullTurnSource`) run over a freshly composed `RunGraph` (replaces `runV10MatrixSweepNoLlm`). */
 export function runNullTestSession(deps: RunComposeDeps, run: Run) {
-  return runRunSession(composeRun(deps, run), run, createNullTurnSource())
+  return runRunSession(
+    composeRun(deps, run),
+    run,
+    createNullTurnSource(),
+    sourceDirOf(deps.storage, run.id),
+  )
 }

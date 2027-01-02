@@ -17,6 +17,7 @@ import { tokenShapeAlphabet } from '../../kernel/support/anti-abuse-readback-con
 import {
   type CookieSwapFailure,
   replayExchangeWithHostCookieSwap,
+  type ReplayFailure,
   replayRequestOf,
   sendOnHostJar,
 } from './prove-control-replay.ts'
@@ -24,13 +25,12 @@ import { assertNever } from '../../run-status.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundState } from './prove-round-state.ts'
-import type { NoAnswer } from './prove-transport-error.ts'
 
 /** The round's recording replay of one exchange with literal `[from, to]` swaps (`sendReplay`). */
 export type ReadbackReplay = (
   src: RecordedProveExchange,
   swaps: readonly (readonly [string, string])[],
-) => Promise<Result<RecordedProveExchange, NoAnswer>>
+) => Promise<Result<RecordedProveExchange, ReplayFailure>>
 
 /** A fresh token of `token`'s shape: every shaped char redrawn from its alphabet (never itself), others verbatim. */
 export function foreignTokenLike(token: string): string {
@@ -142,11 +142,12 @@ async function bracketAfter(
 }
 
 /** What a failed arm is counted as: the wire gave no answer, or the host could not build the send. */
-function armFailureCauseOf(failure: CookieSwapFailure): 'transport' | 'error' {
+function armFailureCauseOf(failure: CookieSwapFailure | ReplayFailure): 'transport' | 'error' {
   switch (failure.kind) {
     case 'no_answer':
       return 'transport'
     case 'source_unrecorded':
+    case 'body_not_built':
       return 'error'
     default:
       return assertNever(failure, 'CookieSwapFailure')
@@ -156,7 +157,7 @@ function armFailureCauseOf(failure: CookieSwapFailure): 'transport' | 'error' {
 /** Sends one bracket arm: its recorded exchange, or the counted send failure. */
 async function sendArm(
   arm: 'negative_control' | 'liveness_replay',
-  send: () => Promise<Result<RecordedProveExchange, CookieSwapFailure>>,
+  send: () => Promise<Result<RecordedProveExchange, CookieSwapFailure | ReplayFailure>>,
   onCounter: ((name: string) => void) | undefined,
 ): Promise<ReadbackArm> {
   // Counted, never silent: the kernel sees no such arm and the readback never credits (fail closed).
@@ -244,7 +245,7 @@ export async function sendCookieAblatedReadbackBracket(
     sendArm(
       'liveness_replay',
       () =>
-        sendOnHostJar(core, state, readback.actorPersona, replayRequestOf(readback, []), {
+        sendOnHostJar(core, state, readback.actorPersona, replayRequestOf(readback), {
           sessionKey: carrierJar,
           cookieCustody: { kind: 'raw_cookie' },
         }),

@@ -100,13 +100,6 @@ interface KovoUsers {
    * rounds: never rotated.
    */
   disposable(): { readonly email: string; readonly password: string }
-  /**
-   * This round's vault pool user (closed registration: operator-provisioned \`round_owned_disposable\` personas): a full
-   * \`KovoUser\` whose credentials never leave the vault, held by this round alone and retired at its end (round 2
-   * rotates to the next pool user; a rate-limit proof keeps round 1's, even after a \`429\`). Never in
-   * \`kovo.personas\` / \`all\`; \`undefined\` when no pool user is configured or left.
-   */
-  readonly disposableUser: KovoUser | undefined
 }
 
 /** A passkey credential as \`PublicKeyCredential.toJSON()\` spells it (base64url strings): send it verbatim as JSON. */

@@ -40,6 +40,7 @@ import {
 import { kx, ROTATE } from './helpers/review-lead-premise-fixture.ts'
 import { granted } from './helpers/unlimited-spend.ts'
 import { isErr } from '../src/server/core/fx/result.ts'
+import { sourceDirOf } from './helpers/source-repo.ts'
 
 const backend = backendOf(() => '')
 const pricesOf = (judge: ResolvedModelProfile) => {
@@ -248,24 +249,29 @@ describe('a whole scan', () => {
       const judge = profile({ endpoint: loopback.endpoint, key: loopback.key })
       const { bill, seams } = billingProvider(() => ({ kind: 'served' }))
       const graph = s.compose('ahead', undefined, { backend, profiles: [judge] })
-      await runRunSession(graph, s.storage.run(s.runId), {
-        kind: 'llm',
-        worker: { title: 'scan', objective: 'scan' },
-        prepare: (_graph, run) => run,
-        drive: async session => {
-          const main = driverOn(s.storage, s.runId, seams)
-          assert.equal(await main.turn('root', 60_000), 'served')
-          for (const name of names('op', found))
-            s.seal(onPath(stripped(), `/api/orgs/org-a/api-keys/${name}`))
-          // Long enough for the review pass to see them: the main part must not outrun it to its end. A pass keeps the
-          // money of every case it saw before it asks the model about the first one.
-          if (found > 0)
-            while (s.leads().length < found || bodies.length === 0)
-              await new Promise(resolve => setTimeout(resolve, 5))
-          await spendAll(main.turn)
-          session.close(DONE)
+      await runRunSession(
+        graph,
+        s.storage.run(s.runId),
+        {
+          kind: 'llm',
+          worker: { title: 'scan', objective: 'scan' },
+          prepare: (_graph, run) => run,
+          drive: async session => {
+            const main = driverOn(s.storage, s.runId, seams)
+            assert.equal(await main.turn('root', 60_000), 'served')
+            for (const name of names('op', found))
+              s.seal(onPath(stripped(), `/api/orgs/org-a/api-keys/${name}`))
+            // Long enough for the review pass to see them: the main part must not outrun it to its end. A pass keeps the
+            // money of every case it saw before it asks the model about the first one.
+            if (found > 0)
+              while (s.leads().length < found || bodies.length === 0)
+                await new Promise(resolve => setTimeout(resolve, 5))
+            await spendAll(main.turn)
+            session.close(DONE)
+          },
         },
-      })
+        sourceDirOf(s.storage, s.runId),
+      )
       const run = s.storage.run(s.runId)
       assert.equal(run.status, 'complete')
       assert.ok(run.spentUsd + run.reservedUsd <= 3 + DUST_USD)

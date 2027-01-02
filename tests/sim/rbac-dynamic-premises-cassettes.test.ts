@@ -32,6 +32,7 @@ import { Store } from '../../src/server/store.ts'
 import { setupApprovedRun } from '../v4-tier-helpers.ts'
 import { withEnv } from '../helpers/with-env.ts'
 import { placeRun } from '../helpers/place-run.ts'
+import { sourceDirOf } from '../helpers/source-repo.ts'
 
 /** Run-graph event kind the live dynamic-premise evaluation emits (`src/server/core/ports/run-graph.ts`). */
 const DYNAMIC_PREMISE_EVALUATED_COUNTER_KIND = 'kernel.intra_tenant_rbac.dynamic_premise_evaluated'
@@ -204,7 +205,12 @@ async function runLoopbackSession(
       hostExchangeId: `ex-p0-c32-${idx + 1}`,
     })
   })
-  await runRunSession(graph, storage.run(runId), createNullTurnSource(DIFFERENTIAL_ENGINE))
+  await runRunSession(
+    graph,
+    storage.run(runId),
+    createNullTurnSource(DIFFERENTIAL_ENGINE),
+    sourceDirOf(storage, runId),
+  )
   const events = storage.eventsAfter(runId, 0)
   // Never vacuous: the engine finished, and every differential it ran reached a host verdict.
   assert.deepEqual(

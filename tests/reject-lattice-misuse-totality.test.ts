@@ -1,7 +1,7 @@
 /**
  * Rung-1 (<5s, $0) forward totality for prove-sandbox misuse codes (C56 M4b): every `reasonCode` a
  * `ProveSandboxApiMisuseError` can carry (literal 3rd argument, a resolved const, a forwarding wrapper's call sites and
- * default, or a `ProveHttpBodyError` pass-through) must be a member of the typed `ProveSandboxMisuseCode` union and
+ * default, or a `BodyNotBuilt` pass-through) must be a member of the typed `ProveSandboxMisuseCode` union and
  * classify as `integrity` (script defect) or `glue` (environment), never fall through to `'refuted'` (which poisons the
  * lead escrow). The real prove host narrows emitted misuse codes at its seam and keeps `errorClass: 'script_error'`.
  * The producer-side totality scan over `src/` + `worker/` is `scripts/static-invariants/reject-lattice-misuse-totality.mts`.

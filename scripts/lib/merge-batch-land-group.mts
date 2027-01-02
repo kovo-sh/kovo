@@ -10,13 +10,13 @@ import { existsSync } from 'node:fs'
 import { mainLandingPathsIn } from './main-landing-bus.mts'
 import type { BuildCache } from './merge-batch-build-cache.mts'
 import type { GroupGate, GroupGates } from './merge-batch-group-gate.mts'
-import { landingReviewDecision } from './merge-batch-kernel-isolation.mts'
 import { reportKnownRed } from './merge-batch-known-red-container.mts'
 import {
   announceMainLanding,
   type fastForward,
   type RedLockSnapshot,
 } from './merge-batch-landing.mts'
+import type { Preflight } from './merge-batch-preflight.mts'
 import type { createLandingPublisher } from './merge-batch-publish.mts'
 import { isWaivedRedLock } from './merge-batch-red-waiver.mts'
 import {
@@ -52,7 +52,6 @@ export interface SettleSteps {
     regate?: ReturnType<GroupGates['regateOf']>,
   ) => Promise<void>
   readonly bisect: Split
-  readonly soloFanout: Split
   readonly settleFail: (res: GroupGate, retries: number) => Promise<void>
 }
 
@@ -80,10 +79,12 @@ export function createLandGroup(
     readonly blockRed: (group: readonly Member[], ctx: string) => void
     /** Reads the lock file on every call (--clear-red-lock-if). */
     readonly waiverNow: () => RedLockSnapshot | null
+    /** The preflight of members on a base: the ones that may gate there. */
+    readonly admit: Preflight['admit']
     readonly postGateChecks: GroupGates['postGateChecks']
     readonly regateOf: GroupGates['regateOf']
     readonly clearNote: (group: readonly Member[], baseSha: string) => void
-    /** A landing lane failed on `tip`: it will never land (the speculative train drops what is stacked on it). */
+    /** A landing check failed on `tip`: it will never land (the speculative train drops what is stacked on it). */
     readonly tipRefused: (tip: string) => void
     readonly opusCleared: ReadonlyMap<string, string>
     readonly revParse: (repo: string, ref: string) => string
@@ -110,6 +111,7 @@ export function createLandGroup(
     landedBase,
     blockRed,
     waiverNow,
+    admit,
     postGateChecks,
     regateOf,
     clearNote,
@@ -118,7 +120,7 @@ export function createLandGroup(
     revParse,
     moveBase,
   } = d
-  const { solve, bisect, soloFanout, settleFail } = d
+  const { solve, bisect, settleFail } = d
   const opusNote = (b: Member) => (opusCleared.has(b.sha) ? `; opus=${opusCleared.get(b.sha)}` : '')
   // lib serialLanding: concurrent gates (eject lead + riders, split halves, rolling groups) land one turn at a time.
   const land = serialLanding(landNow)
@@ -157,7 +159,7 @@ export function createLandGroup(
       const pre = await res.checks?.settled
       const same =
         pre && pre.baseSha === res.baseSha && pre.tip === res.tip && pre.refs === branches.join(',')
-      return same ? pre : postGateChecks(res.baseSha, res.tip, branches, rec)
+      return same ? pre : postGateChecks(res.baseSha, res.tip, res.group, rec)
     })
     const review = reviewOutcome(kr)
     switch (review.kind) {
@@ -175,24 +177,22 @@ export function createLandGroup(
         return
       }
       case 'violation': {
-        // lib/merge-batch-kernel-isolation.mts: block a single-member landing; else kernel members re-gate solo
+        tipRefused(res.tip)
         const tickets = res.group.filter(b => !b.carry)
         const note = `landing tip ${short(res.tip)} on ${short(res.baseSha)}: ${review.note || 'R3-05 review required'}`
-        const d = landingReviewDecision({
-          repo,
-          baseSha: res.baseSha,
-          tip: res.tip,
-          members: tickets,
-          note,
-        })
-        // No kernel-lane member: the review itself faulted (nobody to blame) -> transient, never a re-roll loop.
-        if (d.kind === 'no_verdict') {
-          fault(tickets, 'landing_review', 'no_verdict', note)
+        if (tickets.length === 1) {
+          set(tickets[0].name, 'BLOCKED_KERNEL_REVIEW', tickets[0].sha, note)
           return
         }
-        for (const b of d.blocked) set(b.name, 'BLOCKED_KERNEL_REVIEW', b.sha, d.blockNote)
-        for (const b of d.solo) await solve([b], externalRetries) // one at a time: each lands on its own reviewed range
-        return d.clean.length ? soloFanout(d.clean, externalRetries) : undefined
+        // The preflight of the base it lands on, told what this tip makes kernel, says who leaves and settles those; the
+        // others go on together.
+        say(`merge-batch: ${note}; asking each of ${tickets.length} members again`)
+        const carry = res.group.filter(b => b.carry)
+        const ready = await admit(tickets, carry[0]?.sha ?? state.base, res.tip)
+        if (!ready.length) return
+        // Everybody passes there: only this composition is refused, so the group gets smaller instead.
+        if (ready.length === tickets.length) return bisect(ready, externalRetries)
+        return solve([...carry, ...ready], externalRetries)
       }
       default:
         assertNever(review)

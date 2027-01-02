@@ -54,6 +54,8 @@ import type { V9Option7ExecutionSeam } from '../engine/index.ts'
 import { buildV9LiveSeam, type LiveSeamLlmBinding } from '../engine/live-adapters.ts'
 import type { GridPersonaPrincipal, GridPrincipal, GridRoute } from '../engine/proxy-grid.ts'
 import { wireTemplateIdentity } from '../protocol/operation-key.ts'
+import { unwrapOrThrow } from '../core/fx/result.ts'
+import { intakeError, runSourceOf } from '../orchestration/execution-grants.ts'
 import { sealRunEgress } from '../orchestration/run-egress-seal.ts'
 import { openRunSession, type RunSession } from '../orchestration/run-session.ts'
 import {
@@ -642,7 +644,8 @@ export async function createInProcessExecutionSeam(
   const source = llm.kind === 'live' ? createLlmTurnSource(concurrency) : createNullTurnSource()
   let session: RunSession | null = null
   try {
-    session = openRunSession(graph, source.prepare(graph, run), source)
+    const repoDir = unwrapOrThrow(runSourceOf(storage, run.projectId), intakeError)
+    session = openRunSession(graph, source.prepare(graph, run), source, repoDir)
     releaseRelogins = bindPoolRelogins(
       ...([services.personaAuth.sessions, run.id, session.assignment.id] as const),
       ...([session.personas, reauth] as const),

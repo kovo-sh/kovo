@@ -442,7 +442,6 @@ async function wireUsers(t: TestContext, roundId: string) {
     loginAs: async () => assert.fail('unused'),
     freshSession: async () => assert.fail('unused'),
     disposable: () => assert.fail('unused'),
-    disposableUser: () => undefined,
   })
   return { users, wire, origin: app.origin }
 }

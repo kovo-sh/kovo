@@ -162,9 +162,7 @@ function outsiderOf(core: ProveHostCore, owner: string): string | null {
   )
   if (foreign !== undefined) return foreign.id
   const rankOf = (p: (typeof others)[number]) => declaredPersonaRank(p) ?? Number.MAX_SAFE_INTEGER
-  // A pool user is sendable only in the round that drew it.
-  const peers = others.filter(p => p.lifecycle !== 'round_owned_disposable')
-  return peers.sort((a, b) => rankOf(a) - rankOf(b))[0]?.id ?? null
+  return others.sort((a, b) => rankOf(a) - rankOf(b))[0]?.id ?? null
 }
 
 type ScopeByPlant = Extract<DbScopeRead, { readonly kind: 'complete' }>['byPlant']

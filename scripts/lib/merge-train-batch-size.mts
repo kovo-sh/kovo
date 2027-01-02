@@ -18,8 +18,7 @@
  * when that one is unavailable too. It never falls back to the whole queue depth, so a consumer restart over a deep
  * backlog (or dead-claimant reclaim) claims at most a ceiling of oldest tickets.
  *
- * p is measured per pass-rate lane (`critical` by each ticket's OWN priority, else `kernel` vs non-kernel `rest` by its
- * enqueue-time `nonKernel` class; GATE-KERNEL-LANE a) from the queue file
+ * p is measured per pass-rate lane (`critical` by each ticket's OWN priority, else `rest`) from the queue file
  * itself: tickets SETTLED inside the rolling window on their FIRST claim (`attempts === 1`) with a gate verdict.
  * MERGED / PASS count as passes, GATE_FAILED / FAIL as failures; every other status (MAIN_RED, conflicts,
  * kernel-review blocks, NOOP, re-queues) is not a gate verdict on the ticket and is not sampled. A repaired
@@ -66,8 +65,7 @@ import {
   type SettleRequeueKind,
 } from './merge-train-first-enqueue.mts'
 import { MERGE_STATUS } from './merge-status.mts'
-import { sameGateLane } from './merge-train-lane-hint.mts'
-import { entryPriority, isKernelTicket } from './merge-train-priority.mts'
+import { entryPriority } from './merge-train-priority.mts'
 import { soloFanoutSlots, type LocalGate } from './merge-batch-solo-fanout.mts'
 
 /** Rolling window the first-try pass rate is measured over. */
@@ -85,22 +83,12 @@ export interface SettledTicket {
   readonly updatedAt: unknown
   /** Shepherd record of the latest rejecting verdict (merge-train-settlement.mts `failureRecord`), or null. */
   readonly failure: unknown
-  /** Enqueue-time fast-lane class (merge-train-queue-store.mts `enqueueBranch`); absent (legacy) = kernel. */
-  readonly nonKernel?: unknown
 }
 
-/**
- * Pass-rate lanes: critical tickets (P0 fix-forwards) fail far more often than the rest, and non-critical kernel
- * tickets more often than non-kernel ones, so each samples and sizes on its own (GATE-KERNEL-LANE a).
- */
-export type PassRateLane = 'critical' | 'kernel' | 'rest'
-export function passRateLane(t: {
-  readonly priority?: unknown
-  readonly nonKernel?: unknown
-}): PassRateLane {
-  if (entryPriority(t) === 'critical') return 'critical'
-  return isKernelTicket(t) ? 'kernel' : 'rest'
-}
+/** Critical tickets (P0 fix-forwards) fail far more often than the rest, so each lane samples and sizes on its own. */
+type PassRateLane = 'critical' | 'rest'
+const passRateLane = (t: { readonly priority?: unknown }): PassRateLane =>
+  entryPriority(t) === 'critical' ? 'critical' : 'rest'
 
 export interface PassRate {
   readonly lane: PassRateLane
@@ -379,8 +367,8 @@ export interface BatchSize extends PassRate, BatchCeiling {
 }
 
 /**
- * Claim bound for a batch of pass-rate `lane` (merge-train-priority.mts `composeClaim`): the solo-capacity ceiling for
- * `soloSlots`, or less by the lane's rolling-window pass rate over `q.entries`. A non-critical claim records the ceiling
+ * Claim bound for the batch `picked`: the solo-capacity ceiling for `soloSlots`, or less by the rolling-window pass rate
+ * over `q.entries` of its pass-rate lane (`critical` when it holds a critical ticket). A non-critical claim records the ceiling
  * on the queue (`q.batchCeiling`): the coalesce window fills toward it. A critical claimant's own probe (often 1 slot)
  * must not shrink that target.
  */
@@ -392,8 +380,9 @@ export function sizeReadyBatch(
   },
   soloSlots: number | null,
   nowMs: number,
-  lane: PassRateLane,
+  picked: readonly { readonly priority?: unknown }[],
 ): BatchSize {
+  const lane = picked.some(t => passRateLane(t) === 'critical') ? 'critical' : 'rest'
   const cap = batchCeiling(soloSlots)
   if (lane !== 'critical') q.batchCeiling = cap.ceiling
   const rate = firstTryPassRate(q.entries, nowMs, lane)
@@ -641,26 +630,16 @@ export function gatesAlone(t: GroupableTicket, queueDir: string): boolean {
 }
 
 /**
- * May waiting ticket `e` join the retest of a red batch's `kept` members (merge-batch-top-up.mts)? Only one that a
- * claim would have grouped with them: their kernel class and gate lane, not critical, nothing that gates alone.
+ * May waiting ticket `e` join the retest of a red batch (merge-batch-top-up.mts)? Only one that a claim would have grouped
+ * with its checked members: not critical, nothing that gates alone.
  */
-export function mayJoinRetest(
-  e: GroupableTicket & JoinClassified,
-  kept: readonly JoinClassified[],
-  queueDir: string,
-): boolean {
+export function mayJoinRetest(e: GroupableTicket, queueDir: string): boolean {
   return (
     entryPriority(e) !== 'critical' &&
     !isUnverifiedTicket(e) &&
     !checkNeverRan(e) &&
-    kept.every(k => isKernelTicket(k) === isKernelTicket(e)) &&
-    sameGateLane([...kept, e]).includes(e) &&
     soloReason(e, queueDir) === null
   )
-}
-type JoinClassified = {
-  readonly nonKernel?: unknown
-  readonly gateLane?: unknown
 }
 
 /**

@@ -50,7 +50,6 @@ import {
 } from '../engine/live-seam-helpers.ts'
 import { LiveRoleDenialLedger } from '../engine/live-role-denial-ledger.ts'
 import { resumeRunFrontierOnOpen } from './run-coverage-summary.ts'
-import { requireRunSource } from './execution-grants.ts'
 import { runSignInTurns } from '../boundary/browser/lab-data-turns.ts'
 import { runPrimaryOriginOf, sealRunEgress } from './run-egress-seal.ts'
 import { parityRunOf, withForkParity } from './run-fork-parity.ts'
@@ -350,14 +349,14 @@ type ClosePhase =
   /** The close was over when it returned. */
   | { readonly phase: 'closed' }
 
-/** Open the run's ONE session over its `RunGraph`; identical for every `TurnSource` except the worker label. */
+/** Open the run's ONE session over its `RunGraph` and source (`runSourceOf`); only the worker label differs by `TurnSource`. */
 export function openRunSession(
   graph: LiveRunGraph,
   run: Run,
   source: Pick<TurnSource<unknown>, 'kind' | 'worker'>,
+  repoDir: string,
 ): RunSession {
   const { storage, trace } = graph
-  const repoDir = requireRunSource(storage, run.projectId) // before the session holds anything to release
   const startedAt = graph.runtime.wallNow()
   const maxDurationMs = graph.config.maxDurationMs
   // Opened after Phase-0 setup (`prepareRunForV9`), so a slow setup would push the duration-derived deadline past the
@@ -706,15 +705,21 @@ function emitVaultTiers(
  * Open the session, drive it with `source`, and ALWAYS close + drain the graph's scope (both modes), all of it under the
  * run's own contract scope.
  */
-export function runRunSession<R>(graph: LiveRunGraph, run: Run, source: TurnSource<R>): Promise<R> {
+export function runRunSession<R>(
+  graph: LiveRunGraph,
+  run: Run,
+  source: TurnSource<R>,
+  repoDir: string,
+): Promise<R> {
   graph.trace.count('contract.scope.bound')
-  return withContractScope(graph.contracts, () => driveRunSession(graph, run, source))
+  return withContractScope(graph.contracts, () => driveRunSession(graph, run, source, repoDir))
 }
 
 async function driveRunSession<R>(
   graph: LiveRunGraph,
   run: Run,
   source: TurnSource<R>,
+  repoDir: string,
 ): Promise<R> {
   let session: RunSession | null = null
   let forkPrewarm: ReturnType<typeof startRunForkPrewarm> | null = null
@@ -727,7 +732,7 @@ async function driveRunSession<R>(
   )
   try {
     releaseLabExt = await borrowRunLabExt(graph, run)
-    session = openRunSession(graph, source.prepare(graph, run), source)
+    session = openRunSession(graph, source.prepare(graph, run), source, repoDir)
     refuseUnhealthyPreflight(session)
     session.tier2Stream.start()
     // Attach mode: the attached container's declared healthcheck seeds Turn 0's boot mount probe and its forks.

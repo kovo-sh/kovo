@@ -24,7 +24,8 @@ import type { RecordedProveExchange as RecordedRoundExchange } from '../prove-re
 import { attestedRedirectTarget } from '../prove-request-targets.ts'
 import { effectiveRoundSignal } from '../prove-round-lifecycle.ts'
 import type { RoundState } from '../prove-round-state.ts'
-import { type NoAnswer, proveSendFailureOf } from '../prove-transport-error.ts'
+import type { ReplayFailure } from '../prove-control-replay.ts'
+import { proveSendFailureOf } from '../prove-transport-error.ts'
 import { proveOperationKeyOf } from '../support/prove-exchange-custody-leaves.ts'
 import type { AnonControlLane, AnonControlSend } from './anon-control.ts'
 import { anonControlPlacedFor, type AnonControlPlan } from './control-arm-builders.ts'
@@ -77,19 +78,28 @@ export function anonCallsOf(
   )
 }
 
-/** No control was recorded: no answer came, or the send threw (a refused call shape, a bug of ours). */
-type ControlFailure = NoAnswer | { readonly kind: 'send_threw' }
+/** No control was recorded: no answer, a body that could not be built, or a throw (a refused call shape, our bug). */
+type ControlFailure = ReplayFailure | { readonly kind: 'send_threw' }
 
 /** A host control send: a failure is counted, never silent; settlement judges a missing control. */
 export async function sendCounted(
   core: ProveHostCore,
-  sendOnce: () => ReturnType<AnonControlSend>,
+  sendOnce: () => Promise<Result<RecordedRoundExchange, ReplayFailure>>,
   counter = 'coding_prove.anon_control_failed',
 ): Promise<Result<RecordedRoundExchange, ControlFailure>> {
   try {
     const sent = await sendOnce()
-    if (isErr(sent)) core.onCounter?.(`${counter}.transport`)
-    return sent
+    if (!isErr(sent)) return sent
+    switch (sent.error.kind) {
+      case 'no_answer':
+        core.onCounter?.(`${counter}.transport`)
+        return sent
+      case 'body_not_built':
+        core.onCounter?.(`${counter}.body_not_built`)
+        return sent
+      default:
+        return assertNever(sent.error, 'ReplayFailure')
+    }
   } catch {
     core.onCounter?.(`${counter}.error`)
     return err({ kind: 'send_threw' })
@@ -100,6 +110,7 @@ export async function sendCounted(
 export function twinFailureReasonOf(failure: ControlFailure): string {
   switch (failure.kind) {
     case 'no_answer':
+    case 'body_not_built':
       return failure.reasonCode
     case 'send_threw':
       return 'send_failed'

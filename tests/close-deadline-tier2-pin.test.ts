@@ -38,6 +38,7 @@ import { ORIGIN, strippedSnapshotRow } from './helpers/review-lead-premise-fixtu
 import { withEnv } from './helpers/with-env.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { placeRun } from './helpers/place-run.ts'
+import { sourceDirOf } from './helpers/source-repo.ts'
 
 /** Shorter than any repo pin: a drain nobody holds disposes the run's resources first. */
 const DRAIN_MS = 1
@@ -129,7 +130,12 @@ async function settledScan(t: TestContext, deadline: 'passed' | 'ahead'): Promis
       },
       storage.run(runId),
     )
-    const session = openRunSession(graph, storage.run(runId), createLlmTurnSource())
+    const session = openRunSession(
+      graph,
+      storage.run(runId),
+      createLlmTurnSource(),
+      sourceDirOf(storage, runId),
+    )
     opened.resolve()
     await closeNow.promise
     try {

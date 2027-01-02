@@ -191,7 +191,6 @@ async function enqueueHead(
     skipPreflightReview: o.skipPreflightReview,
     ...branchLaneFacts(repo, 'main', checkedSha),
     docsOnly: docs.kind === 'docs-only',
-    gateLane: docsLane.decisionGateLane(docs),
     opusReviewSha: o['opus-review-sha'],
     priority: o.priority,
     drum: o.drum ?? null,
