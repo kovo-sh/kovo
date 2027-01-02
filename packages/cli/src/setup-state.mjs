@@ -74,7 +74,7 @@ export const SKIPPABLE_STEPS = Object.freeze({ model_key: 'kovo setup --json --m
  *   labBootedAt?:string, labBoots?:Record<string, string>, leftLabs?:string[], keptKey?:Record<string, unknown>,
  *   passedKeys?:string[], askedKey?:AskedKey, namedApp?:NamedApp, modelProvider?:import('./model-providers.mjs').ModelPlace,
  *   declinedKeyPlace?:import('./model-providers.mjs').ModelPlace, usedModels?:import('./model-providers.mjs').UsedModels, setupId?:string,
- *   isFirst?:true,
+ *   declinedKey?:Record<string, unknown>, isFirst?:true,
  *   steps:Record<SetupStep, StepRecord>}} SetupState
  *   `runtime` is absent until Linux setup selects its sandbox; `signInFailure` is absent unless a browser sign-in
  *   failed since the key step last finished; `labBootedAt` is when the app's lab last booted, while its boot
@@ -82,6 +82,7 @@ export const SKIPPABLE_STEPS = Object.freeze({ model_key: 'kovo setup --json --m
  *   still has to stop (`withOtherApp`); `driver` is absent only in state files written before it was recorded;
  *   `keptKey` is what the key step had recorded when a plain uninstall kept the server's data, with the key in it, until the key
  *   step has run again; `declinedKeyPlace` says whose that key was, once the user has said no to it, until a key is saved;
+ *   `declinedKey` is the `keptKey` of before that no, for a yes that takes it back, until a key is saved or Kovo is uninstalled;
  *   `usedModels` are the profile ids of the models that were in use at the providers Kovo has left, for the way back;
  *   `passedKeys` are the marks of each key that was there but does not count, because its provider refused it
  *   or the user wants another one (`found-model-key.mjs`), until the user takes that back or skips the key;
@@ -247,6 +248,7 @@ export function validateSetupState(value) {
   if (value.leftLabs !== undefined && !(Array.isArray(value.leftLabs) && value.leftLabs.every(isStr))) return 'invalid leftLabs'
   if (value.keptKey !== undefined && !isObj(value.keptKey)) return 'invalid keptKey'
   if (value.isFirst !== undefined && value.isFirst !== true) return 'invalid isFirst'
+  if (value.declinedKey !== undefined && !isObj(value.declinedKey)) return 'invalid declinedKey'
   if (value.declinedKeyPlace !== undefined && !isPlace(value.declinedKeyPlace)) return 'invalid declinedKeyPlace'
   if (value.usedModels !== undefined && !(isObj(value.usedModels) && Object.values(value.usedModels).every(isStr))) return 'invalid usedModels'
   if (value.passedKeys !== undefined && !(Array.isArray(value.passedKeys) && value.passedKeys.every(isStr))) return 'invalid passedKeys'
@@ -346,6 +348,7 @@ export function applyOutcome(state, step, outcome, nowMs, workedMs = null) {
   if (settled && record.status === 'done') delete base.askedKey
   // After a "later" it is still the one the user wants.
   if (settled && record.status === 'done') delete base.modelProvider
+  if (settled && record.status === 'done') delete base.declinedKey
   if (settled && record.status === 'done') delete base.declinedKeyPlace
   if (step === 'app' && record.status !== 'pending') delete base.namedApp
   return { ...base, restartPending, app, steps: { ...state.steps, [step]: record } }
