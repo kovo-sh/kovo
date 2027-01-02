@@ -242,7 +242,7 @@ export function createSeamKernelPort(
   allowedOrigins: readonly string[],
   personas: readonly CodingProvePersonaInfo[],
   /** Each proof-script verdict + its decisive probe exchange (the run's surface ledger records it). */
-  onOutcome?: CodingProveHostOptions['onOutcome'],
+  onOutcome?: (outcome: ProofScriptOutcome, probeExchangeId: string | null) => void,
   /** Names the function in the scanned source that answered a confirmed finding's request. */
   placeOf: FindingPlaceReader = NO_FINDING_PLACES,
   /** The declared routes the run holds. */
@@ -348,7 +348,7 @@ export function createSeamKernelPort(
       kind: 'unavailable',
       reason: 'seam_oob_broker_absent',
     },
-    // No host-side `onOutcome`: the surface-ledger tap fires on the FINAL verdict, after `FindingSink` persistence.
+    // `onOutcome` gets the final verdict, after `FindingSink` persistence.
   })
   return {
     liveCounters: () => Object.fromEntries(st.counters),

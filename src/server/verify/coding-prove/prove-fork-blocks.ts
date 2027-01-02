@@ -108,8 +108,6 @@ export interface KovoProveDeps {
   readonly diff: KovoDiffDeps
   /** The round's recorded exchanges (host order), read to resolve a recorded arm. */
   readonly exchanges: () => readonly RecordedProveExchange[]
-  /** Plaintexts of the round's host-minted canaries. */
-  readonly canaries: () => readonly string[]
   /** Receives every completed probe (after its slots are bound). */
   readonly record: (call: ProveCallRecord) => void
   /** The round's host twin custody ports (`runMetRace`). */

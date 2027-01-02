@@ -176,12 +176,8 @@ const sha256 = (b: Buffer): string => createHash('sha256').update(b).digest('hex
 test('explore: a 1-line expression returns its value; explore never settles or emits findings', async t => {
   const lb = await startHttpLoopback(t)
   const counters: string[] = []
-  const rejected: unknown[] = []
   try {
-    const host = hostFor(lb.origin, {
-      onCounter: n => counters.push(n),
-      onRejected: r => rejected.push(r),
-    })
+    const host = hostFor(lb.origin, { onCounter: n => counters.push(n) })
     const one = await host.runExploreScript({
       script: `await kovo.user('anonymous').fetch('/api/health')`,
     })
@@ -222,8 +218,7 @@ test('explore: a 1-line expression returns its value; explore never settles or e
       keys: ['apiKey', 'csrf', 'download', 'echoedAuth', 'token'],
     })
     assert.deepEqual(statements.consoleLines, ['status 200'])
-    // Explore mode is never a verdict: no settlement counters, no rejection taps, no confirmed field.
-    assert.equal(rejected.length, 0)
+    // Explore mode is never a verdict: no settlement counters, no confirmed field.
     assert.ok(!counters.includes('coding_prove.calls'))
     assert.ok(!counters.some(c => c.startsWith('coding_prove.rejected')))
     assert.ok(!('confirmed' in statements))

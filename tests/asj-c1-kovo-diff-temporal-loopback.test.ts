@@ -60,7 +60,6 @@ async function runTwin(t: TestContext, revokedStillAccepted: boolean, script: st
   const live = await revocableSessionRun(t, PERSONA, revokedStillAccepted)
   const { origin, wire, reauthAfterRevocation, run, recording, egress } = live
   const counters: string[] = []
-  let decisiveProbe: string | null = null
   const host = createCodingProveHost({
     ...proveHostTestPorts(recording.evidence),
     runId: run.run.id,
@@ -70,17 +69,15 @@ async function runTwin(t: TestContext, revokedStillAccepted: boolean, script: st
     ],
     send: recording.send,
     onCounter: name => counters.push(name),
-    onOutcome: (_outcome, probeExchangeId) => {
-      decisiveProbe = probeExchangeId
-    },
   })
-  const outcome = await host.runProofScript({
+  const { outcome, probeExchangeId } = await host.runProofScriptDecisive({
     oracle: 'temporal_revocation',
     mode: 'same_surface_reuse',
     args: { revocationKind: 'logout' },
     script,
   })
-  const probeFact = decisiveProbe === null ? undefined : egress.factLog.getExchange(decisiveProbe)
+  const probeFact =
+    probeExchangeId === null ? undefined : egress.factLog.getExchange(probeExchangeId)
   const brief = `${outcome.reasonCode}: ${outcome.hint ?? ''}`.slice(0, 1500)
   return { outcome, brief, reauthAfterRevocation, wire, counters, probeFact }
 }
