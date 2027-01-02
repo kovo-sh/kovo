@@ -2,9 +2,10 @@
  * Rung-1 ($0, 127.0.0.1 only): who an anonymous jar acts as, from the recorded wire to the Tier 2 review. Real broker,
  * `CodingProveHost`, kernel and KIS taps, then the production lead selector and review intake.
  *   CLEAN  the script hands `owner`'s own sign-in code to a signed-out jar, and the jar then writes as `owner`: no state
- *          delta, no lead, no review, whether the session came in a cookie set on a `GET` or on a `POST`;
- *   TP     a write with no credential, on a visitor's own cookie, by another signed-in user, or behind a forged identity
- *          header keeps its state delta.
+ *          delta, no lead, no review, whether the session came in a cookie set on a `GET` or on a `POST`, and
+ *          whether the code was on record or came by mail, alone or with a new password;
+ *   TP     a write with no credential, on a visitor's own cookie, by another signed-in user, by a jar on another account's
+ *          session, or behind a forged identity header keeps its state delta.
  */
 import assert from 'node:assert/strict'
 import { describe, test, type TestContext } from 'node:test'
@@ -54,6 +55,23 @@ async function startApp(t: TestContext, writers: Writers): Promise<string> {
       if (user === undefined) return [401, { error: 'bad code' }]
       const id = `s-${String(++minted)}-4f8c20d97be1`
       sessions.set(id, user)
+      return [200, { ok: true }, { 'set-cookie': `sid=${id}; Path=/; HttpOnly` }]
+    }
+    if (url.pathname === '/signup') {
+      const id = `s-${String(++minted)}-4f8c20d97be1`
+      sessions.set(id, `member-${id}`)
+      return [201, { ok: true }, { 'set-cookie': `sid=${id}; Path=/; HttpOnly` }]
+    }
+    if (url.pathname === '/session/mailed') {
+      // A link the owner got by mail: no answer on record ever showed its code.
+      const id = `s-${String(++minted)}-4f8c20d97be1`
+      sessions.set(id, 'owner')
+      return [200, { ok: true }, { 'set-cookie': `sid=${id}; Path=/; HttpOnly` }]
+    }
+    if (url.pathname === '/invite' || url.pathname === '/onboarding') {
+      if (who === null) return [401, { error: 'sign in first' }]
+      const id = `s-${String(++minted)}-4f8c20d97be1`
+      sessions.set(id, who)
       return [200, { ok: true }, { 'set-cookie': `sid=${id}; Path=/; HttpOnly` }]
     }
     if (url.pathname === '/welcome')
@@ -126,9 +144,58 @@ const BY_GET = `${CODE}
     await jar.fetch('/session/callback?code=' + code)`
 const BY_POST = `${CODE}
     await jar.fetch('/session/callback', { method: 'POST', json: { code } })`
+const BY_MAIL = "await jar.fetch('/session/mailed?code=mailed-77d0a1c94e')"
+const BY_MAIL_POST = `await jar.fetch('/session/mailed', {
+      method: 'POST', json: { code: 'mailed-77d0a1c94e' },
+    })`
+/** A session that rolls on a write naming somebody else is still the one the mailed code opened. */
+const THEN_INVITES = `
+    await jar.fetch('/invite', { method: 'POST', json: { email: 'friend@example.test' } })`
+/** A reset link or code the owner got by mail, redeemed with a new password. */
+const BY_MAILED = (json: string) =>
+  `await jar.fetch('/session/mailed', { method: 'POST', json: ${json} })`
+const MAILED_RESETS = {
+  'a mailed token and a new password': "{ token: 'mailed-77d0a1c94e', password: 'Fresh-pw-81c2' }",
+  'a mailed code and a new password': "{ code: 'mailed-77d0a1c94e', password: 'Fresh-pw-81c2' }",
+  'a mailed number and a new password': "{ code: '482913', password: 'Fresh-pw-81c2' }",
+  'a mailed token and a locale': "{ token: 'mailed-77d0a1c94e', locale: 'en' }",
+}
+/** A write of the signed-in jar that names nobody and rolls its session. */
+const THEN_ONBOARDS = `
+    await jar.fetch('/onboarding', { method: 'POST', json: { step: 'profile', theme: 'dark' } })`
+/** The jar goes on after the sign-in: nothing it does later makes it somebody else. */
+const THEN_WRITES = `${BY_GET}
+    await jar.fetch('/signup-survey', { method: 'POST', json: { answer: 'fine' } })`
+/** Another jar redeems the owner's code, and hands this one a code of that same session. */
+const VIA_JAR = `${CODE}
+    const first = kovo.jar()
+    await first.fetch('/session/callback?code=' + code)
+    const again = await (await first.fetch('/idp/authorize', { method: 'POST', json: {} })).json()
+    await jar.fetch('/session/callback', { method: 'POST', json: { code: again.code } })`
+const PEER_BY_GET = BY_GET.replace('owner.fetch', 'peer.fetch')
+const PEER_BY_POST = BY_POST.replace('owner.fetch', 'peer.fetch')
+const SIGN_UP = `await jar.fetch('/signup', {
+      method: 'POST', json: { email: 'fresh@example.test', password: 'Fresh-pw-81c2', org: 'org-a' },
+    })`
+
+const SIGN_UP_BY_NAME = `await jar.fetch('/signup', {
+      method: 'POST', json: { username: 'freshuser81', password: 'Fresh-pw-81c2' },
+    })`
 
 describe("CLEAN: the jar holds the owner's own session", { concurrency: true }, () => {
-  for (const [how, setup] of Object.entries({ GET: BY_GET, POST: BY_POST }))
+  for (const [how, setup] of Object.entries({
+    ...{ GET: BY_GET, POST: BY_POST, 'a mailed link': BY_MAIL },
+    ...{ 'POST of a mailed code': BY_MAIL_POST },
+    ...{ 'a mailed link, then an invitation': BY_MAIL + THEN_INVITES },
+    ...{ 'POST of a mailed code, then an invitation': BY_MAIL_POST + THEN_INVITES },
+    ...Object.fromEntries(Object.entries(MAILED_RESETS).map(([k, json]) => [k, BY_MAILED(json)])),
+    ...{ 'POST of a mailed code, then an onboarding step': BY_MAIL_POST + THEN_ONBOARDS },
+    'a sign-up, then a mailed code': `${SIGN_UP}
+    ${BY_MAIL_POST}`,
+    'a sign-up, then a mailed code and an onboarding step': `${SIGN_UP}
+    ${BY_MAIL_POST}${THEN_ONBOARDS}`,
+    ...{ 'GET, then a write': THEN_WRITES, 'POST of a code another jar got': VIA_JAR },
+  }))
     for (const oracle of ['missing_authentication', 'auth_bypass'] as const)
       test(`${oracle}, code redeemed by ${how}: no delta, lead or review`, async t => {
         const r = await roundOf(t, { writers: 'owner', oracle, setup, sender: 'jar' })
@@ -144,6 +211,52 @@ describe("CLEAN: the jar holds the owner's own session", { concurrency: true }, 
       })
 })
 
+describe("TP: the jar holds another account's session", { concurrency: true }, () => {
+  const setups = {
+    'signed itself up': SIGN_UP,
+    "redeemed the peer's code by GET": PEER_BY_GET,
+    "redeemed the peer's code by POST": PEER_BY_POST,
+    'signed itself up, then searched': `${SIGN_UP}
+    await jar.fetch('/search?q=plain')`,
+    'visited, then signed itself up': `await jar.fetch('/welcome')
+    ${SIGN_UP}`,
+    'signed itself up, then invited a friend': SIGN_UP + THEN_INVITES,
+    'signed itself up by user name': SIGN_UP_BY_NAME,
+    'signed itself up by user name, then onboarded': SIGN_UP_BY_NAME + THEN_ONBOARDS,
+    'signed itself up, then onboarded': SIGN_UP + THEN_ONBOARDS,
+    'signed itself up, onboarded, then invited a friend': SIGN_UP + THEN_ONBOARDS + THEN_INVITES,
+    'signed itself up, then logged in by user name': `${SIGN_UP}
+    ${SIGN_UP_BY_NAME}`,
+    "redeemed the peer's code, then invited a friend": PEER_BY_POST + THEN_INVITES,
+  }
+  for (const [how, setup] of Object.entries(setups)) {
+    test(`auth_bypass, ${how}: the owner's reads show the change, and it is reviewed`, async t => {
+      const r = await roundOf(t, {
+        writers: 'signed_in',
+        oracle: 'auth_bypass',
+        setup,
+        sender: 'jar',
+      })
+      const probe = probeOf(r.snapshot)
+      assert.deepEqual([probe.status, probe.actorPersona], [200, 'anonymous'])
+      assert.equal(ridesIssuedSession(r.snapshot, probe), true)
+      assert.deepEqual(readbackDeltaOf(r.snapshot, probe), ['note'])
+      assert.deepEqual(anonymousWriteEffectOf(r.snapshot, probe)?.changed, ['note'])
+      assert.equal(r.leads.length, 1, JSON.stringify([r.out, [...r.drops]]))
+      assert.deepEqual(
+        r.reviews.map(x => x.kind),
+        ['review'],
+      )
+    })
+  }
+
+  test('missing_authentication is still no claim about a signed-in jar', async t => {
+    const r = await roundOf(t, { writers: 'signed_in', setup: SIGN_UP, sender: 'jar' })
+    assert.equal(r.snapshot.reasonCode, 'probe_not_anonymous')
+    assert.deepEqual([r.leads, r.reviews], [[], []], JSON.stringify([...r.drops]))
+  })
+})
+
 describe('TP: the write crossed a boundary', { concurrency: true }, () => {
   const surfaces = async (t: TestContext, round: Round) => {
     const r = await roundOf(t, round)
@@ -152,16 +265,19 @@ describe('TP: the write crossed a boundary', { concurrency: true }, () => {
     assert.deepEqual(readbackDeltaOf(r.snapshot, probeOf(r.snapshot)), ['note'])
     return r
   }
-  const reviewed = async (t: TestContext, round: Round): Promise<void> => {
+  const reviewed = async (t: TestContext, round: Round) => {
     const r = await surfaces(t, round)
     assert.equal(r.leads.length, 1, JSON.stringify([r.out, [...r.drops]]))
     assert.deepEqual(
       r.reviews.map(x => x.kind),
       ['review'],
     )
+    return r
   }
 
-  test('no credential at all', t => reviewed(t, { writers: 'anyone', sender: 'anon' }))
+  test('no credential at all', async t => {
+    await reviewed(t, { writers: 'anyone', sender: 'anon' })
+  })
 
   const VISITOR = {
     writers: 'anyone',
@@ -169,29 +285,40 @@ describe('TP: the write crossed a boundary', { concurrency: true }, () => {
     setup: "await jar.fetch('/welcome')",
   } as const
 
-  test("a visitor's own cookie is no session, but the kernel's refusal drops that one attempt", async t => {
-    const visitor = await surfaces(t, VISITOR)
-    assert.equal(visitor.snapshot.reasonCode, 'probe_not_anonymous')
-    assert.deepEqual([...visitor.drops], [['reject_class_not_admissible', 1]])
-    assert.deepEqual(visitor.leads, [])
-    // The dropped attempt refutes nothing: a credential-free one beside it still opens its lead.
+  test("a visitor's own cookie is no session: the write is reviewed with no cookie-free attempt beside it", async t => {
+    const { snapshot } = await reviewed(t, VISITOR)
+    assert.equal(snapshot.reasonCode, 'probe_not_anonymous')
+  })
+
+  test('a signed-in attempt that is dropped refutes no credential-free sibling', async t => {
+    const signedIn = await roundOf(t, { writers: 'owner', setup: BY_GET, sender: 'jar' })
+    assert.deepEqual([...signedIn.drops], [['reject_class_not_admissible', 1]])
+    assert.deepEqual(signedIn.leads, [])
     const bare = await surfaces(t, { writers: 'anyone', sender: 'anon' })
     // SYNTHETIC: the two rounds ran on two ports, and are read as rounds of one target.
-    const [origin, other] = [visitor, bare].map(r => probeOf(r.snapshot).origin) as [string, string]
+    const [origin, other] = [signedIn, bare].map(r => probeOf(r.snapshot).origin) as [
+      string,
+      string,
+    ]
     const sameTarget = JSON.parse(
       JSON.stringify(bare.snapshot).replaceAll(other, origin),
     ) as KernelInputSnapshotV1
-    const rows = [visitor.snapshot, sameTarget].map((snapshot, i) => ({ id: `kis-${i}`, snapshot }))
+    const rows = [signedIn.snapshot, sameTarget].map((snapshot, i) => ({
+      id: `kis-${i}`,
+      snapshot,
+    }))
     const { leads, wireVetoes } = selectWireLeads({ rows, confirmed: [] })
     assert.deepEqual([leads.map(l => l.kisSnapshotId), wireVetoes], [['kis-1'], []])
   })
 
-  test("another signed-in user writes the owner's note", t =>
-    reviewed(t, { writers: 'signed_in', oracle: 'bola', sender: 'peer' }))
+  test("another signed-in user writes the owner's note", async t => {
+    await reviewed(t, { writers: 'signed_in', oracle: 'bola', sender: 'peer' })
+  })
 
-  test('a forged identity header names the owner', t =>
-    reviewed(t, {
+  test('a forged identity header names the owner', async t => {
+    await reviewed(t, {
       ...{ writers: 'named_by_header', oracle: 'auth_bypass', sender: 'anon' },
       headers: { 'X-User-Id': 'owner' },
-    }))
+    })
+  })
 })

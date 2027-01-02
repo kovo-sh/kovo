@@ -129,7 +129,9 @@ export function LinkedReposCard({
                       {updated && (
                         <>
                           {' · '}
-                          <span title={formatFullDateTime(repo.updatedAt)}>Updated {updated}</span>
+                          <span title={formatFullDateTime(repo.updatedAt)} suppressHydrationWarning>
+                            Updated {updated}
+                          </span>
                         </>
                       )}
                     </div>

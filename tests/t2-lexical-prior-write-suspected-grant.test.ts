@@ -27,7 +27,7 @@ import type {
   KernelInputSnapshotV1,
   KisFact,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
-import { withProvenFlip } from './helpers/earlier-grants.ts'
+import { shownEventsOf, withProvenFlip } from './helpers/earlier-grants.ts'
 import { leadWitness, leadWitnessesOf } from './helpers/lead-witness.ts'
 import { NO_SOURCE_FACTS, WIRE_ONLY } from './helpers/review-offer.ts'
 import { rankedAbove } from './helpers/wire-dominance.ts'
@@ -144,9 +144,8 @@ describe('TP: a cited write that only its words make a grant is shown, not dropp
       const onSuspected = (g: SuspectedGrantFact): void => void told.push(g)
       const shownTo = { kind: 'shown_to_reviewer', onSuspected } as const
       assert.equal(statePollutionOf(s, { ...NO_RUN_AUTHORITY, windowGrants: shownTo }), null)
-      assert.deepEqual(told, [
-        { code: CITED, events: [`PATCH ${path} -> 200`], forkScope: [], exchangeIds: ['w'] },
-      ])
+      assert.deepEqual(told, [{ code: CITED, forkScope: [], exchangeIds: ['w'] }])
+      assert.deepEqual(shownEventsOf(s, told[0]!), [`PATCH ${path} -> 200`])
     })
 })
 

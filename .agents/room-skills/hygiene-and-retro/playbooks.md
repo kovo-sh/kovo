@@ -16,7 +16,8 @@ console.log(JSON.stringify({runningWorkers:r,mergeReady:q,mainRed:red,p0Open:/\b
 ```
 
 - **Busy** = any of: `runningWorkers > 0` on a P0 or release stream, `mergeReady > 0`, `mainRed`, or an open P0 / release item in the curated (non-AUTO) part of `priorities.md`. `runningWorkers` counts live pool leases; a `null` count means no data, so treat it as busy. When busy, **defer Playbook B, deep lenses, and fix dispatch to the next 06:00**. Always run the nightly `$0` A–G checks and write their log lines. Never queue hygiene branches ahead of P0 merges or consume P0 merge bandwidth.
-- **Never touch** `src/server/kernel/*`, any confirmation-kernel file (`scripts/kernel-manifest.json`), or the telemetry privacy surface (every glob in [`telemetry-privacy.md`](../../rules/telemetry-privacy.md), including `Dockerfile*`). Record flagged items in the ledger as `kernel-review-needed` or `telemetry-owner-needed` and leave the code alone (Playbook I kernel splits ARE the R3-05 lane: `--kernel-review`).
+- **Kernel edits are allowed** (files in `scripts/kernel-manifest.json`): run the job with `--kernel-review`. Identical compiled code skips the review (hand edits carry `Kernel-cosmetic: <reason>`); changed behaviour is reviewed before landing ([R3-05 rules 3 and 6](../../rules/r3-05-kernel-review.md)).
+- **Never touch** the telemetry privacy surface (every glob in [`telemetry-privacy.md`](../../rules/telemetry-privacy.md), including `Dockerfile*`). Record flagged items in the ledger as `telemetry-owner-needed` and leave the code alone.
 - Every change lands through the merge train (`kovo-dispatch.mjs` auto-merge, lane P3); never push, never touch `main` directly.
 
 ## Playbook A — Telemetry-grounded velocity retro (daily)
@@ -152,7 +153,7 @@ Run only when Step 0 is not busy and `main` is green (`main-red.lock` clear, las
 
 1. **Dispatch 8–16 parallel read-only Opus slices** (`--mode research`, one `kovo-dispatch.mjs --dag`; split large slices; add `foundry` slice via `"targetMirror"`):
    - `engine`: `src/server/engine/`, `src/server/runtime/`
-   - `verify`: `src/server/verify/`, oracles, choreography (kernel files **report-only**)
+   - `verify`: `src/server/verify/`, oracles, choreography, kernel files
    - `core/discovery`: discovery, surface / route enrichment, protocol codecs
    - `orchestration/ui`: `src/server/orchestration/` (telemetry **excluded**), `src/components/`, RPC
    - `scripts/skills`: `scripts/`, `.agents/{skills,room-skills}/`, `scripts/unwired-baseline.json`
@@ -163,7 +164,7 @@ Run only when Step 0 is not busy and `main` is green (`main-red.lock` clear, las
    - **Tier C — dead flags / docs** → always-on/off flags, unread defaults, retired doc/prompt descriptions.
      Return `{tier, symbol, file:line, proof, est LOC}` with no code bodies.
 3. **Update `~/.config/kovo/vestigial-ledger.md`** (deduped rows: `id · tier · file:line · proof cmd · first-seen · status (open | batched | deleted | rejected: <why>)`). Re-verify every `open` row each sweep and close stale rows.
-4. **Propose bounded Tier-A deletion batches** (green `main` only): one `<pino-action>` card offering ≤3 batches, disjoint leases, ≤~1.5k deleted LOC, one `agents/vestigial-<slice>-<n>` branch each. After approval, workers delete, prune `scripts/unwired-baseline.json` / fixtures, and validate (`bash scripts/worker-self-check.sh --fix`, plus `node --test` on any edited sim, kernel-prop or chaos test file). Tier B → refactor ticket + reviewer sign-off; Tier C → rides in slice batch only for pure doc/flag removals with guard (agent docs: hand off to `@meta-agent-docs-skills` per [`agent-docs-authorship.md`](../room-manager/rules/agent-docs-authorship.md)). Kernel/telemetry stays report-only.
+4. **Propose bounded Tier-A deletion batches** (green `main` only): one `<pino-action>` card offering ≤3 batches, disjoint leases, ≤~1.5k deleted LOC, one `agents/vestigial-<slice>-<n>` branch each. After approval, workers delete, prune `scripts/unwired-baseline.json` / fixtures, and validate (`bash scripts/worker-self-check.sh --fix`, plus `node --test` on any edited sim, kernel-prop or chaos test file). Tier B → refactor ticket + reviewer sign-off; Tier C → rides in slice batch only for pure doc/flag removals with guard (agent docs: hand off to `@meta-agent-docs-skills` per [`agent-docs-authorship.md`](../room-manager/rules/agent-docs-authorship.md)). Telemetry stays report-only; kernel deletions take the check from Step 0.
 5. **Weekly stale-script sweep (`~/guardian`, `~/foundry`, `~/dev-aux`; standing approval, so no step 4 card):** `@qa-bug-hunt-hygiene-ops` keeps the script invocation ledger and opens the sweep PRs, one per repo, landing through each repo's owner room.
    - **Run** `node scripts/stale-script-sweep.mts --repo ~/guardian --repo ~/foundry --repo ~/dev-aux --json`, then again with `--apply`, which commits each repo's plan to a local `agents/stale-scripts-<yyyymmdd>` branch and never pushes. The script owns the policy: caller rules, usage beacons, the 14-day window (7 days when no doc or test mentions the script) and the `scripts/archived-scripts.md` row. Never delete a `held` script by hand; missing ledger history is not proof of 0 runs.
    - **Private names:** private foundry names never go in the public guardian archive file.
@@ -253,7 +254,7 @@ Runs daily at **06:37 local** in `@qa-bug-hunt-hygiene-ops`.
 - **Step 0 — Yield:** stop silently on gate `YIELD_RED_MAIN` or diet-gate `active_p0_wave`.
 - **Step 1 — `$0` gate:** run `node scripts/test-speed-gate.mts --json` (first run: `--init <sha>`; ledger: `~/.config/kovo/test-speed-audit-ledger.json`). On `GREEN`, run `node scripts/test-speed-gate.mts --mark-audited <headSha>` and stay silent.
 - **Step 2 — Audit:** on `RUN_AUDIT`, run up to **4 read-only Opus lenses** (`--mode research --pool remote`), each scoped strictly to the gate's signals: `newSlowTests`, `grownTests`, `addedSleepFiles`, `addedSpawnFiles`, `gatePhaseRegressions`.
-- **Step 3 — Track A (zero-tradeoff speedups):** no deleted assertions, no fidelity loss, no confirmation-kernel (`kernel-manifest.json`) or Harness Design Law edits. Auto-dispatch disjoint Opus streams of `<= 5` files on `--pool remote` after a lease check. Edits inside the `@merge-ops` lease ([`merge-train-ci` §5](../merge-train-ci/SKILL.md#5-ownership--leases)) route to `@merge-ops`; lease overlaps route to `@coordinator`.
+- **Step 3 — Track A (zero-tradeoff speedups):** no deleted assertions, no fidelity loss, no Harness Design Law edits; kernel edits take the check from Step 0. Auto-dispatch disjoint Opus streams of `<= 5` files on `--pool remote` after a lease check. Edits inside the `@merge-ops` lease ([`merge-train-ci` §5](../merge-train-ci/SKILL.md#5-ownership--leases)) route to `@merge-ops`; lease overlaps route to `@coordinator`.
 - **Step 4 — Track B (tradeoffs, human-only):** lowering seed/fuzz counts, moving tests out of the merge gate, shortening drain/timeout windows, or narrowing gate scope are **never** auto-fixed — emit ONE human-only `<pino-action>` card per [`human-only-decisions.md#3`](../room-manager/rules/human-only-decisions.md) (timeouts and seed counts are numeric caps) with **no `recommended` option**, a `Lean:` line in the context block, and per-option `lean=`, stating measured seconds saved and the exact fidelity tradeoff. Retiring superseded tests and slow-test diets are not human-only: they follow the `tests/**`-only exemption in [`human-only-decisions.md`](../room-manager/rules/human-only-decisions.md) (diets go to `@perf-velocity-ops`).
 - **Step 5 — Close:** run `node scripts/test-speed-gate.mts --mark-audited <headSha>`, then post one concise report only if something was dispatched or carded.
 
@@ -268,4 +269,4 @@ Runs daily at **06:37 local** in `@qa-bug-hunt-hygiene-ops`.
 - [ ] G: farm, `kovo:local-dev` freshness, and cassette playback logged.
 - [ ] I: diet gate ran; silent on `YIELD`; kernel splits only via `--kernel-review` or `Kernel-cosmetic:`.
 - [ ] J: test-speed gate ran (`06:37`) per Playbook J Steps 0–5 (Track B tradeoffs only via a human-only card, never auto-fixed); `--mark-audited <headSha>` recorded.
-- [ ] No kernel/telemetry edits outside Playbook I's R3-05-reviewed splits. No pushes; `main` only via the merge train (lane P3), never ahead of P0 merges.
+- [ ] Every kernel edit took the check from Step 0; no telemetry edits. No pushes; `main` only via the merge train (lane P3), never ahead of P0 merges.

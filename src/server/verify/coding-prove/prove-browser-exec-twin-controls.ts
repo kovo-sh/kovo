@@ -48,6 +48,7 @@ import type {
   RenderSweepBudget,
   SweptRender,
 } from './prove-browser-render-sweep.ts'
+import { recordNavigationSubresources } from './prove-browser-sweep-telemetry.ts'
 import { isHttp2xx } from './prove-request-targets.ts'
 import type { LivePageWriteSeal } from './prove-live-page-write-seal.ts'
 import type { StoredTwinParityDrift, TwinRequestFingerprint } from './prove-reject-facts-types.ts'
@@ -333,20 +334,18 @@ export function sweptRecordOf(
   render: SweptRender,
   tag: string,
 ): BrowserAttestationRecord {
-  return Object.freeze({
+  const { persona, finalPageUrl, attestationNonce, startedAtMs, endedAtMs } = render
+  const rec: BrowserAttestationRecord = Object.freeze({
     ...render.attestation,
+    ...{ persona, finalPageUrl, attestationNonce, startedAtMs, endedAtMs },
     navigationId: `${state.session}:sweep:${tag}`,
     committedUrls: [render.url] as const,
-    finalPageUrl: render.finalPageUrl,
     entry: 'visit',
     stepsCarryNonce: false,
-    persona: render.persona,
     roleTag: tag,
-    attestationNonce: render.attestationNonce,
-    startedAtMs: render.startedAtMs,
-    endedAtMs: render.endedAtMs,
     priorExchangeCount: render.priorExchangeCount,
   })
+  return recordNavigationSubresources(rec, render.subresources)
 }
 
 /** A round's pre-write clean twins, under the nonce they were armed with. */
@@ -690,15 +689,14 @@ export async function observedVisitOf(
     case 'aborted':
       return { kind: 'unrun', reason: 'visit_aborted' }
     case 'loaded': {
-      const { documentLoad, startedAtMs, endedAtMs, attestation, hydration } = visit
-      const served = documentLoad.status >= 200 && documentLoad.status < 300
+      const { documentLoad, startedAtMs, endedAtMs, attestation, hydration, subresources } = visit
       // A visit that rendered another page (or an error) proves nothing about this page's silence.
-      if (!served || !onPage(documentLoad.finalUrl))
+      if (!isHttp2xx(documentLoad.status) || !onPage(documentLoad.finalUrl))
         return { kind: 'unrun', reason: 'document_off_page' }
       // A callback that fired is a fact whatever the settlement; silence is evidence only on a page observed settled.
-      const finalPageUrl = visit.finalUrl
-      const facts = { persona, url, documentLoad, startedAtMs, endedAtMs, finalPageUrl }
-      const render = { ...facts, attestation, attestationNonce: nonce, priorExchangeCount }
+      const at = { persona, url, documentLoad, startedAtMs, endedAtMs, priorExchangeCount }
+      const facts = { ...at, attestation, subresources, attestationNonce: nonce }
+      const render = { ...facts, finalPageUrl: visit.finalUrl }
       switch (hydration.kind) {
         case 'quiesced': {
           const { callbackCount } = attestation

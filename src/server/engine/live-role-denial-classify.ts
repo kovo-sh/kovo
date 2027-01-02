@@ -10,6 +10,7 @@ import { LIVE_ROLE_DENIAL_LEDGER_BUDGETS } from '../core/budgets/run-safety-budg
 import { BROKER_OWNED_HEADERS } from '../core/http/credential-headers.ts'
 import { isStrictSafeMethod } from '../core/http/crud-methods.ts'
 import { framingHeadersOf } from '../core/http/framing-headers.ts'
+import { sentHeaderFields } from '../core/http/header-planes.ts'
 import { HOP_BY_HOP_HEADERS } from '../core/http/hop-by-hop.ts'
 import type { RecordedRequestExchange } from '../core/ports/recorded-exchange.ts'
 import type { DecodedRequest } from '../protocol/operation-ir.ts'
@@ -148,13 +149,22 @@ function parityOf(
       .join('\n'),
   )
 }
-/** Anti-forgery carrier names this request sent with a non-empty value (values never kept: per-session tokens). */
-function antiForgeryCarriage(headers: Readonly<Record<string, string>> | undefined): string {
+/** Stands for a token header of any name (no header name has a space). */
+const ANY_TOKEN_HEADER = 'token header'
+/**
+ * Anti-forgery carrier names this request sent with a non-empty value (values never kept: per-session tokens), plus
+ * {@link ANY_TOKEN_HEADER} when one was a token header or `isSentEarlier` says so.
+ */
+function antiForgeryCarriage(
+  headers: Readonly<Record<string, string>>,
+  isSentEarlier: boolean,
+): string {
   const names = new Set<string>()
   for (const [k, v] of Object.entries(headers ?? {})) {
     const name = k.trim().toLowerCase()
     if (hasHeaderName(ANTI_FORGERY_CARRIERS, name) && String(v).trim()) names.add(name)
   }
+  if (isSentEarlier || [...names].some(name => name !== 'origin')) names.add(ANY_TOKEN_HEADER)
   return [...names].sort().join(',')
 }
 /** `true` when the member variant omitted an anti-forgery carrier the owner control sent. */
@@ -175,7 +185,7 @@ function redirectHeaderOf(headers: Readonly<Record<string, string>> | undefined)
   }
   return ''
 }
-function isNonSelfRedirect(ex: LiveRoleDenialExchange): boolean {
+function isNonSelfRedirect(ex: VetoTranscriptExchange): boolean {
   const base = `${ex.origin}${ex.pathAndQuery}`
   const rawLoc = redirectHeaderOf(ex.responseHeaders)
   const low = rawLoc.toLowerCase()
@@ -201,7 +211,7 @@ export function toWitnessSnapshot(
   attested: readonly string[],
 ): RecordedRequestExchange {
   const kept = Object.fromEntries(
-    Object.entries(ex.requestHeaders ?? {}).filter(
+    Object.entries(ex.requestHeaders).filter(
       ([k]) => !hasHeaderName(SNAPSHOT_STRIPPED_HEADERS, k.trim().toLowerCase()),
     ),
   )
@@ -244,7 +254,7 @@ export interface ClassifyInput {
  * reads the status alone; `outcome` adds the protocol envelope, where a refusal member beside a served record is no
  * denial (it folds to `error`), so the exchange stays `soft_2xx`.
  */
-function sideOf(ex: LiveRoleDenialExchange, method: string, dReq: DecodedRequest): ClassifiedSide {
+function sideOf(ex: VetoTranscriptExchange, method: string, dReq: DecodedRequest): ClassifiedSide {
   const body = ex.responseBody ?? ''
   const wire = foldStatus(ex.status)
   const outcome = foldOutcome({ ...ex, responseBody: body }, { decodedRequest: dReq })
@@ -269,7 +279,9 @@ function sideOf(ex: LiveRoleDenialExchange, method: string, dReq: DecodedRequest
 
 /** Pure entry of one decoded principal exchange; `null` = never indexable (no differential side or session expiry). */
 export function classifyExchange(input: ClassifyInput): Classified | null {
-  const { ex, dReq, seq, sentAfter, origin, method, credKey, tenant, snapshot } = input
+  const { dReq, seq, sentAfter, origin, method, credKey, tenant, snapshot } = input
+  const requestHeaders = sentHeaderFields(input.ex.requestHeaders)
+  const ex = { ...input.ex, requestHeaders }
   const side = sideOf(ex, method, dReq)
   // Audit #1 P0-2: an expiry-classified exchange (401 teardown, login redirect / shell) is session loss, never a pair.
   if (side.kind === 'none' || ex.session.kind === 'expired') return null
@@ -280,7 +292,7 @@ export function classifyExchange(input: ClassifyInput): Classified | null {
     seq,
     sentAfter,
     key: `${origin}|${method}|${pathAndQuery}|${sha(canonicalBody(ex.requestBody))}`,
-    parity: parityOf(ex.requestHeaders, new Set(attested)),
+    parity: parityOf(requestHeaders, new Set(attested)),
     exchangeId,
     pathAndQuery,
     status,
@@ -291,7 +303,9 @@ export function classifyExchange(input: ClassifyInput): Classified | null {
     side,
     snapshot,
     attested,
-    carriage: isStrictSafeMethod(method) ? '' : antiForgeryCarriage(ex.requestHeaders),
+    carriage: isStrictSafeMethod(method)
+      ? ''
+      : antiForgeryCarriage(requestHeaders, ex.csrfHeaderSentEarlier === true),
     jsonResponse:
       parsedBody.ok && (isPlainObj(parsedBody.value) || Array.isArray(parsedBody.value)),
     route: routeFacts(ex.routeModuleId, ex.routeExclusiveVerified, ex.sharedScopeIds),

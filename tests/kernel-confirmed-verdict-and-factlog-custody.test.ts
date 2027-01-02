@@ -29,6 +29,7 @@ import type {
 import * as evidenceProvenance from '../src/server/evidence-provenance.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { createKernel, mintKernelConfirmedVerdict } from '../src/server/kernel/index.ts'
+import { kernelExchangeOf } from './helpers/kernel-exchange.ts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -40,8 +41,12 @@ const brokerRequestFitsPort: Pick<
 > extends KernelBrokerRequestPort
   ? true
   : false = true
-const brokerExchangeFitsPort: BrokerExchangeResult extends KernelBrokerExchangePort ? true : false =
-  true
+// The sent headers are no plain record: `sentHeaderFields` is how they are handed to the kernel.
+const brokerExchangeFitsPort: ReturnType<
+  typeof kernelExchangeOf<BrokerExchangeResult>
+> extends KernelBrokerExchangePort
+  ? true
+  : false = true
 
 test('HostFactLog keys exchanges on a validated ExchangeId and fails closed on invalid ids', () => {
   assert.equal(parseExchangeId('ex-bh3-fam-/api/items'), 'ex-bh3-fam-/api/items')

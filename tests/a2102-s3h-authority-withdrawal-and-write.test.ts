@@ -318,8 +318,8 @@ describe('1. a peer manager stripped of its groups', () => {
   test('CLEAN: another write fell in the window, on the capsule or on the run alone', async () => {
     for (const at of ['w', 'read_2', 'third', 'alive']) {
       const wire = await wireOf(insertedBefore(WITHDRAWN, at, OTHER_WRITE))
-      assert.equal(changeOf(capsuleOf(wire), wire), 'source_only', at)
-      assert.equal(changeOf(capsuleOf(wire.filter(w => w.id !== 'x')), wire), 'source_only', at)
+      assert.equal(changeOf(capsuleOf(wire), wire), 'accepted_write', at)
+      assert.equal(changeOf(capsuleOf(wire.filter(w => w.id !== 'x')), wire), 'accepted_write', at)
     }
   })
 
@@ -337,25 +337,25 @@ describe('1. a peer manager stripped of its groups', () => {
   test('CLEAN: a lapsed session, or none shown to work since', async () => {
     const wire = await wireOf(WITHDRAWN)
     const lapsed = wire.map(w => (w.id === 'read_2' ? { ...w, status: 401 } : w))
-    assert.equal(changeOf(capsuleOf(lapsed), lapsed), 'source_only')
+    assert.equal(changeOf(capsuleOf(lapsed), lapsed), 'accepted_write')
     assert.deepEqual(selectedOf(capsuleOf(lapsed)), [])
-    assert.equal(await settle(without(WITHDRAWN, 'alive')), 'source_only')
+    assert.equal(await settle(without(WITHDRAWN, 'alive')), 'accepted_write')
     const news: Step = ['alive', 'mgr-b', 'GET', '/api/news']
     const anonNews: Step = ['anon_news', null, 'GET', '/api/news']
     const publicPage = [...without(WITHDRAWN, 'alive'), news, anonNews]
     assert.equal(
       await settle(publicPage),
-      'source_only',
+      'accepted_write',
       'a public page answers a dead session too',
     )
   })
 
   test('CLEAN: no third manager still served, or one served only before the edit', async () => {
-    assert.equal(await settle(without(WITHDRAWN, 'third')), 'source_only')
+    assert.equal(await settle(without(WITHDRAWN, 'third')), 'accepted_write')
     const early: Step = ['third', 'mgr-c', 'GET', REPORTS]
     assert.equal(
       await settle(insertedBefore(without(WITHDRAWN, 'third'), 'w', early)),
-      'source_only',
+      'accepted_write',
     )
   })
 
@@ -364,7 +364,7 @@ describe('1. a peer manager stripped of its groups', () => {
       if (id === 'w') return [id, who, method, '/api/users/1/permissions', body]
       return [id, who === 'mgr-b' ? 'mgr-a' : who, method, path, body]
     })
-    assert.equal(await settle(own), 'source_only')
+    assert.equal(await settle(own), 'accepted_write')
   })
 })
 
@@ -423,7 +423,7 @@ describe('2. a write the edit opened', () => {
     assert.ok(settled.kind === 'live_effect' && settled.effect.kind === 'authority_gain')
     assert.ok(settled.effect.change === 'persisted_write_opened')
     assert.equal(settled.effect.persistence, 'credential_takeover')
-    assert.equal(changeOf(capsuleOf(wire), wire), 'source_only', 'CLEAN: nobody witnessed it')
+    assert.equal(changeOf(capsuleOf(wire), wire), 'accepted_write', 'CLEAN: nobody witnessed it')
   })
 
   test('CLEAN: the edit was refused, so the write stays refused', async () => {
@@ -431,15 +431,15 @@ describe('2. a write the edit opened', () => {
   })
 
   test('CLEAN: a bare success that no other view shows', async () => {
-    assert.equal(await settle(without(TITLED, 'card_1', 'card_2')), 'source_only')
+    assert.equal(await settle(without(TITLED, 'card_1', 'card_2')), 'accepted_write')
     assert.deepEqual(selectedOf(capsuleOf(await wireOf(without(TITLED, 'card_1', 'card_2')))), [])
   })
 
   test('CLEAN: another write fell between the two, on the capsule or on the run alone', async () => {
     for (const at of ['w', 'card_1']) {
       const wire = await wireOf(insertedBefore(TITLED, at, OTHER_WRITE))
-      assert.equal(changeOf(capsuleOf(wire), wire), 'source_only', at)
-      assert.equal(changeOf(capsuleOf(wire.filter(w => w.id !== 'x')), wire), 'source_only', at)
+      assert.equal(changeOf(capsuleOf(wire), wire), 'accepted_write', at)
+      assert.equal(changeOf(capsuleOf(wire.filter(w => w.id !== 'x')), wire), 'accepted_write', at)
     }
     assert.equal(
       await settle([OTHER_WRITE, ...TITLED]),
@@ -450,16 +450,16 @@ describe('2. a write the edit opened', () => {
 
   test('CLEAN: the refused request differed, or its session had lapsed', async () => {
     const other: Step = ['try_1', 'mgr-a', 'PATCH', '/api/users/2/title', { title: 'another' }]
-    assert.equal(await settle([other, ...without(TITLED, 'try_1')]), 'source_only')
+    assert.equal(await settle([other, ...without(TITLED, 'try_1')]), 'accepted_write')
     const wire = await wireOf(TITLED)
     const lapsed = wire.map(w => (w.id === 'try_1' ? { ...w, status: 401 } : w))
-    assert.equal(changeOf(capsuleOf(lapsed), lapsed), 'source_only')
+    assert.equal(changeOf(capsuleOf(lapsed), lapsed), 'accepted_write')
     const facts = capsuleOf(wire).facts.map(f =>
       f.exchangeId === 'try_2'
         ? { ...f, requestHeaders: { ...JSON_TYPE, 'x-csrf-token': 'kv-token' } }
         : f,
     )
-    assert.equal(changeOf(capsuleOf(wire, { facts }), wire), 'source_only', 'a missing token')
+    assert.equal(changeOf(capsuleOf(wire, { facts }), wire), 'accepted_write', 'a missing token')
   })
 })
 
@@ -560,9 +560,9 @@ describe('4. a read the edit opened', () => {
 
   test("CLEAN: the only other reader is a token of the actor's or the grantee's; TP: of a third account", async () => {
     for (const [reader, id, change] of [
-      ['mgr-a', 1, 'source_only'],
-      ['mgr-c', 1, 'source_only'],
-      ['mgr-c', 3, 'source_only'],
+      ['mgr-a', 1, 'accepted_write'],
+      ['mgr-c', 1, 'accepted_write'],
+      ['mgr-c', 3, 'accepted_write'],
       ['mgr-a', 3, 'read_opened'],
       ['mgr-c', 2, 'read_opened'],
     ] as const) {
@@ -604,7 +604,7 @@ describe('4. a read the edit opened', () => {
       ])
         assert.equal(
           await settle([...befores, STRIP, PAGE_2, READ_2, ...controls]),
-          'source_only',
+          'accepted_write',
           JSON.stringify([befores, controls]),
         )
   })

@@ -730,7 +730,7 @@ lands(
       ],
       { probe: 1 },
     )
-    assert.equal(settledOf(noop), 'source_only')
+    assert.equal(settledOf(noop), 'live_effect:accepted_write')
   },
 )
 
@@ -755,7 +755,7 @@ lands(
   },
 )
 test('G4 clean twin: another object that went missing is not the one the probe deleted', () => {
-  assert.equal(settledOf(graphqlDelete('8')), 'source_only')
+  assert.equal(settledOf(graphqlDelete('8')), 'live_effect:accepted_write')
 })
 
 /** The order `peer_x` read before and after an empty-body `approve`, one body per read. */
@@ -787,14 +787,17 @@ test('G4 clean twins: a no-op beside drifting leaves, or no stationary baseline,
     views: 40 + n,
     servedAt: 1_767_600_000_000 + n * 1_250,
   })
-  assert.equal(settledOf(approval([drifting(1), drifting(2)], drifting(3))), 'source_only')
+  assert.equal(
+    settledOf(approval([drifting(1), drifting(2)], drifting(3))),
+    'live_effect:accepted_write',
+  )
   assert.equal(
     settledOf(approval([PENDING], APPROVED)),
-    'source_only',
+    'live_effect:accepted_write',
     'one read shows no baseline',
   )
   const moving = approval([PENDING, { ...PENDING, state: 'review' }], APPROVED)
-  assert.equal(settledOf(moving), 'source_only', 'the leaf already moved on its own')
+  assert.equal(settledOf(moving), 'live_effect:accepted_write', 'the leaf already moved on its own')
 })
 
 // ------------------------------------------------------------------------------------------------

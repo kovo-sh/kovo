@@ -23,7 +23,7 @@ import {
   type ThinWireSettlement,
 } from '../src/server/verify/policy-corroboration/thin-wire-effect.ts'
 import { authzCoreOf } from '../src/server/verify/replay/kis-authz-core-shape.ts'
-import { grantReadingOf } from './helpers/earlier-grants.ts'
+import { grantReadingOf, shownEventsOf } from './helpers/earlier-grants.ts'
 import {
   crossScript,
   ONE_WORKSPACE,
@@ -172,11 +172,12 @@ async function openRound(round: AuthzLoopbackRound) {
   const isSealed = /already sealed for Tier-2/.test(rejectHintOf(out)?.diagnosis ?? '')
   assert.equal(isSealed, (out.hint ?? '').includes(QUALIFIES), why)
   const stored = settled(capsule)
-  // The surface ledger holds the round as sealed exactly when the review admits its capsule.
+  // The surface ledger holds the round as sealed exactly when its capsule shows an effect: an accepted write is reviewed from
+  // source as it stands, and stays open to the prover, whose next readback would show whether it changed anything.
   const sealed = { kind: 'named', claims: sealedClaimsOf(out) }
   const rounds = [out.timeline?.map(x => x.exchangeId)]
   const verdict =
-    stored.kind === 'live_effect'
+    stored.kind === 'live_effect' && stored.effect.kind !== 'accepted_write'
       ? { kind: 'policy_sealed', outcome: 'open', sealed, rounds }
       : { kind: 'kernel_judged', outcome: 'open' }
   assert.deepEqual(proofSettlementStateOf(out), verdict, why)
@@ -198,7 +199,7 @@ describe('an open policy tells the prover what the Tier 2 review will make of it
 
   test('served_only: a readback that never shows the value as sent is no witness, so the hint names the missing leg', async () => {
     const { hint, stored, count, why } = await openRound(editRound(serveRewritten))
-    assert.ok(stored.kind === 'source_only' && stored.witness.kind === 'served_only', why)
+    assert.ok(stored.kind === 'live_effect' && stored.effect.kind === 'accepted_write', why)
     assert.ok((count('source_only') ?? 0) > 0, why)
     assert.ok(hint.includes(`${NOT_YET} (served_only)`), why)
     assert.match(
@@ -224,7 +225,11 @@ describe('an open policy tells the prover what the Tier 2 review will make of it
     assert.ok(hint.includes(QUALIFIES) && !hint.includes('NOT '), why)
     const { refused, shown } = grantReadingOf(capsule)
     assert.equal(refused, null, why)
-    assert.deepEqual(shown?.events, ['PUT /api/members/usr_mia_41c7/role -> 200'], why)
+    assert.deepEqual(
+      shownEventsOf(capsule, shown),
+      ['PUT /api/members/usr_mia_41c7/role -> 200'],
+      why,
+    )
   })
 
   test('neutral: a round no core judged has no capsule to read, so its hint claims neither', async () => {

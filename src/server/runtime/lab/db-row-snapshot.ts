@@ -125,6 +125,9 @@ export interface DbSnapshotReadOutcome {
  */
 export type CanaryCellPolicy = 'one' | 'any_in_one_row'
 
+/** `database_unverified` detail of a lab that holds no database at all: nothing failed, there is no plane to read. */
+export const LAB_DB_NONE_REACHABLE = 'lab_db_none_reachable'
+
 /** Where one host canary sits: the ONE keyed row holding it and its lab database, or why no single row can be named. */
 export type CanaryLocation =
   | {
@@ -134,6 +137,8 @@ export type CanaryLocation =
       readonly plantIndex: number
     }
   | { readonly kind: 'refused'; readonly reason: 'row_absent' | 'row_unkeyed' }
+  /** The plaintext holds no kernel token (a typed UUID canary): never searched for, so it says nothing of any row. */
+  | { readonly kind: 'refused'; readonly reason: 'canary_untokened' }
   /** Several rows / cells / databases hold it: `cause` types why (still refused, never narrowed by the cause). */
   | { readonly kind: 'refused'; readonly reason: 'row_ambiguous'; readonly cause: AmbiguousCause }
   /** No verified database could answer: `detail` names why (the failed candidates, discovery or read error). */

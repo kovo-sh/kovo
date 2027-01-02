@@ -59,6 +59,7 @@ import { recordedWsHeaders } from './helpers/recorded-ws-headers.ts'
 import { codeGraphSettled } from './helpers/code-graph-settled.ts'
 import { SOURCE_REPO_DIR } from './helpers/source-repo.ts'
 import { err, ok as served } from '../src/server/core/fx/result.ts'
+import { sentHeadersOf } from '../src/server/boundary/transport/broker-outbound-request-plane.ts'
 
 /** A persona hop carries the broker's credential attestation, exactly as live egress forwards it. */
 const withBrokerAttestation = (
@@ -1029,7 +1030,7 @@ function custodyHarness(runId: string, echo = false, opts: CustodyHarnessOptions
       status: res.status,
       credKey: req.principalId ?? null,
       tenant: tenantOf.get(req.principalId ?? '') ?? null,
-      requestHeaders: req.headers ?? {},
+      requestHeaders: sentHeadersOf(req.headers ?? {}),
       requestBody: req.body ?? null,
       responseHeaders: headers,
       responseBody: res.body,

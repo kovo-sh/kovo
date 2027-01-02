@@ -12,6 +12,7 @@ import { createBrowserVisitRecorder } from '../src/server/engine/live-browser-vi
 import { LiveRoleDenialLedger } from '../src/server/engine/live-role-denial-ledger.ts'
 import { sealHostFactEvidence } from '../src/server/host-fact-evidence-view.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
+import { sentHeadersOf } from '../src/server/boundary/transport/broker-outbound-request-plane.ts'
 
 const visit = (pathAndQuery: string, durationMs: number): BrokerExchangeResult => {
   const hop: Partial<BrokerExchangeResult> = {
@@ -20,7 +21,7 @@ const visit = (pathAndQuery: string, durationMs: number): BrokerExchangeResult =
     pathAndQuery,
     personaHandle: null,
     status: 200,
-    reqHeaders: brokerHeaderFields({ accept: 'text/html' }),
+    reqHeaders: sentHeadersOf({ accept: 'text/html' }),
     reqBody: null,
     respHeaders: brokerHeaderFields({ 'content-type': 'text/html' }),
     body: '<html></html>',

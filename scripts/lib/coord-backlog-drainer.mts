@@ -48,8 +48,6 @@ import {
   type RecallSprintLock,
 } from './coord-backlog-drainer-sprint-lock.mts'
 import { briefItem, briefLintSkip, type BriefLintSkip } from './coord-backlog-drainer-brief.mts'
-import { repeatPatchSkipOf, summarizeRepeatPatchSkips } from './coord-backlog-drainer-brief.mts'
-import type { RepeatPatchSkipped } from './coord-backlog-drainer-brief.mts'
 import { failingTestNote, failingTestOf } from './coord-backlog-drainer-failing-test.mts'
 import type { FailingTest } from './coord-backlog-drainer-failing-test.mts'
 import { backlogLane, FEED_LANES, route } from './coord-backlog-drainer-route.mts'
@@ -142,7 +140,6 @@ interface Wave {
   lanes: FeedLane[]
   launches: WaveLaunchClaims
   skippedBriefLint: BriefLintSkip[]
-  repeatPatchSkipped: RepeatPatchSkipped
   placements: (Reservation & { node: string })[]
   manifest: { title: string; jobs: RoutedJob[] }
   manifestPath: string
@@ -160,7 +157,6 @@ type Decision =
       status: 'blocked'
       reason: 'no-eligible-items'
       skippedBriefLint?: BriefLintSkip[]
-      repeatPatchSkipped?: RepeatPatchSkipped
       /** Ready streams held back only because a live job of the same stream has no resolvable lease. */
       blockedByLeaselessStream?: string[]
     }
@@ -169,7 +165,6 @@ type Decision =
       status: 'blocked'
       reason: 'no-headroom'
       waits: Partial<Record<PoolTarget, string>>
-      repeatPatchSkipped?: RepeatPatchSkipped
     }
   | { status: 'planned'; wave: Wave }
 
@@ -404,13 +399,6 @@ export async function planWave(
     if (skip) skippedBriefLint.push(skip)
     return skip === null
   }
-  const repeatPatchSkip = repeatPatchSkipOf(repoDir)
-  const patchSkips: RepeatPatchSkipped['items'] = []
-  const patchClear = (item: BacklogItem) => {
-    const skip = repeatPatchSkip(item)
-    if (skip) patchSkips.push(skip)
-    return skip === null
-  }
   const p0Clear = (item: BacklogItem) => {
     const skip = p0YieldSkip(item, fleet.p0Streams, { meet: leasesMeet, kernelLease })
     if (skip) skippedBriefLint.push(skip)
@@ -455,13 +443,7 @@ export async function planWave(
   const byLane = new Map<FeedLane, BacklogItem[]>([['wave', []]])
   for (const ready of waves.values()) {
     const row = waveItem(ready, repoDir)
-    if (
-      free(row) &&
-      kernelApproved(ready) &&
-      subsystemClear(row) &&
-      patchClear(row) &&
-      lintClean(row)
-    )
+    if (free(row) && kernelApproved(ready) && subsystemClear(row) && lintClean(row))
       byLane.get('wave')!.push(row)
   }
   // Lint before ranking: a skipped item never displaces a file-overlapping healthy sibling from the wave.
@@ -474,7 +456,6 @@ export async function planWave(
       !qaClear(item) ||
       !p0Clear(item) ||
       !subsystemClear(item) ||
-      !patchClear(item) ||
       !lintClean(item)
     )
       continue
@@ -483,8 +464,6 @@ export async function planWave(
     const lane = backlogLane(item)
     byLane.set(lane, [...(byLane.get(lane) ?? []), item])
   }
-  const repeatPatchSkipped = summarizeRepeatPatchSkips(patchSkips)
-  const patchDetail = patchSkips.length ? { repeatPatchSkipped } : {}
   // Kernel streams beyond the target wait for a later tick. Live kernel-leased jobs hold their share.
   let kernelRoom =
     kernelStreams - occupied.filter(job => job.lease !== null && kernelLease(job.lease)).length
@@ -506,7 +485,6 @@ export async function planWave(
       status: 'blocked',
       reason: 'no-eligible-items',
       ...(skippedBriefLint.length ? { skippedBriefLint } : {}),
-      ...patchDetail,
       ...(leaselessHolds.size ? { blockedByLeaselessStream: [...leaselessHolds] } : {}),
     }
   const demands = ranked.map(demandOf)
@@ -528,7 +506,7 @@ export async function planWave(
   )
   const selected = admitted.map(index => ranked[index]!)
   const first = selected[0]
-  if (!first) return { status: 'blocked', reason: 'no-headroom', waits, ...patchDetail }
+  if (!first) return { status: 'blocked', reason: 'no-headroom', waits }
   const claims = selected.flatMap(item => waves.get(item.id) ?? [])
 
   const dir = waveFolder(
@@ -582,7 +560,6 @@ export async function planWave(
       launches:
         claims.length && waveFeed !== null ? { ledgerPath: waveFeed.ledgerPath, claims } : null,
       skippedBriefLint,
-      repeatPatchSkipped,
       placements,
       manifest: {
         ...manifest,

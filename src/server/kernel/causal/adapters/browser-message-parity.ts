@@ -15,10 +15,10 @@
  *    twin navigation, carrying the inert twin token) on a clean twin that never presented the nonce, so the channel
  *    provably delivered without the nonce executing.
  */
+import { sinkNonceTexts } from '../../../core/http/sink-nonce-plane.ts'
 import { strictHostChain, type HostSpanRecord } from '../../support/browser-stack-custody.ts'
 import { normalizeHttpOrigin } from '../../support/host-exchange-witness.ts'
 import { compareSchemefulSite } from '../../support/schemeful-site.ts'
-import { decodeComponentOrNull } from '../../wire-leaves.ts'
 import type { EffectRejectCode } from '../effects/effect-module-contract.ts'
 
 /** What the host found in a received message's data (`unreadable`: over-ceiling or unserializable). */
@@ -115,12 +115,8 @@ const canaryOrigin = (raw: string): string | null => {
 }
 
 /** A plane carries (or, undecodable, may carry) the nonce verbatim or percent-encoded. */
-const planeCarries = (raw: string, nonce: string): boolean => {
-  if (raw.includes(nonce)) return true
-  if (!raw.includes('%')) return false
-  const decoded = decodeComponentOrNull(raw)
-  return decoded === null || decoded.includes(nonce)
-}
+const planeCarries = (raw: string, nonce: string): boolean =>
+  sinkNonceTexts(raw, { kind: 'uri_component' })?.some(t => t.includes(nonce)) ?? true
 
 /**
  * Receipt custody shared by the probe and twin receipts: isolated-world trusted event from the canary origin, received

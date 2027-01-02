@@ -10,6 +10,7 @@
 import { isUnauthenticatedPersonaId } from '../core/auth/unauthenticated-persona.ts'
 import { LIVE_ROLE_DENIAL_LEDGER_BUDGETS } from '../core/budgets/run-safety-budgets-witness.ts'
 import { isStrictSafeMethod } from '../core/http/crud-methods.ts'
+import { type SentRequestHeaders, sentHeaderFields } from '../core/http/header-planes.ts'
 import { assertNever } from '../run-status.ts'
 import { operationIsBatch } from '../protocol/operation-calls.ts'
 import { decodeProtocolRequest } from '../protocol/operation-ir.ts'
@@ -55,7 +56,10 @@ export type LedgerSession =
   | { readonly kind: 'unattested' }
   | { readonly kind: 'expired' }
 /** What the same-origin veto transcript records: it never pairs, so it reads neither host order nor session. */
-export type VetoTranscriptExchange = Omit<LiveRoleDenialExchange, 'hostOrder' | 'session'>
+export type VetoTranscriptExchange = Omit<
+  LiveRoleDenialExchange,
+  'hostOrder' | 'session' | 'requestHeaders'
+> & { readonly requestHeaders: Readonly<Record<string, string>> }
 
 export interface LiveRoleDenialExchange {
   readonly exchangeId: string
@@ -71,7 +75,9 @@ export interface LiveRoleDenialExchange {
    * (ledger completions recorded by then). Completion `seq` never proves "sent after"; out of range => 0 (fail closed).
    */
   readonly dispatchedAfter: number
-  readonly requestHeaders?: Readonly<Record<string, string>>
+  readonly requestHeaders: SentRequestHeaders
+  /** Set when a followed redirect dropped an anti-forgery header: an earlier request sent it, `requestHeaders` lacks it. */
+  readonly csrfHeaderSentEarlier?: boolean
   readonly requestBody?: string | null
   readonly responseHeaders?: Readonly<Record<string, string>>
   readonly responseBody?: string | null
@@ -254,7 +260,8 @@ export class LiveRoleDenialLedger {
   }
 
   recordExchange(ex: LiveRoleDenialExchange): void {
-    this.transcript.record(ex, ex.hostOrder)
+    const requestHeaders = sentHeaderFields(ex.requestHeaders)
+    this.transcript.record({ ...ex, requestHeaders }, ex.hostOrder)
     const c = this.classify(ex)
     if (!c) return
     const slot = this.index.get(c.key) ?? []
@@ -303,7 +310,9 @@ export class LiveRoleDenialLedger {
     const method = ex.method.trim().toUpperCase(),
       origin = ex.origin.trim().toLowerCase().replace(/\/+$/, '')
     const attested = attestedAuthHeaderNames(ex.attestedAuthHeaders),
-      snapshot = toWitnessSnapshot(ex, origin, method, credKey, seq, attested),
+      requestHeaders = sentHeaderFields(ex.requestHeaders),
+      opened = { ...ex, requestHeaders },
+      snapshot = toWitnessSnapshot(opened, origin, method, credKey, seq, attested),
       d = ex.dispatchedAfter,
       sentAfter = Number.isSafeInteger(d) && d >= 0 && d < seq ? d : 0
     this.snapshotOrder.set(snapshot, Object.freeze({ seq, sentAfter }))
@@ -312,7 +321,7 @@ export class LiveRoleDenialLedger {
       origin: ex.origin,
       method,
       path: ex.pathAndQuery,
-      headers: ex.requestHeaders,
+      headers: requestHeaders,
       body: ex.requestBody ?? undefined,
     })
     // C68: a batched GraphQL / RPC exchange is never one operation's witness.

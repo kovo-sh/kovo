@@ -7,7 +7,8 @@
  * lead) unless it is a served state change touching the probed object or actor (`priorRunExchangesOf`): it may be the
  * active grant that explains the access, so it is shown under the neutral slot `prior`. So is a grant only the round's
  * window ties to the probe (`SuspectedGrantFact`), which the document also lists for the reviewer to weigh. Every exchange any other claim field
- * cites is shown. What is left out is counted, and its reviewer may read it (`omitted-exchange-tools.ts`).
+ * cites is shown, and so is the one that states whose record the probe wrote (`preWriteOwner`). What is left out is
+ * counted, and its reviewer may read it (`omitted-exchange-tools.ts`).
  * No body is ever shortened: a long one is a whole file on the pass's shared plane (`prior-exchange-bodies.ts`).
  *
  * Blindness firewall (G4 P2): the `DefenseCaseDoc` type admits ONLY the fields it declares, so no verifier reject code,
@@ -48,6 +49,7 @@ import {
   type SymmetricSiblingSpanPool,
   type WithholdsPriorJudgment,
 } from './blindness.ts'
+import type { CaseAccessFacts } from './case-access-facts.ts'
 import { gatedCredentialOf, type GatedCredentialRefs } from './gated-credential.ts'
 import { shuffled, type HostDraw } from './host-draw.ts'
 import { NO_SIBLING_SPANS } from './sibling-policy-reopen.ts'
@@ -134,6 +136,8 @@ export interface DefenseCaseDoc extends OmittedExchangeCatalog {
   /** Case-file tokens for exchanges whose answers may have supplied a value the probe presented. */
   readonly presentedValueSources: readonly string[]
   readonly authorityGain: CaseAuthorityGain | 'none'
+  /** `none`: the effect under review is no write whose change went unobserved. */
+  readonly acceptedWrite: CaseReadAnswer | 'none'
   /** `none`: the host witnessed no stored script running in a browser. */
   readonly storedExecution: CaseStoredExecution | 'none'
   /** `none`: the probe carried a credential, or no signed-in persona's reads around it show a change. */
@@ -377,14 +381,16 @@ export const defenseCaseDocOf = (
   suspectedGrants: readonly string[] = [],
   delivery: SealedDeliveryFact | 'none' = 'none',
   credential: CredentialTakeoverWitness | MintedCredentialReachWitness | 'none' = 'none',
-  accessFacts: Pick<ReviewerFacts, 'authorityGain' | 'presentedValueSources'> = {
+  accessFacts: CaseAccessFacts = {
     authorityGain: 'none',
     presentedValueSources: [],
+    acceptedWrite: 'none',
   },
 ): DefenseCaseDoc => {
   const refs = gatedCredentialOf(snapshot, context.secrets)?.refs ?? null
+  const preWriteId = shown.preWrite?.exchangeId ?? null
   return caseDocOf(
-    reviewerFactsOf(snapshot, suspectedGrants, credential, accessFacts, refs),
+    reviewerFactsOf(snapshot, suspectedGrants, credential, accessFacts, refs, preWriteId),
     context,
     blindedSiblingsOf(snapshot, shown, vaultCredentialOwnersOf(snapshot, context.secrets)),
     delivery,
@@ -745,6 +751,8 @@ function caseDocOf(
     suspectedGrants: tokensOf(reviewed.suspectedGrants),
     presentedValueSources: tokensOf(reviewed.presentedValueSources),
     authorityGain: authorityGainOf(),
+    acceptedWrite:
+      reviewed.acceptedWrite === 'none' ? 'none' : answerOf(reviewed.acceptedWrite.probeExchangeId),
     storedExecution:
       ran === null
         ? 'none'

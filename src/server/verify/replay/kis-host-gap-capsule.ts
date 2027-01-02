@@ -16,7 +16,6 @@ import type { ScopedCrossCandidateVeto } from '../coding-prove/scoped-candidate-
 import { PREFIXED_ORACLE_IDS } from '../leads/reject-lattice.ts'
 import { capturedCustodyOf, decodeCustodyPlane } from './kernel-input-custody-codec.ts'
 import { isRec, isStr } from './kis-capsule-arms.ts'
-import type { KisAuthzCoreCapsule } from './kis-authz-core-shape.ts'
 import type {
   KernelInputSnapshotV1,
   KisCanary,
@@ -98,16 +97,7 @@ export function nonCodecClaimOf(oracle: string): NonCodecClaim {
     : { kind: 'protocol_state', sub: id }
 }
 
-/** The route claim each AuthZ core judges: its capsule is sealed under the core's own name, never the claim's. */
-const CLAIM_OF_AUTHZ_CORE: ReadonlyMap<string, string> = new Map(
-  Object.entries({
-    authz_effect: 'tenancy_canary',
-    wire_rbac: 'access_control',
-  } satisfies Record<KisAuthzCoreCapsule['family'], string>),
-)
-
-/** The claim ({@link sealedOracleOf}) a kernel capsule sealed under `oracle` already holds. */
-export const claimHeldBy = (oracle: string): string => CLAIM_OF_AUTHZ_CORE.get(oracle) ?? oracle
+export { claimHeldBy } from './kis-oracle-claim.ts'
 
 /** Whether a kernel oracle judged a sealed round, and what the capsule kept of that evaluation. */
 export type KernelJudgment =

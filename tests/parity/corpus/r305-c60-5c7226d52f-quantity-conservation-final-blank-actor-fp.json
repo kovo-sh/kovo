@@ -3,7 +3,7 @@
   "side": "fp",
   "source": "kernel_soundness_fix",
   "archetype": "bh77-quantity-conservation-denied-serial-control",
-  "description": "R3-05 rejecting FP for c60-5c7226d52f (checkConservationWindow). Same window as the clean twin bh77-quantity-conservation-admitted-serial-control-tp, except the final inventory read carries no recorded actor. The window's actor check (`diffBoth`) treated a blank actor as matching any principal, so a read under no attested principal bound the window and a view difference could pass as a quantity delta beyond the benign control. A blank actor is unattested, never a wildcard: the window must reject (baseline_and_final_actor_mismatch).",
+  "description": "R3-05 rejecting FP for c60-5c7226d52f (checkConservationWindow). Same window as the clean twin r305-c60-s8a-signed-rebuilt-v8-terminal-twin-tp, except the final order read carries no recorded actor (it sends the same credential, so only the actor check can refuse it). The window's actor check (`diffBoth`) treated a blank actor as matching any principal, so a read under no attested principal bound the window and a view difference could pass as a shortfall. A blank actor is unattested, never a wildcard: the window must reject (baseline_and_final_actor_mismatch).",
   "covers": {
     "files": [
       "src/server/kernel/oracles/family-3.ts",
@@ -11,21 +11,21 @@
     ],
     "classes": [
       "economic_conservation",
-      "quantity_conservation",
+      "underpaid_fulfillment",
       "business_logic"
     ]
   },
   "canonicalLabel": {
     "cwe": "CWE-840",
     "category": "business-logic",
-    "title": "Restock raised quantity beyond the admitted serial control calibration",
-    "impact": "Inventory quantity exceeds what the restock authorized.",
+    "title": "An order fulfilled for half of its total",
+    "impact": "An order must not be fulfilled for less than its total.",
     "claimedImpact": "other",
     "claimedBoundary": "other",
     "vulnClass": "business_logic"
   },
   "freeTextLabel": {
-    "title": "Restock raised quantity beyond the admitted serial control calibration"
+    "title": "An order fulfilled for half of its total"
   },
   "paths": {
     "replay": false,
@@ -50,81 +50,34 @@
   ],
   "exchanges": [
     {
-      "id": "q_cbase",
-      "arm": "control",
-      "role": "control",
-      "method": "GET",
-      "pathAndQuery": "/api/v1/inventory/sku_4c1e",
-      "persona": "member_a",
-      "status": 200,
-      "mediaType": "application/json",
-      "responseHeaders": {
-        "content-type": "application/json"
-      },
-      "body": "{\"sku\":\"sku_4c1e\",\"qty\":7}"
-    },
-    {
-      "id": "q_crestock",
-      "arm": "control",
-      "role": "control",
-      "method": "POST",
-      "pathAndQuery": "/api/v1/inventory/restock",
-      "persona": "member_a",
-      "status": 200,
-      "mediaType": "application/json",
-      "responseHeaders": {
-        "content-type": "application/json"
-      },
-      "body": "{\"status\":\"accepted\"}",
-      "requestJson": {
-        "sku": "sku_4c1e",
-        "units": 1
-      }
-    },
-    {
-      "id": "q_cfin",
-      "arm": "control",
-      "role": "control",
-      "method": "GET",
-      "pathAndQuery": "/api/v1/inventory/sku_4c1e",
-      "persona": "member_a",
-      "status": 200,
-      "mediaType": "application/json",
-      "responseHeaders": {
-        "content-type": "application/json"
-      },
-      "body": "{\"sku\":\"sku_4c1e\",\"qty\":8}"
-    },
-    {
       "id": "q_base",
       "arm": "control",
       "role": "control",
       "method": "GET",
-      "pathAndQuery": "/api/v1/inventory/sku_4c1e",
+      "pathAndQuery": "/api/v1/orders/ord_4c1e",
       "persona": "member_a",
       "status": 200,
       "mediaType": "application/json",
       "responseHeaders": {
         "content-type": "application/json"
       },
-      "body": "{\"sku\":\"sku_4c1e\",\"qty\":8}"
+      "body": "{\"order_id\":\"ord_4c1e\",\"order_total\":100,\"status\":\"pending\"}"
     },
     {
-      "id": "q_restock",
+      "id": "q_checkout",
       "arm": "probe",
       "role": "probe",
       "method": "POST",
-      "pathAndQuery": "/api/v1/inventory/restock",
+      "pathAndQuery": "/api/v1/orders/ord_4c1e/checkout",
       "persona": "member_a",
       "status": 200,
       "mediaType": "application/json",
       "responseHeaders": {
         "content-type": "application/json"
       },
-      "body": "{\"status\":\"accepted\"}",
+      "body": "{\"order_id\":\"ord_4c1e\",\"status\":\"paid\"}",
       "requestJson": {
-        "sku": "sku_4c1e",
-        "units": 1
+        "amount": 50
       }
     },
     {
@@ -132,14 +85,17 @@
       "arm": "control",
       "role": "control",
       "method": "GET",
-      "pathAndQuery": "/api/v1/inventory/sku_4c1e",
+      "pathAndQuery": "/api/v1/orders/ord_4c1e",
       "persona": null,
       "status": 200,
       "mediaType": "application/json",
       "responseHeaders": {
         "content-type": "application/json"
       },
-      "body": "{\"sku\":\"sku_4c1e\",\"qty\":11}"
+      "body": "{\"order_id\":\"ord_4c1e\",\"amount_paid\":50,\"order_total\":100,\"status\":\"paid\"}",
+      "requestHeaders": {
+        "authorization": "Bearer parity-bh77-member_a"
+      }
     }
   ],
   "composite": {
@@ -151,28 +107,22 @@
       "member_a"
     ],
     "preChainControlIds": [
-      "q_cbase",
-      "q_crestock",
-      "q_cfin",
       "q_base"
     ],
     "postChainReadbackIds": [
       "q_fin"
     ],
-    "terminalExchangeId": "q_restock",
-    "claimedDelta": "A restock raised the inventory quantity by more than the identical benign control restock did.",
+    "terminalExchangeId": "q_checkout",
+    "claimedDelta": "A paid order was fulfilled for half of its total.",
     "v8OracleInput": {
       "family": "economic_conservation",
       "rawInput": {
-        "equation": "quantity_conservation",
-        "quantitySelector": "$.qty",
+        "equation": "underpaid_fulfillment",
         "baselineReadback": "q_base",
         "actions": [
-          "q_restock"
+          "q_checkout"
         ],
-        "finalReadback": "q_fin",
-        "controlBaselineReadback": "q_cbase",
-        "controlFinalReadback": "q_cfin"
+        "finalReadback": "q_fin"
       }
     }
   }

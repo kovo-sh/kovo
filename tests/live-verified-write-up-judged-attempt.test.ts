@@ -1,7 +1,6 @@
 /**
- * The steps of a Live Verified finding repeat the attempt the reviewer judged. A lead lists only the requests of its first
- * attempt; when another one (another object, account and lab copy) showed the effect, the steps are that one's, and an
- * attempt that is not on record gives no steps at all.
+ * The steps of a Live Verified finding repeat the attempt the reviewer judged (`seam-policy-review-to-report.test.ts`). A lead
+ * lists only the requests of its first attempt: when the judged one is not on record, there are no steps at all.
  * The real sealing, lead selection, store and handler run over a temp folder: no network, no Docker.
  */
 import assert from 'node:assert/strict'
@@ -94,31 +93,8 @@ async function twoAttempts(t: TestContext) {
     assert.ok(writeUp)
     return writeUp
   }
-  return { first, other, judgedOn }
+  return { judgedOn }
 }
-
-test('judged on another attempt: the steps are the requests of that one', async t => {
-  const { other, judgedOn } = await twoAttempts(t)
-  const { reproduction, reason } = judgedOn(other)
-  assert.equal(reason, CASE)
-  assert.ok(reproduction.kind === 'steps', JSON.stringify(reproduction))
-  assert.match(reproduction.script, /As `bob`, send `PUT \/notes\/8`/)
-  assert.match(reproduction.script, /`eve`/, 'the refusal of the same attempt is a step too')
-  assert.match(reproduction.script, /Kovo saw a change in `text`\./)
-  assert.doesNotMatch(reproduction.script, /ann|notes\/7/)
-  assert.deepEqual(
-    reproduction.accounts.map(a => a.split(' ')[0]),
-    ['`bob`', '`eve`'],
-  )
-})
-
-test('judged on the first attempt: the steps stay the ones the lead lists', async t => {
-  const { first, judgedOn } = await twoAttempts(t)
-  const { reproduction } = judgedOn(first)
-  assert.ok(reproduction.kind === 'steps', JSON.stringify(reproduction))
-  assert.match(reproduction.script, /As `ann`, send `PUT \/notes\/7`/)
-  assert.doesNotMatch(reproduction.script, /bob|notes\/8/)
-})
 
 test('the judged attempt is not on record: no steps of another one stand in for it', async t => {
   for (const probe of ['no-such-exchange', null]) {

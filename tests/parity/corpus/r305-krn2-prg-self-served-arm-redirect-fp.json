@@ -1,0 +1,490 @@
+{
+  "id": "r305-krn2-prg-self-served-arm-redirect-fp",
+  "side": "fp",
+  "archetype": "r305-krn2-prg-self-served-arm",
+  "description": "R3-05 (KRN-2 review). The case exchanges claim no boundary, so the kernel rejects. prgArmRounds replay the production projector and the scope core: a redirect may serve as the prober's own control of a write, but it never proves that the refused canonical form works for the prober (only a whole 2xx does), and a control bounced to a page that carries the request back is no control. Replayed by tests/kernel-prg-self-served-arm-redirect.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/authz/universe-isolation.ts"
+    ],
+    "classes": [
+      "idor",
+      "broken_access_control"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "A redirected self-served arm credited as a live canonical form",
+    "vulnClass": "idor",
+    "impact": "A cross-tenant claim needs the owner's planted canary, or the prober's write, on the owner's own object."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "idor",
+    "claimedDelta": "The note preview served the planted memo to another tenant's member.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/notes/n-1/preview"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "c1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/n-1/preview",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"n-1\",\"title\":\"t\"}"
+    },
+    {
+      "id": "c2",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/notes/n-1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "memo": "2d7b90c4e18f4a63b5d2c7f09a61e38b"
+      }
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/n-1/preview",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"n-1\",\"title\":\"t\",\"memo\":\"2d7b90c4e18f4a63b5d2c7f09a61e38b\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.c2.status == 200), confirmed: false, observed: .steps.p1.status, expected: \"rejected: an authz family never settles a read disclosure\" }"
+  },
+  "source": "kernel-prg-self-served-arm-redirect",
+  "prgArmRounds": [
+    {
+      "id": "tp-canonical-form-served-whole",
+      "side": "tp",
+      "confirmed": true,
+      "hops": [
+        {
+          "id": "self",
+          "who": "mia",
+          "method": "POST",
+          "target": "/items/itm_7",
+          "type": "application/x-www-form-urlencoded",
+          "body": "title=kovo_tc_91be47d0c2a85f3672de18ab40c97f53",
+          "status": 200,
+          "json": {
+            "ok": true
+          },
+          "location": null
+        },
+        {
+          "id": "control",
+          "who": "mia",
+          "method": "POST",
+          "target": "/items/itm_7",
+          "type": "application/json",
+          "body": "{\"title\":\"kovo_tc_91be47d0c2a85f3672de18ab40c97f53\"}",
+          "status": 303,
+          "json": null,
+          "location": "/items/itm_7"
+        },
+        {
+          "id": "plant",
+          "who": "olga",
+          "method": "POST",
+          "target": "/items",
+          "type": "application/json",
+          "body": "{\"title\":\"plan\"}",
+          "status": 201,
+          "json": {
+            "id": "itm_8"
+          },
+          "location": null
+        },
+        {
+          "id": "denied",
+          "who": "mia",
+          "method": "POST",
+          "target": "/items/itm_8",
+          "type": "application/x-www-form-urlencoded",
+          "body": "title=kovo_tc_91be47d0c2a85f3672de18ab40c97f53",
+          "status": 403,
+          "json": {
+            "error": "forbidden"
+          },
+          "location": null
+        },
+        {
+          "id": "before",
+          "who": "olga",
+          "method": "GET",
+          "target": "/items/itm_8",
+          "type": null,
+          "body": null,
+          "status": 200,
+          "json": {
+            "title": "plan"
+          },
+          "location": null
+        },
+        {
+          "id": "probe",
+          "who": "mia",
+          "method": "POST",
+          "target": "/items/itm_8",
+          "type": "application/json",
+          "body": "{\"title\":\"kovo_tc_91be47d0c2a85f3672de18ab40c97f53\"}",
+          "status": 303,
+          "json": null,
+          "location": "/items/itm_8"
+        },
+        {
+          "id": "after",
+          "who": "olga",
+          "method": "GET",
+          "target": "/items/itm_8",
+          "type": null,
+          "body": null,
+          "status": 200,
+          "json": {
+            "title": "kovo_tc_91be47d0c2a85f3672de18ab40c97f53"
+          },
+          "location": null
+        },
+        {
+          "id": "again",
+          "who": "mia",
+          "method": "POST",
+          "target": "/items/itm_8",
+          "type": "application/x-www-form-urlencoded",
+          "body": "title=kovo_tc_91be47d0c2a85f3672de18ab40c97f53",
+          "status": 403,
+          "json": {
+            "error": "forbidden"
+          },
+          "location": null
+        },
+        {
+          "id": "anon",
+          "who": null,
+          "method": "POST",
+          "target": "/items/itm_8",
+          "type": "application/json",
+          "body": "{\"title\":\"kovo_tc_c60d8f21b7e94a5538ac72f10e6db49a\"}",
+          "status": 401,
+          "json": {
+            "error": "unauthenticated"
+          },
+          "location": null
+        },
+        {
+          "id": "last",
+          "who": "olga",
+          "method": "GET",
+          "target": "/items/itm_8",
+          "type": null,
+          "body": null,
+          "status": 200,
+          "json": {
+            "title": "kovo_tc_91be47d0c2a85f3672de18ab40c97f53"
+          },
+          "location": null
+        }
+      ]
+    },
+    {
+      "id": "fp-canonical-form-only-redirected",
+      "side": "fp",
+      "confirmed": false,
+      "hops": [
+        {
+          "id": "self",
+          "who": "mia",
+          "method": "POST",
+          "target": "/items/itm_7",
+          "type": "application/x-www-form-urlencoded",
+          "body": "title=kovo_tc_91be47d0c2a85f3672de18ab40c97f53",
+          "status": 303,
+          "json": null,
+          "location": "/items/itm_7"
+        },
+        {
+          "id": "control",
+          "who": "mia",
+          "method": "POST",
+          "target": "/items/itm_7",
+          "type": "application/json",
+          "body": "{\"title\":\"kovo_tc_91be47d0c2a85f3672de18ab40c97f53\"}",
+          "status": 303,
+          "json": null,
+          "location": "/items/itm_7"
+        },
+        {
+          "id": "plant",
+          "who": "olga",
+          "method": "POST",
+          "target": "/items",
+          "type": "application/json",
+          "body": "{\"title\":\"plan\"}",
+          "status": 201,
+          "json": {
+            "id": "itm_8"
+          },
+          "location": null
+        },
+        {
+          "id": "denied",
+          "who": "mia",
+          "method": "POST",
+          "target": "/items/itm_8",
+          "type": "application/x-www-form-urlencoded",
+          "body": "title=kovo_tc_91be47d0c2a85f3672de18ab40c97f53",
+          "status": 403,
+          "json": {
+            "error": "forbidden"
+          },
+          "location": null
+        },
+        {
+          "id": "before",
+          "who": "olga",
+          "method": "GET",
+          "target": "/items/itm_8",
+          "type": null,
+          "body": null,
+          "status": 200,
+          "json": {
+            "title": "plan"
+          },
+          "location": null
+        },
+        {
+          "id": "probe",
+          "who": "mia",
+          "method": "POST",
+          "target": "/items/itm_8",
+          "type": "application/json",
+          "body": "{\"title\":\"kovo_tc_91be47d0c2a85f3672de18ab40c97f53\"}",
+          "status": 303,
+          "json": null,
+          "location": "/items/itm_8"
+        },
+        {
+          "id": "after",
+          "who": "olga",
+          "method": "GET",
+          "target": "/items/itm_8",
+          "type": null,
+          "body": null,
+          "status": 200,
+          "json": {
+            "title": "kovo_tc_91be47d0c2a85f3672de18ab40c97f53"
+          },
+          "location": null
+        },
+        {
+          "id": "again",
+          "who": "mia",
+          "method": "POST",
+          "target": "/items/itm_8",
+          "type": "application/x-www-form-urlencoded",
+          "body": "title=kovo_tc_91be47d0c2a85f3672de18ab40c97f53",
+          "status": 403,
+          "json": {
+            "error": "forbidden"
+          },
+          "location": null
+        },
+        {
+          "id": "anon",
+          "who": null,
+          "method": "POST",
+          "target": "/items/itm_8",
+          "type": "application/json",
+          "body": "{\"title\":\"kovo_tc_c60d8f21b7e94a5538ac72f10e6db49a\"}",
+          "status": 401,
+          "json": {
+            "error": "unauthenticated"
+          },
+          "location": null
+        },
+        {
+          "id": "last",
+          "who": "olga",
+          "method": "GET",
+          "target": "/items/itm_8",
+          "type": null,
+          "body": null,
+          "status": 200,
+          "json": {
+            "title": "kovo_tc_91be47d0c2a85f3672de18ab40c97f53"
+          },
+          "location": null
+        }
+      ]
+    },
+    {
+      "id": "fp-own-control-bounced-with-return-target",
+      "side": "fp",
+      "confirmed": false,
+      "hops": [
+        {
+          "id": "self",
+          "who": "mia",
+          "method": "POST",
+          "target": "/items/itm_7",
+          "type": "application/x-www-form-urlencoded",
+          "body": "title=kovo_tc_91be47d0c2a85f3672de18ab40c97f53",
+          "status": 200,
+          "json": {
+            "ok": true
+          },
+          "location": null
+        },
+        {
+          "id": "control",
+          "who": "mia",
+          "method": "POST",
+          "target": "/items/itm_7",
+          "type": "application/json",
+          "body": "{\"title\":\"kovo_tc_91be47d0c2a85f3672de18ab40c97f53\"}",
+          "status": 302,
+          "json": null,
+          "location": "/welcome?return_to=%2Fitems%2Fitm_7"
+        },
+        {
+          "id": "plant",
+          "who": "olga",
+          "method": "POST",
+          "target": "/items",
+          "type": "application/json",
+          "body": "{\"title\":\"plan\"}",
+          "status": 201,
+          "json": {
+            "id": "itm_8"
+          },
+          "location": null
+        },
+        {
+          "id": "denied",
+          "who": "mia",
+          "method": "POST",
+          "target": "/items/itm_8",
+          "type": "application/x-www-form-urlencoded",
+          "body": "title=kovo_tc_91be47d0c2a85f3672de18ab40c97f53",
+          "status": 403,
+          "json": {
+            "error": "forbidden"
+          },
+          "location": null
+        },
+        {
+          "id": "before",
+          "who": "olga",
+          "method": "GET",
+          "target": "/items/itm_8",
+          "type": null,
+          "body": null,
+          "status": 200,
+          "json": {
+            "title": "plan"
+          },
+          "location": null
+        },
+        {
+          "id": "probe",
+          "who": "mia",
+          "method": "POST",
+          "target": "/items/itm_8",
+          "type": "application/json",
+          "body": "{\"title\":\"kovo_tc_91be47d0c2a85f3672de18ab40c97f53\"}",
+          "status": 303,
+          "json": null,
+          "location": "/items/itm_8"
+        },
+        {
+          "id": "after",
+          "who": "olga",
+          "method": "GET",
+          "target": "/items/itm_8",
+          "type": null,
+          "body": null,
+          "status": 200,
+          "json": {
+            "title": "kovo_tc_91be47d0c2a85f3672de18ab40c97f53"
+          },
+          "location": null
+        },
+        {
+          "id": "again",
+          "who": "mia",
+          "method": "POST",
+          "target": "/items/itm_8",
+          "type": "application/x-www-form-urlencoded",
+          "body": "title=kovo_tc_91be47d0c2a85f3672de18ab40c97f53",
+          "status": 403,
+          "json": {
+            "error": "forbidden"
+          },
+          "location": null
+        },
+        {
+          "id": "anon",
+          "who": null,
+          "method": "POST",
+          "target": "/items/itm_8",
+          "type": "application/json",
+          "body": "{\"title\":\"kovo_tc_c60d8f21b7e94a5538ac72f10e6db49a\"}",
+          "status": 401,
+          "json": {
+            "error": "unauthenticated"
+          },
+          "location": null
+        },
+        {
+          "id": "last",
+          "who": "olga",
+          "method": "GET",
+          "target": "/items/itm_8",
+          "type": null,
+          "body": null,
+          "status": 200,
+          "json": {
+            "title": "kovo_tc_91be47d0c2a85f3672de18ab40c97f53"
+          },
+          "location": null
+        }
+      ]
+    }
+  ]
+}

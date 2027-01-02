@@ -357,12 +357,10 @@ describe('3. a polluted lead is never argued', () => {
       assert.deepEqual(intakeOf(readable), [
         {
           ...{ kind: 'excluded', sourceLeadRef: 'lead-1', reason: 'state_pollution' },
-          absorbed: [],
           pollution: [
             {
               code: PERSONA_AUTHORITY_CHANGED,
               events: [`POST ${DOC}/shares -> 201`],
-              forkScope: [],
               scope: 'principal_authority',
               causes: { kind: 'exchanges', ids: ['g'] },
             },

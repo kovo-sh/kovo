@@ -189,7 +189,8 @@ function reached({ snapshot: s }: Round) {
 function neverReached({ snapshot: s, selected }: Round, why: string): void {
   assert.equal(probeOf(s).status, 200, `${why}: the sign-in itself was answered`)
   assert.equal(effectOf(s), null, why)
-  assert.notEqual(thinWireEffectOf(s, WIRE_ONLY).kind, 'live_effect', why)
+  const settled = thinWireEffectOf(s, WIRE_ONLY)
+  assert.ok(settled.kind === 'live_effect' && settled.effect.kind === 'accepted_write', why)
   assert.ok(!selected.leads.some(l => l.admitClass === 'control_gap'), why)
 }
 

@@ -14,6 +14,7 @@ import {
   recordSequential,
 } from './helpers/live-denial-sequential.ts'
 import { canonicalAttestedAuthHeaders } from '../src/server/kernel/support/request-credentials.ts'
+import { sentHeadersOf } from '../src/server/boundary/transport/broker-outbound-request-plane.ts'
 
 const ORIGIN = 'http://127.0.0.1:4310'
 const TENANT = 'acct-1'
@@ -31,7 +32,7 @@ const live = (who: Who, o: Partial<SequentialDenialExchange>): SequentialDenialE
   status: 200,
   credKey: who,
   tenant: TENANT,
-  requestHeaders: { [HDR]: TOK[who] },
+  requestHeaders: sentHeadersOf({ [HDR]: TOK[who] }),
   responseHeaders: { 'content-type': 'application/json' },
   responseBody: JSON.stringify({ id: 'inb_owner_9', name: 'support' }),
   attestedAuthHeaders: [HDR],
@@ -114,7 +115,7 @@ test('@kernel c49_fp_401_smuggled_shaping_header: x-tenant-id / x-role in the at
   recordSequential(
     ledger,
     live('owner', {
-      requestHeaders: { [HDR]: TOK.owner, 'x-role': 'admin', 'x-tenant-id': TENANT },
+      requestHeaders: sentHeadersOf({ [HDR]: TOK.owner, 'x-role': 'admin', 'x-tenant-id': TENANT }),
       attestedAuthHeaders: smuggled,
     }),
   )
@@ -123,7 +124,11 @@ test('@kernel c49_fp_401_smuggled_shaping_header: x-tenant-id / x-role in the at
     live('member', {
       status: 401,
       responseBody: JSON.stringify({ error: 'unauthorized' }),
-      requestHeaders: { [HDR]: TOK.member, 'x-role': 'member', 'x-tenant-id': TENANT },
+      requestHeaders: sentHeadersOf({
+        [HDR]: TOK.member,
+        'x-role': 'member',
+        'x-tenant-id': TENANT,
+      }),
       attestedAuthHeaders: smuggled,
     }),
   )
@@ -134,7 +139,7 @@ test('@kernel c49_fp_401_smuggled_shaping_header: x-tenant-id / x-role in the at
   recordSequential(
     l2,
     live('owner', {
-      requestHeaders: { [HDR]: TOK.owner, 'x-role': 'admin' },
+      requestHeaders: sentHeadersOf({ [HDR]: TOK.owner, 'x-role': 'admin' }),
       attestedAuthHeaders: smuggled,
     }),
   )
@@ -143,7 +148,7 @@ test('@kernel c49_fp_401_smuggled_shaping_header: x-tenant-id / x-role in the at
     live('member', {
       status: 403,
       responseBody: '{}',
-      requestHeaders: { [HDR]: TOK.member, 'x-role': 'admin' },
+      requestHeaders: sentHeadersOf({ [HDR]: TOK.member, 'x-role': 'admin' }),
       attestedAuthHeaders: smuggled,
     }),
   )

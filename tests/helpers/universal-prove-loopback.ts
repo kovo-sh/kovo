@@ -3,6 +3,7 @@
  * (persona vault header injection) -> production hop recorder (`sendBrokerProveHop`) -> real `CodingProveHost` -> untouched
  * kernel (`proveHostTestPorts`). Hermetic, `$0`; every listener and broker is disposed by the test that opened it.
  */
+import assert from 'node:assert/strict'
 import type { IncomingHttpHeaders, IncomingMessage, ServerResponse } from 'node:http'
 import type { TestContext } from 'node:test'
 import { brokerBodyFields } from '../../src/server/boundary/transport/broker-wire-body.ts'
@@ -326,6 +327,30 @@ export interface LoopbackProveHostPorts {
   readonly hopSpacing?: 'distinct_ms'
   /** `recorded`: each hop's fact keeps the path as sent and the host's own stamps, which a chain composite settles by. */
   readonly hostStamps?: 'recorded'
+  /** `injected`: the test breaks a bound sensor itself. Otherwise a bound sensor that cannot answer fails the proof call. */
+  readonly sensorFaults?: 'injected'
+}
+
+/** Fail on any provisioned sensor a round asked that could not answer (`prove-sensor-readiness.ts`). */
+export function assertProvisionedSensorsHealthy(counters: ReadonlyMap<string, number>): void {
+  const prefix = 'coding_prove.sensors.degraded.'
+  const degraded = [...counters].flatMap(([name, rounds]) => {
+    if (!name.startsWith(prefix)) return []
+    const [sensor, plane, ...reason] = name.slice(prefix.length).split('.')
+    return [`${sensor} on ${plane}: ${reason.join('.')} (x${rounds})`]
+  })
+  assert.deepEqual(degraded, [], 'a provisioned host sensor was asked and could not answer')
+}
+
+/** Make every proof call of `host` fail once a provisioned sensor could not answer. */
+function failOnDegradedSensors(host: CodingProveHost, counters: ReadonlyMap<string, number>): void {
+  // `runProofScript` calls it too, so one seam covers both entries.
+  const decisive = host.runProofScriptDecisive.bind(host)
+  host.runProofScriptDecisive = async (...call) => {
+    const out = await decisive(...call)
+    assertProvisionedSensorsHealthy(counters)
+    return out
+  }
 }
 
 /** A real `CodingProveHost` over the brokered loopback origin, counting every host counter. */
@@ -335,8 +360,16 @@ export function loopbackProveHost(
   personas: readonly LoopbackPersona[],
   ports: LoopbackProveHostPorts = {},
 ) {
-  const { browserPort, sendWebsocket, redirects, hopSpacing, hostStamps, sessions, ...bound } =
-    ports
+  const {
+    browserPort,
+    sendWebsocket,
+    redirects,
+    hopSpacing,
+    hostStamps,
+    sessions,
+    sensorFaults,
+    ...bound
+  } = ports
   const factLog = hostStamps === 'recorded' ? new StampedFactLog() : new HostFactLog()
   const also = [...(ports.allowedOrigins ?? [])].filter(o => o !== origin)
   const wireSend = loopbackBrokerSend(t, origin, personas, factLog, redirects, also, sessions)
@@ -363,6 +396,7 @@ export function loopbackProveHost(
     personas: loopbackPersonaInfos(personas),
     onCounter: (name, delta = 1) => counters.set(name, (counters.get(name) ?? 0) + delta),
   })
+  if (sensorFaults === undefined) failOnDegradedSensors(host, counters)
   return { host, counters, factLog }
 }
 

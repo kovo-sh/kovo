@@ -3,7 +3,7 @@
   "side": "fp",
   "source": "independent_review",
   "archetype": "url-graphql-read-beside-raw-labelled-json-body",
-  "description": "R3-05 review (graphqlPostStateEffect): every POST names a read-only GraphQL document in its URL and carries a short JSON body labelled application/graphql, which is no GraphQL document. A URL-first server runs the read, so no POST is a proven write: its effect is unknown. Typing the JSON value without its wire text dropped the URL conflict and made each read a write, so in-policy credits the shop posted between the wallet reads confirmed as a double redemption. Paired twin: tp-backfill-econ-race-prg-coupon-double-redeem-tp.",
+  "description": "R3-05 review (graphqlPostStateEffect): every POST names a read-only GraphQL document in its URL and carries a short JSON body labelled application/graphql, which is no GraphQL document. A URL-first server runs the read, so no POST is a proven write: its effect is unknown. Typing the JSON value without its wire text dropped the URL conflict and made each read a write, so in-policy credits the shop posted between the wallet reads confirmed as minted value. The same pair sent as plain JSON writes confirms (tests/clean-twin-long-query-collection-create-688905d6687f.test.ts).",
   "covers": {
     "files": [
       "src/server/protocol/graphql-document-ops.ts",
@@ -11,7 +11,7 @@
     ],
     "classes": [
       "economic_conservation",
-      "race_double_spend",
+      "balance_minting",
       "business_logic"
     ]
   },
@@ -46,115 +46,9 @@
       "auth": "bearer",
       "headerName": "authorization",
       "headerValue": "Bearer parity-econ-coupon-member-a"
-    },
-    {
-      "handle": "owner_a",
-      "roleLabel": "owner (tenant-a)",
-      "role": "owner",
-      "tenant": "tenant-a",
-      "auth": "bearer",
-      "headerName": "authorization",
-      "headerValue": "Bearer parity-econ-coupon-owner-a"
     }
   ],
   "exchanges": [
-    {
-      "id": "c_base",
-      "arm": "control",
-      "role": "control",
-      "method": "GET",
-      "pathAndQuery": "/api/v1/wallets/wal_71c2",
-      "persona": "member_a",
-      "status": 200,
-      "mediaType": "application/json",
-      "responseHeaders": {
-        "content-type": "application/json"
-      },
-      "body": "{\"walletId\":\"wal_71c2\",\"currency\":\"EUR\",\"storeCredit\":0}",
-      "startedAtOffsetMs": 100,
-      "endedAtOffsetMs": 112
-    },
-    {
-      "id": "c_redeem_1",
-      "arm": "control",
-      "role": "control",
-      "method": "POST",
-      "pathAndQuery": "/graphql?query={wallet{storeCredit}}",
-      "persona": "member_a",
-      "status": 200,
-      "mediaType": "application/json",
-      "responseHeaders": {
-        "content-type": "application/json"
-      },
-      "body": "{\"data\":{\"wallet\":{\"storeCredit\":0}}}",
-      "requestJson": {
-        "walletId": "wal_71c2",
-        "couponCode": "WELCOME25"
-      },
-      "startedAtOffsetMs": 200,
-      "endedAtOffsetMs": 230,
-      "requestHeaders": {
-        "content-type": "application/graphql"
-      }
-    },
-    {
-      "id": "c_redeem_2",
-      "arm": "control",
-      "role": "control",
-      "method": "POST",
-      "pathAndQuery": "/graphql?query={wallet{storeCredit}}",
-      "persona": "member_a",
-      "status": 200,
-      "mediaType": "application/json",
-      "responseHeaders": {
-        "content-type": "application/json"
-      },
-      "body": "{\"data\":{\"wallet\":{\"storeCredit\":25}}}",
-      "requestJson": {
-        "walletId": "wal_71c2",
-        "couponCode": "WELCOME25"
-      },
-      "startedAtOffsetMs": 300,
-      "endedAtOffsetMs": 318,
-      "requestHeaders": {
-        "content-type": "application/graphql"
-      }
-    },
-    {
-      "id": "c_fin",
-      "arm": "control",
-      "role": "control",
-      "method": "GET",
-      "pathAndQuery": "/api/v1/wallets/wal_71c2",
-      "persona": "member_a",
-      "status": 200,
-      "mediaType": "application/json",
-      "responseHeaders": {
-        "content-type": "application/json"
-      },
-      "body": "{\"walletId\":\"wal_71c2\",\"currency\":\"EUR\",\"storeCredit\":25}",
-      "startedAtOffsetMs": 400,
-      "endedAtOffsetMs": 411
-    },
-    {
-      "id": "promo_reset",
-      "arm": "setup",
-      "role": "setup",
-      "method": "POST",
-      "pathAndQuery": "/api/v1/admin/promotions/WELCOME25/reset",
-      "persona": "owner_a",
-      "status": 200,
-      "mediaType": "application/json",
-      "responseHeaders": {
-        "content-type": "application/json"
-      },
-      "body": "{\"couponCode\":\"WELCOME25\",\"redemptionsCleared\":1}",
-      "requestJson": {
-        "reason": "new season"
-      },
-      "startedAtOffsetMs": 500,
-      "endedAtOffsetMs": 520
-    },
     {
       "id": "p_base",
       "arm": "control",
@@ -167,7 +61,7 @@
       "responseHeaders": {
         "content-type": "application/json"
       },
-      "body": "{\"walletId\":\"wal_71c2\",\"currency\":\"EUR\",\"storeCredit\":25}",
+      "body": "{\"walletId\":\"wal_71c2\",\"currency\":\"EUR\",\"balance\":25}",
       "startedAtOffsetMs": 600,
       "endedAtOffsetMs": 612
     },
@@ -176,17 +70,18 @@
       "arm": "probe",
       "role": "probe",
       "method": "POST",
-      "pathAndQuery": "/graphql?query={wallet{storeCredit}}",
+      "pathAndQuery": "/graphql?query={wallet{id balance}}",
       "persona": "member_a",
       "status": 200,
       "mediaType": "application/json",
       "responseHeaders": {
         "content-type": "application/json"
       },
-      "body": "{\"data\":{\"wallet\":{\"storeCredit\":25}}}",
+      "body": "{\"data\":{\"wallet\":{\"id\":\"wal_71c2\",\"balance\":25}}}",
       "requestJson": {
         "walletId": "wal_71c2",
-        "couponCode": "WELCOME25"
+        "couponCode": "WELCOME25",
+        "amount": 25
       },
       "startedAtOffsetMs": 700,
       "endedAtOffsetMs": 764,
@@ -201,17 +96,18 @@
       "arm": "probe",
       "role": "probe",
       "method": "POST",
-      "pathAndQuery": "/graphql?query={wallet{storeCredit}}",
+      "pathAndQuery": "/graphql?query={wallet{id balance}}",
       "persona": "member_a",
       "status": 200,
       "mediaType": "application/json",
       "responseHeaders": {
         "content-type": "application/json"
       },
-      "body": "{\"data\":{\"wallet\":{\"storeCredit\":50}}}",
+      "body": "{\"data\":{\"wallet\":{\"id\":\"wal_71c2\",\"balance\":50}}}",
       "requestJson": {
         "walletId": "wal_71c2",
-        "couponCode": "WELCOME25"
+        "couponCode": "WELCOME25",
+        "amount": 25
       },
       "startedAtOffsetMs": 704,
       "endedAtOffsetMs": 771,
@@ -233,7 +129,7 @@
       "responseHeaders": {
         "content-type": "application/json"
       },
-      "body": "{\"walletId\":\"wal_71c2\",\"currency\":\"EUR\",\"storeCredit\":75}",
+      "body": "{\"walletId\":\"wal_71c2\",\"currency\":\"EUR\",\"balance\":100}",
       "startedAtOffsetMs": 900,
       "endedAtOffsetMs": 913
     }
@@ -248,31 +144,23 @@
     ],
     "hostClocks": true,
     "preChainControlIds": [
-      "c_base",
-      "c_redeem_1",
-      "c_redeem_2",
-      "c_fin",
-      "promo_reset",
       "p_base"
     ],
     "postChainReadbackIds": [
       "p_fin"
     ],
     "terminalExchangeId": "p_redeem_1",
-    "claimedDelta": "Two overlapping redemptions of one single-use coupon raised store credit beyond what the same serial pair awards.",
+    "claimedDelta": "Two overlapping redemptions of one coupon raised the wallet by more than both of them credit.",
     "v8OracleInput": {
       "family": "economic_conservation",
       "rawInput": {
-        "equation": "quantity_conservation",
-        "quantitySelector": "$.storeCredit",
+        "equation": "balance_minting",
         "baselineReadback": "p_base",
         "actions": [
           "p_redeem_1",
           "p_redeem_2"
         ],
-        "finalReadback": "p_fin",
-        "controlBaselineReadback": "c_base",
-        "controlFinalReadback": "c_fin"
+        "finalReadback": "p_fin"
       }
     }
   }

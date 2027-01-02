@@ -112,7 +112,7 @@ export async function runRootTurnBoundary(
 
 /**
  * Append the role's unseen board events (one `user` message) and advance the session's board cursor, then the answers other
- * workers drew on the routes of the leads it follows (one more), then what they sealed there (one more).
+ * workers drew on the routes of the leads it follows (one more), then what anyone sealed there (one more).
  */
 export async function deliverBoardDelta(
   d: Pick<TurnBoundaryDeps, 'o' | 'session' | 'swarmCounter' | 'readWire'>,
@@ -202,7 +202,7 @@ function unseenWireAnswers(
 }
 
 /**
- * The access-control seals of other workers on the routes of the leads this session holds or posted, each once per lead and
+ * The access-control seals on the routes of the leads this session holds or posted, its own included, each once per lead and
  * conversation: a claimed lead stays with its holder, who decides what is left to prove. The Root reads every seal as a
  * foothold, so it is told beside its own leads alone.
  */
@@ -218,9 +218,7 @@ function unseenLeadSeals(
       (state.kind === 'open' || state.kind === 'claimed' || state.kind === 'settled_policy_sealed')
     if (!isHeld && !isOwn) return []
     const keyOf = (roundId: string) => `${lead.seq}:${roundId}`
-    const seals = leads.seals
-      .onLead(lead)
-      .filter(s => s.workerId !== workerId && !shown.has(keyOf(s.roundId)))
+    const seals = leads.seals.onLead(lead).filter(s => !shown.has(keyOf(s.roundId)))
     for (const s of seals) shown.add(keyOf(s.roundId))
     return seals.length === 0 ? [] : [{ seq: lead.seq, state: leadStateLabel(state), seals }]
   })

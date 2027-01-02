@@ -155,7 +155,12 @@ If you used the install script, run its line again instead, then `kovo setup`: i
 the server along. If you used `npx @kovo-sh/cli setup`, run `npx @kovo-sh/cli@latest setup` again (`@next` for a
 prerelease): it does both.
 
-`kovo upgrade` moves the server to the version of the CLI that runs it, so update the CLI first. When the
+When there is a Kovo in `~/.kovo/cli`, `npx @kovo-sh/cli@latest upgrade` does both too: it updates that Kovo, which then
+moves the server. `up` and `lab boot` do the same. A newer Kovo, or one from a git branch, is kept and runs the command
+itself. If the upgrade then stops, such as for a running scan, run the same line again later. npx cannot update a Kovo from
+`npm install -g`: when npm finds one of another version, nothing is changed, and the answer names the line to run.
+
+`kovo upgrade` of an installed Kovo moves the server to the version of that CLI, so update the CLI first. When the
 server has that version already, it says so and names the command that gets a newer Kovo for the way yours was
 installed (in `remediation` with `--json`). It does not say whether there is a newer one. For a prerelease,
 use `@next` in place of `@latest` in the lines above.
@@ -167,7 +172,7 @@ To roll back, go back to the previous CLI, which brings its server along. `kovo 
 not do it: a CLI refuses a server of another version, and the running one stays as it is.
 
 ```sh
-npx @kovo-sh/cli@<X.Y.Z> upgrade                        # when you run Kovo with npx
+npx @kovo-sh/cli@<X.Y.Z> upgrade                        # when you only run Kovo with npx
 npm install -g @kovo-sh/cli@<X.Y.Z> && kovo upgrade     # when you installed it globally
 kovo uninstall && npx @kovo-sh/cli@<X.Y.Z> setup        # when Kovo is in ~/.kovo/cli (your data is kept)
 ```

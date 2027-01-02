@@ -21,9 +21,10 @@ import {
   type OobTargetScope,
   peerAttestationAdmits,
 } from './oob/custody-snapshot.ts'
+import { roundTargetScopeOf } from './oob/fork-target-scope.ts'
 import { carriedMints } from './oob/trigger-lineage.ts'
 import { canonicalPersonaId } from './persona-aliases.ts'
-import type { RoundForkLedger } from './prove-fork-round-ledger.ts'
+import { roundDbUniverseOf, type RoundForkLedger } from './prove-fork-round-ledger.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { type FsSentinelRecord, nonAuthzMintLedgerOf } from './prove-host-mints-nonauthz.ts'
 import { evidenceFactLog, type ProveOobCallback, type ProveOobMint } from './prove-host-ports.ts'
@@ -33,6 +34,13 @@ import type {
   BrowserExecNonceMintRecord,
   RoundState,
 } from './prove-round-state.ts'
+import {
+  countDegradedSensor,
+  dbPlaneNameOf,
+  degradedProvisionedSensorsOf,
+  type DbPlaneReading,
+  type OobPlaneReading,
+} from './prove-sensor-readiness.ts'
 
 /** One recorded exchange, with the host mints its request carried in plaintext. */
 export type SensedExchange = Pick<
@@ -79,8 +87,6 @@ const liveMintsOf = ({ oob }: HostSensorReadings): readonly ProveOobMint[] =>
 
 /** Whose callbacks count as the target's on one live mint, given the run's own (live) scope. */
 type MintScopeOf = (live: OobTargetScope, mint: ProveOobMint) => OobTargetScope
-
-const LIVE_SCOPE: MintScopeOf = live => live
 
 const carriersOf = (mint: ProveOobMint, facts: HostSensorReadings['oob']['facts']) =>
   facts.filter(f => carriedMints([mint], f).length > 0)
@@ -205,7 +211,9 @@ function sensorReadingsOf(core: ProveHostCore, state: RoundState): HostSensorRea
 
 /** The digest of a round about to settle: its sealed facts carry it to every candidate. */
 export const roundSensorDigestOf = (core: ProveHostCore, state: RoundState): HostSensorDigest =>
-  buildHostSensorDigest(sensorReadingsOf(core, state), LIVE_SCOPE)
+  buildHostSensorDigest(sensorReadingsOf(core, state), live =>
+    roundTargetScopeOf(live, state.fork.universe),
+  )
 
 /** Count what each sensor of a settled round saw (`coding_prove.sensors.<sensor>.<outcome>`). Never reads the verdict. */
 export function countHostSensors(core: ProveHostCore, state: RoundState): void {
@@ -215,6 +223,39 @@ export function countHostSensors(core: ProveHostCore, state: RoundState): void {
   core.onCounter?.(`coding_prove.sensors.browser_exec.${digest.browserExec.kind}`)
   core.onCounter?.(`coding_prove.sensors.fs_sentinel.${digest.fsSentinel.kind}`)
   core.onCounter?.(`coding_prove.sensors.db_diff.${digest.dbDiff.kind}`)
+}
+
+/** The databases the round's wire was committed to, and what its write bracket read of them. */
+function dbPlaneOf(core: ProveHostCore, state: RoundState): DbPlaneReading {
+  const db = roundDbUniverseOf(state.fork)
+  if (db.kind === 'none') return { kind: 'unprovisioned' }
+  const port = db.kind === 'canonical' ? core.dbSnapshots : db.port
+  if (port.kind === 'unavailable') return { kind: 'unprovisioned' }
+  return {
+    kind: 'provisioned',
+    plane: dbPlaneNameOf(db),
+    reads: state.dbRowSnapshots.snapshots.map(({ phase, fact }) => ({
+      phase,
+      capture: fact.capture,
+    })),
+  }
+}
+
+function oobPlaneOf(readings: HostSensorReadings): OobPlaneReading {
+  const { custody } = readings.oob
+  if (custody === null) return { kind: 'unprovisioned' }
+  const liveMints = liveMintsOf(readings).map(m => custody.custodyOf(m.token))
+  return { kind: 'provisioned', targetScope: custody.targetScope, liveMints }
+}
+
+/**
+ * Count every provisioned plane a proof round asked that could not answer, however the round ended. Runs while the round
+ * still holds its fork. Statement journals and fork sentinel mounts are counted where the host reads them.
+ */
+export function countDegradedSensors(core: ProveHostCore, state: RoundState): void {
+  const db = dbPlaneOf(core, state)
+  const oob = oobPlaneOf(sensorReadingsOf(core, state))
+  for (const d of degradedProvisionedSensorsOf({ db, oob })) countDegradedSensor(core.onCounter, d)
 }
 
 type ForkDialed = Pick<RoundForkLedger, 'scopes' | 'universe'>

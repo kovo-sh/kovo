@@ -163,7 +163,7 @@ test('a kernel capsule the store did not keep seals its round as kernel_capsule_
     assert.equal(s.count('kis.kernel_capsule_lost.captured'), 1)
     assert.equal(s.count('kis.host_gap.kernel_sealed'), 1)
     assert.equal(s.count('kis.host_gap.captured'), 0)
-    assert.equal(s.linkage.linkOf('p', false).kind, 'linked')
+    assert.equal(s.linkage.linkOf('p', false, []).kind, 'linked')
     // The sealed row still speaks for the kernel in the lead selection.
     assert.equal(select(...s.kept).wireVetoes.length, 1)
   }
@@ -191,7 +191,7 @@ test('the strongest custody of a round decides, and an unjudged round stays a ho
   thenLost.port.onProjectorSettled(replayable(), mintEvaluationId())
   thenLost.port.onProjectorSettled(replayable(), mintEvaluationId())
   await thenLost.saved()
-  assert.equal(thenLost.linkage.linkOf('p', false).kind, 'linked')
+  assert.equal(thenLost.linkage.linkOf('p', false, []).kind, 'linked')
 
   const direct = kisPort(() => 'keep')
   direct.port.onDirectKernelEvaluated(['p'], mintEvaluationId())

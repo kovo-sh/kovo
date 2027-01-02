@@ -220,7 +220,11 @@ describe('what a write probe did', () => {
     // A list, and another record sharing the id value: neither is the object the action named.
     for (const path of ['/api/orders', '/api/teams/7'])
       for (const status of [200, 404])
-        assert.equal(closing(path, ['owner', `GET ${path}`, status, CLOSED]), 'source_only', path)
+        assert.equal(
+          closing(path, ['owner', `GET ${path}`, status, CLOSED]),
+          'accepted_write',
+          path,
+        )
   })
 
   test('a write between the two reads before the probe leaves no stationary baseline', () => {
@@ -231,7 +235,7 @@ describe('what a write probe did', () => {
       ['actor', 'POST /api/orders/7/close', 200, { ok: true }, {}],
       ['owner', 'GET /api/orders/7', 200, CLOSED],
     ]
-    assert.equal(settledOf(round(3, steps)), 'source_only')
+    assert.equal(settledOf(round(3, steps)), 'accepted_write')
     assert.equal(
       settledOf(
         round(
@@ -251,7 +255,7 @@ describe('what a write probe did', () => {
       ['owner', 'GET /api/orders/7', 200, { online: 5 }],
       ['owner', 'GET /api/orders/7', 200, { online: 6 }],
     ]
-    assert.equal(settledOf(round(2, steps)), 'source_only')
+    assert.equal(settledOf(round(2, steps)), 'accepted_write')
   })
 
   test('a tRPC mutation moves the record its query names, never another one', () => {
@@ -270,7 +274,7 @@ describe('what a write probe did', () => {
       })
     }
     assert.equal(closing(7), 'state_delta')
-    assert.equal(closing(8), 'source_only')
+    assert.equal(closing(8), 'accepted_write')
   })
 
   test('an answer carrying a counterparty mint is a disclosure unless the request sent it', () => {
@@ -291,7 +295,11 @@ describe('what a write probe did', () => {
         ),
       )
     assert.equal(search('plan'), 'disclosure')
-    assert.equal(search(mint), 'source_only', 'an echo')
-    assert.equal(search('plan', { ...seed, ownerPersona: 'actor' }), 'source_only', 'its own mint')
+    assert.equal(search(mint), 'accepted_write', 'an echo')
+    assert.equal(
+      search('plan', { ...seed, ownerPersona: 'actor' }),
+      'accepted_write',
+      'its own mint',
+    )
   })
 })

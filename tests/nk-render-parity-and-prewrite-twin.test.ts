@@ -186,6 +186,7 @@ function browserOf(render: (path: string) => Render) {
         return {
           kind: 'loaded',
           hydration: QUIESCED_HYDRATION,
+          subresources: null,
           documentLoad: { finalUrl: `${ORIGIN}${r.doc ?? r.start}`, status: 200 },
           startedAtMs,
           endedAtMs: startedAtMs + 1,

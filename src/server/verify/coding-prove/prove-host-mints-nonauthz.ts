@@ -222,7 +222,7 @@ export function plantFsSentinel(
   writeSentinelTree(root, secretName, secret)
   if (mountedName !== null) {
     const tree = { name: mountedName, secretName, secret, snapshots }
-    trackPlantedSentinel(state.fork.sentinels, tree)
+    trackPlantedSentinel(state.fork.sentinels, tree, core.onCounter)
     core.onCounter?.('coding_prove.fs_sentinel.mounted_lab_minted')
   }
   const targetRoot = mountedName === null ? root : posix.join(site.targetParent, mountedName)

@@ -1,6 +1,6 @@
 /**
- * Export-to-grader contract (< 5s, `$0`): every Tier 2 row of `leads.json`, the leads RPC and SARIF names the persona the
- * host recorded as the sender of the judged request, and says `unattested` wherever no host record settles it.
+ * Export-to-grader contract (< 5s, `$0`): every Tier 2 row of `leads.json`, the leads RPC and SARIF says `unattested`
+ * wherever no host record settles who sent the judged request (who it names else: `seam-policy-review-to-report.test.ts`).
  * The real sealing, lead selection, store and exporters run over a temp folder: no network, no Docker.
  */
 import assert from 'node:assert/strict'
@@ -66,7 +66,7 @@ async function judgedLead(t: TestContext, firstSender: string | null = 'ann') {
     return probe
   }
   const first = attempt(firstSender, 7, 'fork-1')
-  const other = attempt('bob', 8, 'fork-2')
+  attempt('bob', 8, 'fork-2')
   const evidence = evidenceOf({ storage: store, trace: createSeamTrace() }, run.id)
   const [lead, ...rest] = reconcileOpenLeads({ storage: store }, run, evidence)
   evidence.release()
@@ -103,20 +103,8 @@ async function judgedLead(t: TestContext, firstSender: string | null = 'ann') {
     assert.equal(named.size, 1, 'every surface names the same actor')
     return [...named][0]
   }
-  return { first, other, judgedOn, exported }
+  return { first, judgedOn, exported }
 }
-
-test('the exported actor is the sealed sender of the judged request', async t => {
-  const { first, judgedOn, exported } = await judgedLead(t)
-  judgedOn(first)
-  assert.equal(exported(), 'ann')
-})
-
-test('judged on another attempt than the first: the actor is that attempt’s sender', async t => {
-  const { other, judgedOn, exported } = await judgedLead(t)
-  judgedOn(other)
-  assert.equal(exported(), 'bob')
-})
 
 test('no host record settles the actor: every surface says `unattested`', async t => {
   await t.test('the judgement was not recorded', async t => {

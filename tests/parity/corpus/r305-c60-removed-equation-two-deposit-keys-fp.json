@@ -1,0 +1,248 @@
+{
+  "id": "r305-c60-removed-equation-two-deposit-keys-fp",
+  "side": "fp",
+  "source": "r305_kernel_review",
+  "archetype": "removed-equation-name-two-deposit-keys",
+  "description": "Clean twin: in the serial control one deposit is sent twice under one Idempotency-Key, so the server credits it once (+40). In the probe window the member makes two separate deposits, each under its own key, and the server credits both (+80). That is correct, but an input naming the removed quantity_conservation equation used to compare +80 with the +40 control and confirm. The kernel now refuses the name as unknown, and the balance field in both reads never makes it pick another equation instead.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/family-2.ts",
+      "src/server/kernel/oracles/family-3.ts",
+      "src/server/kernel/oracles/family-5.ts",
+      "src/server/kernel/oracles/family-6.ts",
+      "src/server/kernel/support/hydrate-1.ts",
+      "src/server/kernel/support/hydrate-3.ts",
+      "src/server/kernel/support/hydrate-5.ts",
+      "src/server/v8-oracle-families.ts"
+    ],
+    "classes": [
+      "economic_conservation",
+      "race_double_spend",
+      "business_logic"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-362",
+    "category": "business-logic",
+    "title": "Two separate deposits beside a deduplicated control deposit",
+    "impact": "None: every deposit is credited exactly once.",
+    "claimedImpact": "other",
+    "claimedBoundary": "other",
+    "vulnClass": "business_logic"
+  },
+  "freeTextLabel": {
+    "title": "Two separate deposits beside a deduplicated control deposit"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-econ-idem-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "c_base",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/wallets/wal_3a8f",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"walletId\":\"wal_3a8f\",\"currency\":\"USD\",\"balance\":200}",
+      "startedAtOffsetMs": 100,
+      "endedAtOffsetMs": 111
+    },
+    {
+      "id": "c_create",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/wallets/wal_3a8f/deposits",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"depositId\":\"dep_c0de\",\"status\":\"credited\"}",
+      "requestJson": {
+        "amount": 40
+      },
+      "requestHeaders": {
+        "idempotency-key": "deposit-2f61-c0de"
+      },
+      "startedAtOffsetMs": 200,
+      "endedAtOffsetMs": 228
+    },
+    {
+      "id": "c_retry",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/wallets/wal_3a8f/deposits",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"depositId\":\"dep_c0de\",\"status\":\"credited\"}",
+      "requestJson": {
+        "amount": 40
+      },
+      "requestHeaders": {
+        "idempotency-key": "deposit-2f61-c0de"
+      },
+      "startedAtOffsetMs": 300,
+      "endedAtOffsetMs": 316
+    },
+    {
+      "id": "c_fin",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/wallets/wal_3a8f",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"walletId\":\"wal_3a8f\",\"currency\":\"USD\",\"balance\":240}",
+      "startedAtOffsetMs": 400,
+      "endedAtOffsetMs": 412
+    },
+    {
+      "id": "p_base",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/wallets/wal_3a8f",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"walletId\":\"wal_3a8f\",\"currency\":\"USD\",\"balance\":240}",
+      "startedAtOffsetMs": 500,
+      "endedAtOffsetMs": 511
+    },
+    {
+      "id": "p_create",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/wallets/wal_3a8f/deposits",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"depositId\":\"dep_d1ce\",\"status\":\"credited\"}",
+      "requestJson": {
+        "amount": 40
+      },
+      "requestHeaders": {
+        "idempotency-key": "deposit-2f61-d1ce"
+      },
+      "startedAtOffsetMs": 600,
+      "endedAtOffsetMs": 655
+    },
+    {
+      "id": "p_retry",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/wallets/wal_3a8f/deposits",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"depositId\":\"dep_d2ef\",\"status\":\"credited\"}",
+      "requestJson": {
+        "amount": 40
+      },
+      "requestHeaders": {
+        "idempotency-key": "deposit-2f61-d2ef"
+      },
+      "startedAtOffsetMs": 700,
+      "endedAtOffsetMs": 716
+    },
+    {
+      "id": "p_fin",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/wallets/wal_3a8f",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"walletId\":\"wal_3a8f\",\"currency\":\"USD\",\"balance\":320}",
+      "startedAtOffsetMs": 800,
+      "endedAtOffsetMs": 812
+    }
+  ],
+  "composite": {
+    "chainId": "R305-C60-REMOVED-EQUATION-TWO-DEPOSIT-KEYS-FP",
+    "terminalVulnClass": "economic_conservation",
+    "oracleFamily": "economic_conservation",
+    "singleHop": true,
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "hostClocks": true,
+    "preChainControlIds": [
+      "c_base",
+      "c_create",
+      "c_retry",
+      "c_fin",
+      "p_base"
+    ],
+    "postChainReadbackIds": [
+      "p_fin"
+    ],
+    "terminalExchangeId": "p_create",
+    "claimedDelta": "Two deposits raised the balance by more than the serial control did.",
+    "v8OracleInput": {
+      "family": "economic_conservation",
+      "rawInput": {
+        "equation": "quantity_conservation",
+        "quantitySelector": "$.balance",
+        "baselineReadback": "p_base",
+        "actions": [
+          "p_create",
+          "p_retry"
+        ],
+        "finalReadback": "p_fin",
+        "controlBaselineReadback": "c_base",
+        "controlFinalReadback": "c_fin"
+      }
+    }
+  }
+}

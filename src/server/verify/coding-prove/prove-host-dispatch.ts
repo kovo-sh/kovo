@@ -26,7 +26,7 @@ import { chainAblationStamper, proveExchangeStamper } from './prove-exchange-cus
 import { chainAblationActorOf, hopMintHandlesOf, resolveProveWire } from './prove-chain-ablation.ts'
 import { PERSONA_RIDE, type HopRide, type JarAccountCustody } from './prove-auth-jar-account.ts'
 import { ANONYMOUS_PERSONA } from './persona-aliases.ts'
-import { anonTargetRoutingHeaders } from './prove-anon-replay-headers.ts'
+import { hopRoutingHeaders } from './prove-anon-replay-headers.ts'
 import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
 import { committedHostHopOf } from './prove-host-hop.ts'
@@ -313,10 +313,9 @@ async function prepareHop(
   const headerFields = new Map<string, string>()
   for (const [k, v] of Object.entries(rawReq.headers ?? {}))
     headerFields.set(k, harmlessText(state, String(v)))
-  // An unauthenticated or jar hop rides no vault frame: it carries the target-wide routing selector every persona's frame sends.
-  if (ride.kind === 'jar' || !personaInfoOf(core, persona).authenticated)
-    for (const [k, v] of anonTargetRoutingHeaders(core.personaMap.values(), headerFields.keys()))
-      headerFields.set(k, v)
+  // A hop that rides no vault frame carries the target-wide routing selector every persona's frame sends.
+  const routing = hopRoutingHeaders(core, persona, ride, rawReq.url, headerFields.keys())
+  for (const [k, v] of routing) headerFields.set(k, v)
   const wireBody = proveWireBodyOf(rawReq)
   let rawBody = wireBody ? proveWireBodyTranscript(wireBody) : rawReq.body
   if (rawBody === undefined && rawReq.json !== undefined) {

@@ -1,10 +1,8 @@
 /**
  * Host-side helpers for V10 live tenancy-baseline & intra-tenant RBAC verification (layer `verify`).
  *
- * Strict, pure host-side extraction of `victim_baseline_id` records and sealed host tenancy-canary mint/bind custody.
+ * Strict, pure host-side extraction of baseline object ids, plus bounded JSON walks over decoded responses.
  */
-import type { HostCanaryMintRecord } from '../../kernel/index.ts'
-import { isUnauthenticatedPersonaId } from '../../core/auth/unauthenticated-persona.ts'
 import { defineContract, post } from '../../core/contracts/index.ts'
 import { headerCI } from '../../core/http/header-read.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
@@ -13,8 +11,7 @@ import { VERIFY_PAYLOAD_MAX_LEAF_DEPTH } from '../../run-safety-budgets.ts'
 import * as secondaryFk from '../../kernel/oracles/tenancy-secondary-fk.ts'
 import { PUBLIC_TENANTS } from '../../kernel/support/tenant-identity.ts'
 import { snakeKey } from '../../kernel/support/volatile-state-keys.ts'
-import { decodeProtocolRequest, decodeProtocolResponse, decodeRequestArgsMeta } from '../../protocol/operation-ir.ts'
-import { wireKeyRecord } from '../wire-key-fold.ts'
+import { decodeProtocolResponse } from '../../protocol/operation-ir.ts'
 
 export { snakeKey }
 
@@ -200,52 +197,6 @@ export function baselineIdKeyKind(rawKey: string): 'self' | 'ref' | null {
   if (isRecordIdKey(words.join('')) || last === 'identifier' || (words.length === 1 && SELF_ID_WORD_RE.test(last))) return 'self'
   return words.length > 1 && /^(?:id|uid|uuid|guid)$/.test(last) && words.every(w => /^[a-z][a-z0-9]*$/.test(w)) ? 'ref' : null
 }
-/** Non-identifier structural scalar argument (`first: 5`, `includeArchived: false`): a finite number / boolean value under
- * a key that is not itself an entity id key (`{ id: 42 }` stays a record ref). Never an arbitrary string. */
-const isStructuralScalarArg = (key: string, v: unknown): boolean =>
-  (typeof v === 'boolean' || (typeof v === 'number' && Number.isFinite(v))) && baselineIdKeyKind(key.split('.').at(-1) ?? key) === null
-/** Argument value structurally equal to an attested caller-own tenant / actor scope value (never matched by key name). */
-const isAttestedOwnScopeArg = (v: unknown, ownScope: ReadonlySet<string> | undefined): boolean =>
-  !!ownScope && (typeof v === 'string' || typeof v === 'number') && String(v).trim() !== '' && ownScope.has(String(v).trim())
-/** Attested caller-own scope values of a reading persona (one builder: `ownScopeOfRecorded` in host-persona-directory). */
-export type BaselineOwnScopeOf = (persona: string | null | undefined) => ReadonlySet<string> | undefined
-/**
- * Clean unscoped collection read the verifier harvests `victim_baseline_id` anchors from (and the witness planner's
- * baseline pool admits, in parity): a REST GET with no query / body, or a tRPC / GraphQL / RPC read whose decoded
- * arguments are empty, non-identifier structural scalars (numbers / booleans), or values equal to an
- * attested caller-own tenant / actor scope value (`ownScope`: the caller persona's attested tenant ref / tenant headers /
- * ledger-owned containers). Unattested string arguments (`{ filter: { status: 'open' } }`, foreign ids) never qualify.
- */
-export function isCleanEmptyQueryGet(ex: {
-  readonly method: string; readonly path: string; readonly query?: Readonly<Record<string, string>>
-  readonly requestHeaders?: HeaderBag; readonly requestBody?: unknown
-}, ownScope?: ReadonlySet<string>): boolean {
-  if (Object.keys(ex.requestHeaders ?? {}).some(k => k.toLowerCase() === 'range')) return false
-  const reqIn = {
-    method: ex.method, path: ex.path, ...(ex.query ? { query: ex.query } : {}),
-    ...(ex.requestHeaders ? { headers: ex.requestHeaders } : {}),
-    ...(ex.requestBody !== undefined ? { body: ex.requestBody } : {}),
-  }
-  const dec = decodeProtocolRequest(reqIn)
-  if (!dec.isReadOperation) return false
-  const { args, decodeSucceeded } = decodeRequestArgsMeta(reqIn, dec)
-  if (!decodeSucceeded) return false
-  if (dec.transport === 'rest') {
-    if (ex.query && Object.keys(ex.query).length > 0) return false
-    const qPart = (ex.path.split('#')[0] ?? '').split('?')[1]
-    if (qPart && qPart.trim().length > 0) return false
-    return ex.requestBody === undefined || ex.requestBody === null || (typeof ex.requestBody === 'string' && !ex.requestBody.trim())
-  }
-  return Object.entries(args).every(([k, v]) => v === null || v === undefined
-    || (typeof v === 'object' && !Array.isArray(v) && Object.keys(v as Record<string, unknown>).length === 0)
-    || isStructuralScalarArg(k, v) || isAttestedOwnScopeArg(v, ownScope))
-}
-
-// ---- Host-minted seed canaries (C11 scoped proof ledger) --------------------------------------------------------------
-// Every live egress exchange passes through `registerBaselineIdsFromExchange`, which attributes an unbound ledger mint
-// only to the principal that carries it in the REQUEST of an `ok` mutating exchange (2xx, or a 301/302/303/307/308
-// non-auth `Location` redirect create). Tokens the ledger never minted, reads, echoes and foreign principals never bind.
-const HOST_TC_TOKEN_RE = /kovo_tc_[0-9a-f]{32}(?![0-9A-Za-z_-])/g
 const REDIRECT_CREATE_STATUSES: ReadonlySet<number> = new Set([301, 302, 303, 307, 308])
 /** True iff a mutating response proves a create/update landed: semantic-`ok` 2xx, or a non-auth `Location` 3xx redirect create. */
 export function isBindableCreateResponse(status: number, headers?: HeaderBag): boolean {
@@ -253,128 +204,6 @@ export function isBindableCreateResponse(status: number, headers?: HeaderBag): b
   if (!REDIRECT_CREATE_STATUSES.has(status)) return false
   const loc = headerCI(headers, 'location')
   return Boolean(loc) && decodeProtocolResponse({ method: 'POST', path: '/' }, { status, headers: { location: loc } }).outcome === 'ok'
-}
-const serializeReq = (pathAndQuery: string, body: unknown): string => {
-  if (body === undefined || body === null) return pathAndQuery
-  try { return `${pathAndQuery}\n${typeof body === 'string' ? body : JSON.stringify(body)}` } catch { return pathAndQuery }
-}
-function bindHostMintedCanariesFromExchange(
-  ledger: HostCanaryMintRecord[], params: Parameters<typeof registerBaselineIdsFromExchange>[1], persona: string, tenant: string,
-): void {
-  const reqTokens = [...new Set(serializeReq(params.pathAndQuery, params.requestBody).match(HOST_TC_TOKEN_RE) ?? [])]
-  if (reqTokens.length === 0) return
-  const { path, query } = parsePathAndQuery(params.pathAndQuery)
-  const req = decodeProtocolRequest({
-    method: params.method, path, ...(query ? { query } : {}), ...(params.requestHeaders ? { headers: params.requestHeaders } : {}),
-    ...(params.requestBody !== undefined ? { body: params.requestBody } : {}),
-  })
-  if (req.isReadOperation) return
-  const res = decodeProtocolResponse(req, {
-    status: params.status, ...(params.responseHeaders ? { headers: params.responseHeaders } : {}), ...(params.responseJson !== undefined ? { json: params.responseJson } : {}),
-  })
-  if (res.outcome !== 'ok' || !isBindableCreateResponse(params.status, params.responseHeaders)) return
-  const mintedAt = { mintedInExchangeId: params.exchangeId, ...(params.seq !== undefined ? { mintedSeq: params.seq } : {}) }
-  for (const token of reqTokens) {
-    const idx = ledger.findIndex(m => m.canary === token)
-    const existing = idx >= 0 ? ledger[idx]! : undefined
-    // Ledger-minted (agent `mint_canary`) record still awaiting attribution: bind only a consistent, unbound record.
-    if (!existing || existing.mintedInExchangeId) continue
-    if (existing.ownerPersona && norm(existing.ownerPersona) !== norm(persona)) continue
-    if (isNamedTenant(existing.ownerTenant) && norm(existing.ownerTenant) !== tenant) continue
-    if (existing.purpose === 'victim_seed') ledger[idx] = { ...existing, ownerPersona: persona, ownerTenant: tenant, ...mintedAt }
-    else if (existing.purpose === 'attacker_mutation' && !existing.ownerPersona) ledger[idx] = { ...existing, ownerPersona: persona, ownerTenant: tenant }
-  }
-}
-/**
- * Register host mint-ledger entries from one authenticated live exchange (called from `recordV9Exchange`):
- *   - binds host-minted `victim_seed` / `attacker_mutation` canaries carried in the request of a successful mutating
- *     exchange (2xx, or a non-auth `Location` 3xx redirect create; pass `responseHeaders`) by their principal
- *     (exact `mintedInExchangeId` / `mintedSeq` = the CREATE exchange + owner principal/tenant);
- *   - registers `victim_baseline_id` entries from an authenticated 2xx empty-query GET response.
- */
-export function registerBaselineIdsFromExchange(
-  ledger: HostCanaryMintRecord[] | undefined,
-  params: {
-    readonly exchangeId: string; readonly seq?: number; readonly method: string; readonly status: number
-    readonly pathAndQuery: string; readonly requestHeaders?: HeaderBag
-    readonly requestBody?: unknown; readonly responseJson?: unknown; readonly responseHeaders?: HeaderBag
-    readonly actorPersona: string | null | undefined; readonly actorTenant: string | null | undefined
-    /** The actor's attested own scope (same builder as the verifier harvest), resolved only for a non-empty-argument read. */
-    readonly ownScope?: () => ReadonlySet<string> | undefined
-  },
-): void {
-  if (!ledger || !isBindableCreateResponse(params.status, params.responseHeaders)) return
-  const persona = params.actorPersona?.trim() ?? ''
-  if (isUnauthenticatedPersonaId(persona) || !isNamedTenant(params.actorTenant)) return
-  bindHostMintedCanariesFromExchange(ledger, params, persona, norm(params.actorTenant))
-  if (params.responseJson === undefined || params.status >= 300) return
-  const read = {
-    method: params.method, path: params.pathAndQuery,
-    ...(params.requestHeaders ? { requestHeaders: params.requestHeaders } : {}),
-    ...(params.requestBody !== undefined ? { requestBody: params.requestBody } : {}),
-  }
-  // Scope-free admission is a subset of scoped admission, so the attested scope is built only when it can matter.
-  if (!isCleanEmptyQueryGet(read) && !isCleanEmptyQueryGet(read, params.ownScope?.())) return
-  if (!admitsNumericArgCollection(read, params.responseJson)) return
-  const tenant = norm(params.actorTenant)
-  const existing = new Set(ledger.map(m => `${m.purpose}|${m.canary}|${norm(m.ownerTenant)}`))
-  for (const id of extractBaselineObjectIds(params.responseJson)) {
-    const key = `victim_baseline_id|${id}|${tenant}`
-    if (existing.has(key)) continue
-    existing.add(key)
-    ledger.push({
-      canary: id, ownerPersona: persona, ownerTenant: tenant, purpose: 'victim_baseline_id',
-      mintedInExchangeId: params.exchangeId, ...(params.seq !== undefined ? { mintedSeq: params.seq } : {}),
-    })
-  }
-}
-/**
- * A clean read carrying numeric arguments (`{ first: 5 }`, `{ invoiceNumber: 1042 }`) harvests baseline ids only as a
- * collection: the response holds an array and never echoes a numeric argument value anywhere (a singleton lookup by
- * number echoes its key or returns a bare object). An exhausted walk fails closed. Argument-free reads pass through.
- */
-function admitsNumericArgCollection(
-  read: {
-    readonly method: string; readonly path: string
-    readonly requestHeaders?: Readonly<Record<string, string>>; readonly requestBody?: unknown
-  },
-  responseJson: unknown,
-): boolean {
-  const reqIn = {
-    method: read.method, path: read.path, ...(read.requestHeaders ? { headers: read.requestHeaders } : {}),
-    ...(read.requestBody !== undefined ? { body: read.requestBody } : {}),
-  }
-  const dec = decodeProtocolRequest(reqIn)
-  if (dec.transport === 'rest') return true
-  const nums = new Set(Object.values(decodeRequestArgsMeta(reqIn, dec).args)
-    .flatMap(v => (typeof v === 'number' && Number.isFinite(v) ? [String(v)] : [])))
-  if (nums.size === 0) return true
-  let hasArray = false, echoed = false
-  const walked = walkJsonBfs(responseJson, node => {
-    if (Array.isArray(node)) hasArray = true
-    for (const v of Object.values(node))
-      if ((typeof v === 'number' || typeof v === 'string') && nums.has(String(v).trim())) echoed = true
-    return echoed
-  }, { maxDepth: Number.POSITIVE_INFINITY })
-  return hasArray && !echoed && walked.kind === 'complete'
-}
-const BAD_PCT_RE = /%(?![0-9a-fA-F]{2})/
-
-export function parsePathAndQuery(pathAndQuery: string): { path: string; query?: Record<string, string>; hasDuplicateQueryKey?: boolean } {
-  const raw = pathAndQuery.startsWith('/') ? pathAndQuery : `/${pathAndQuery}`
-  const qIdx = raw.indexOf('?')
-  // Never erase a `#` fragment before the kernel sees it (k1-fuzz-ambiguous-target): a fragment after the query left
-  // the query binding ambiguous while `targetsExactObject(strict)` only saw the stripped path. Keep the raw target.
-  if (qIdx < 0 || raw.includes('#')) return { path: raw }
-  const qStr = raw.slice(qIdx + 1)
-  if (BAD_PCT_RE.test(raw)) return { path: raw, hasDuplicateQueryKey: true }
-  const path = raw.slice(0, qIdx) || '/'
-  const query = wireKeyRecord<string>()
-  for (const [k, v] of new URLSearchParams(qStr)) {
-    if (Object.hasOwn(query, k)) return { path: raw, hasDuplicateQueryKey: true }
-    query[k] = v
-  }
-  return Object.keys(query).length > 0 ? { path, query } : { path }
 }
 const safeStr = (v: unknown): string => { try { return typeof v === 'string' ? v : JSON.stringify(v) ?? '' } catch { return '' } }
 

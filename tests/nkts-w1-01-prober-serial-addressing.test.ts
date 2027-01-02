@@ -111,7 +111,9 @@ function check(
   const snapshot = snapshotOf(id, sent, probe)
   assert.deepEqual(anchorAddressingOf(snapshot, probe), addressing)
   const wire = thinWireEffectOf(snapshot, WIRE_ONLY)
-  assert.equal(wire.kind === 'refused' ? wire.reason : wire.kind, outcome)
+  const settled = wire.kind === 'refused' ? wire.reason : wire.kind
+  const isAccepted = wire.kind === 'live_effect' && wire.effect.kind === 'accepted_write'
+  assert.equal(isAccepted ? 'accepted_write' : settled, outcome)
 }
 
 const addressedBy = (value: string): AnchorAddressing => ({
@@ -153,6 +155,6 @@ describe('clean twin: a distinctive identifier still vetoes the read', () => {
   })
 
   test('the answer of a non-read addressed to the prober is a bare acknowledgement', () => {
-    check(2, { viewer: LOGIN }, addressedBy(LOGIN), 'source_only', SEARCH)
+    check(2, { viewer: LOGIN }, addressedBy(LOGIN), 'accepted_write', SEARCH)
   })
 })

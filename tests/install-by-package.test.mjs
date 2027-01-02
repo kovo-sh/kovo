@@ -24,6 +24,7 @@ import { test } from 'node:test'
 
 import { installForScript } from '../packages/cli/src/self-install.mjs'
 import { createContext } from '../packages/cli/src/util.mjs'
+import { CLI_VERSION, parseInstallMetadata, versionLabel } from '../packages/cli/src/version.mjs'
 import { spawnAsync } from './helpers/spawn-async.ts'
 
 const CLI_PKG = resolve(import.meta.dirname, '..', 'packages', 'cli')
@@ -127,6 +128,24 @@ test('a first install, one that fails and changes nothing, and an update', { ski
     readFileSync(join(kovoDir, 'bin', 'kovo'), 'utf8'),
     /\/some-branch\/install\/install\.sh \| KOVO_INSTALL_REF=some-branch sh'/,
   )
+})
+
+test('an installed release tag gives the version number, and every other install the one of the package', () => {
+  const commit = 'fdd24be738ed'.padEnd(40, '0')
+  const late = { behind: { newestCommit: 'b'.repeat(40), skipped: 2 } }
+  const label = (ref, more = {}) =>
+    versionLabel(
+      parseInstallMetadata({ json: JSON.stringify({ ref, commit, ...more }), ref: null }),
+    )
+  const from = ref => `(installed from ${ref} @ fdd24be738ed)`
+
+  assert.equal(label('v98.7.6'), `98.7.6 ${from('v98.7.6')}`)
+  assert.equal(label('v98.7.6-rc.3'), `98.7.6-rc.3 ${from('v98.7.6-rc.3')}`)
+  // Its images were late, so an older commit is installed.
+  assert.equal(label('v98.7.6-rc.3', late), `${CLI_VERSION} ${from('v98.7.6-rc.3')}`)
+  for (const ref of ['main', 'v98.7.6/fix', commit])
+    assert.equal(label(ref), `${CLI_VERSION} ${from(ref)}`)
+  assert.equal(versionLabel(parseInstallMetadata({ json: null, ref: null })), CLI_VERSION)
 })
 
 test('bin/install.mjs without one of its two forms installs nothing and says what to run', async () => {
