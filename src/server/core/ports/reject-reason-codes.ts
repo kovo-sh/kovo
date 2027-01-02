@@ -155,6 +155,7 @@ declare const kernelReasonTokenBrand: unique symbol
 export type KernelReasonToken = string & { readonly [kernelReasonTokenBrand]: true }
 
 /** Shape every `reasonCode` / `failedStage` must satisfy: a stable machine token, never a prose sentence. */
+// @syntactic-regex: lexer `KernelReasonToken` — the characters a machine reason is written in
 export const MACHINE_CODE_SHAPE = /^[a-z0-9_.:-]+$/
 
 /**
