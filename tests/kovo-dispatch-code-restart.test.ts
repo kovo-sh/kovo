@@ -1,7 +1,8 @@
 /**
- * A dispatcher that waited goes on with one version of the code (kovo-dispatch-code-restart.mts). Each case starts the
+ * A dispatcher that waited goes on with one version of the code (kovo-dispatch-code-restart.mts). Each case runs the
  * real scripts/kovo-dispatch.mjs from its own small checkout (the dispatcher's code only), parks it on merge-train
- * pressure or on `--after-branch`, moves the checkout under it and admits it. The worker is the fixture repository's
+ * pressure or on `--after-branch`, moves the checkout under it and admits it. Where nothing moves no image is replaced:
+ * that dispatcher runs in this process, the others are processes. The worker is the fixture repository's
  * own scripts/kovo-dispatch.mjs, a stub; the pool is `local`, in a hermetic host.
  *
  * The moved checkout renames an export of a module that is in memory from the start (`host-counters.mts`) and its use
@@ -21,42 +22,28 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs'
+import { flushCompileCache, registerHooks } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join, relative, resolve } from 'node:path'
 import { after, describe, test, type TestContext } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { makeFixtureRepo } from './helpers/git-fixture-template.ts'
 import { hermeticHostEnv } from './helpers/hermetic-host-env.ts'
 import { IDLE_PROBE, probeFixture } from './helpers/pool-probe-fixture.ts'
+import { exactEnv, runCliInProcess } from './helpers/run-cli-in-process.ts'
 import { startForTest } from './helpers/spawn-async.ts'
 
 const REPO = resolve(import.meta.dirname, '..')
-const LOADED = `
-import { registerHooks } from 'node:module'
-const files = new Set()
-registerHooks({ load(url, ctx, next) { if (url.startsWith('file:')) files.add(url); return next(url, ctx) } })
-await import(process.env.KD_ENTRY)
-process.stdout.write(JSON.stringify([...files]))`
-
 /** The dispatcher's code: every file of scripts/ and scripts/lib, plus the modules it loads from elsewhere. */
-function makeCheckout(): string {
+async function makeCheckout() {
   const at = realpathSync(mkdtempSync(join(tmpdir(), 'kd-code-')))
   after(() => rmSync(at, { recursive: true, force: true }))
   mkdirSync(join(at, 'scripts/lib'), { recursive: true })
   for (const dir of ['scripts', 'scripts/lib'])
     for (const e of readdirSync(join(REPO, dir), { withFileTypes: true }))
       if (e.isFile()) copyFileSync(join(REPO, dir, e.name), join(at, dir, e.name))
-  const out = execFileSync(process.execPath, ['--input-type=module', '-e', LOADED], {
-    env: { ...process.env, KD_ENTRY: join(REPO, 'scripts/kovo-dispatch.mjs') },
-    encoding: 'utf8',
-  })
-  const loaded = (JSON.parse(out) as string[]).map(url => relative(REPO, fileURLToPath(url)))
-  for (const rel of ['package.json', ...loaded]) {
-    if (existsSync(join(at, rel))) continue
-    mkdirSync(dirname(join(at, rel)), { recursive: true })
-    copyFileSync(join(REPO, rel), join(at, rel))
-  }
+  copyFileSync(join(REPO, 'package.json'), join(at, 'package.json'))
   // A fixed pool probe skips the orphan reaper; this copy loads its module there (as a live probe does), and never runs it.
   const probe = join(at, 'scripts/lib/pool-node-probe.mts')
   const text = readFileSync(probe, 'utf8')
@@ -66,10 +53,36 @@ function makeCheckout(): string {
     probe,
     text.replace(fixed, `  if (source.kind === 'fixed') await loadOrphanReaper()\n${fixed}`),
   )
-  return at
+  // Loading the dispatcher here copies the modules it has elsewhere, and leaves the processes below its bytecode.
+  const hook = registerHooks({
+    resolve(specifier, ctx, next) {
+      const url = specifier.startsWith('.') ? new URL(specifier, ctx.parentURL).href : ''
+      const rel = url.startsWith('file:') ? relative(at, fileURLToPath(url)) : '..'
+      if (!rel.startsWith('..') && !existsSync(join(at, rel))) {
+        mkdirSync(dirname(join(at, rel)), { recursive: true })
+        copyFileSync(join(REPO, rel), join(at, rel))
+      }
+      return next(specifier, ctx)
+    },
+  })
+  const load = (rel: string): Promise<unknown> => import(pathToFileURL(join(at, rel)).href)
+  const { main } = (await load('scripts/kovo-dispatch.mjs')) as {
+    main(argv: string[], host: object): Promise<number>
+  }
+  const { holdDispatchCode } = (await load('scripts/lib/kovo-dispatch-code-restart.mts')) as {
+    holdDispatchCode(): object
+  }
+  hook.deregister()
+  flushCompileCache()
+  /** The entry of the dispatcher, for a run in this process. */
+  const entry = (argv: string[]) => {
+    const { env, stdout, stderr } = process
+    return main(argv, { env, cwd: process.cwd(), stdout, stderr, holdCode: holdDispatchCode })
+  }
+  return { at, entry }
 }
 /** Shared: the cases run one after the other, and each landing is one more change of the same two files. */
-const CODE = makeCheckout()
+const { at: CODE, entry } = await makeCheckout()
 
 type Row = Record<string, unknown>
 const STUB = `
@@ -144,7 +157,7 @@ function host(t: TestContext) {
   ]
   const parked = () => ledger().some(r => r.kind === 'park')
   const started = () => existsSync(join(root, 'worker-started'))
-  return { root, brief, state, git, queue, ledger, start, single, parked, started }
+  return { root, repo, env, brief, state, git, queue, ledger, start, single, parked, started }
 }
 /** One landing: the old and the new files do not fit together. */
 let landings = 0
@@ -164,13 +177,23 @@ describe('a dispatcher that waited', () => {
   test('nothing changed: the same process image goes on, without a restart', async t => {
     const h = host(t)
     h.queue([50])
-    const d = h.start(h.single())
-    await d.until('the park', h.parked)
+    // A restart would replace this process: it is refused, and then logged as CODE_RESTART_FAILED.
+    const image = process as unknown as { execve(): void }
+    t.mock.method(image, 'execve', () => assert.fail('the image was replaced'))
+    const script = join(CODE, 'scripts/kovo-dispatch.mjs')
+    const at = { cwd: h.repo, env: exactEnv(h.env), script }
+    let over = false
+    const argv = [...h.single(), '--queue-poll-ms', '50']
+    const run = runCliInProcess(entry, argv, at).finally(() => (over = true))
+    while (!h.parked() && !over) {
+      t.signal.throwIfAborted()
+      await delay(10)
+    }
     h.queue([])
-    await d.ended
-    assert.ok(h.started(), d.io.err)
-    assert.doesNotMatch(d.io.err, /CODE_/)
-    assert.equal(count(d.io.err, /PRESSURE_PARK /), 1)
+    const { stderr } = await run
+    assert.ok(h.started(), stderr)
+    assert.doesNotMatch(stderr, /CODE_/)
+    assert.equal(count(stderr, /PRESSURE_PARK /), 1)
   })
 
   test('changed: the admitted run goes on with the new code, in the same process, and parks only once', async t => {
