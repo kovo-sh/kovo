@@ -412,7 +412,7 @@ function controlTwinGate(
   let basis: TwinBasis = 'answers'
   for (const [i, arm] of twin.entries()) {
     const last = i === twin.length - 1
-    if (!servedOk(p, arm) && !(last && inertControlFetchFailed(p, arm, inert))) {
+    if (!servedOk(p, arm) && !(last && inertControlFetchFailed(p, probeArms[i]!, arm, inert))) {
       if (!last || !inert || !twinRestsOnReadback(p, e, arm, probeArms[i]!, controlToken))
         return twinUnserved()
       basis = 'readback'
