@@ -35,11 +35,19 @@ export const PLACED = '.kovo/cli'
 
 /**
  * A computer with Kovo `version` in `folder`; `installRef`: from an installer older than the server pin, at that git ref. `onto`: another
- * version on that same computer, for the same Kovo home and Docker. `forms`: of the database, where a version has not the one of now.
+ * version on that same computer, for the same Docker. `stack`: the Kovo home. `forms`: of the database, where a version has not the one of now.
  */
 export async function computer(
   t,
-  { folder, version, platform = 'linux', installRef = null, onto = null, forms = {} },
+  {
+    folder,
+    version,
+    platform = 'linux',
+    installRef = null,
+    onto = null,
+    forms = {},
+    stack = 'stack',
+  },
 ) {
   const homedir = onto?.homedir ?? mkdtempSync(join(tmpdir(), 'kovo-upgrade-says-'))
   if (onto === null) t.after(() => rmSync(homedir, { recursive: true, force: true }))
@@ -55,7 +63,7 @@ export async function computer(
   const { materializeStack, startStack, writeState } = await load('stack.mjs')
   const { unfinishedStart } = await load('stack-back.mjs')
   const { createContext, readState, CliError } = await load('util.mjs')
-  const home = join(homedir, 'stack')
+  const home = join(homedir, stack)
   materializeStack(home)
 
   const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' })

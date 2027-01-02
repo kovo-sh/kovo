@@ -105,9 +105,9 @@ export const isBeforeInstaller = tag => /^v\d+\.\d+\.\d+/.test(tag) && compareVe
 /**
  * The line that gets the Kovo of an earlier server pin, the way this one was installed where that Kovo can be, and that Kovo's name.
  * `installs`: in place of this one, and `kovo up` starts the server then; `runs`: npx runs it at once, and the line starts the server
- * too; `runs_beside`: the same, and this Kovo stays installed.
+ * too; `runs_beside`: the same, and this Kovo stays installed; `unnamed`: it can have been a commit or a release, so no line fits both.
  * @param {InstallCtx} ctx @param {import('./version.mjs').ServerPin | undefined} pin undefined: nobody knows it, so the line has
- *   `<version>` in its place @returns {{ kind: 'installs' | 'runs' | 'runs_beside', name: string, command: string }}
+ *   `<version>` in its place @returns {{ kind: 'installs' | 'runs' | 'runs_beside', name: string, command: string } | { kind: 'unnamed', name: string }}
  */
 export function earlierKovo(ctx, pin) {
   if (pin !== undefined && pin.kind !== 'release') {
@@ -115,6 +115,7 @@ export function earlierKovo(ctx, pin) {
     return { kind: 'installs', name: `the Kovo of commit ${commit.slice(0, 12)}`, command: reinstallCommand(ctx, commit) }
   }
   const name = pin === undefined ? 'that version' : `Kovo ${pin.tag}`
+  if (pin === undefined && (ctx.installSource ?? installSource)().kind === 'installed') return { kind: 'unnamed', name }
   const way = updateWay(ctx).kind
   const version = `@kovo-sh/cli@${pin === undefined ? '<version>' : pin.tag.replace(/^v/, '')}`
   if (way === 'npm_global') return { kind: 'installs', name, command: `${npmProgram(ctx, 'npm')} install -g ${version}` }

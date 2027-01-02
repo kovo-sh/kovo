@@ -20,6 +20,7 @@
 // version has worked once, the labs without a start record are still the older Kovo's: what this one took from them they have back as soon
 // as a start fails ({@link orLabsAsBefore}), and after a command that was cut off with `--back`. They are held before the server starts,
 // and not only once it works: on the way there Docker or its machine can restart, and a lab that runs behind a link has to stop at once.
+import { resolve } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { refuseWhileScanning, UncheckedScansError } from './active-scans.mjs'
 import { redactText } from './fix-prompt.mjs'
@@ -43,7 +44,7 @@ import { compose, dockerFailure, requireStack, resolveStackConfig, stackRuntime 
 import { SERVICES, renderPinFile, stackPaths, writeAtomic, writeState } from './stack-files.mjs'
 import { inTerminal } from './terminal-jobs.mjs'
 import { kovoCommand, printedCommand } from './user-command.mjs'
-import { KOVO_IMAGE_REPOSITORY } from './version.mjs'
+import { INSTALL_DIR, KOVO_IMAGE_REPOSITORY } from './version.mjs'
 import { assertNever, capital, CliError, isQuestion, readState, StillRunning } from './util.mjs'
 
 /** The server's name in the Compose file; Compose knows its image. */
@@ -312,23 +313,34 @@ async function installEarlier(ctx, config, flags, pin) {
     const { name } = earlierKovo(ctx, pin)
     return { text: `This is ${name}, which fits: start it with \`${start}\`.`, fixes: [{ text: 'Start Kovo', command: start }] }
   }
-  const { kind, name, command: line } = earlierKovo(ctx, pin)
-  const command = kind === 'installs' ? line : `${line}${start.slice('kovo up'.length)}`
+  const earlier = earlierKovo(ctx, pin)
+  if (earlier.kind === 'unnamed') return howToFind(ctx, config, `Install the version you had before, then run \`${start}\`.`)
+  const { kind, name } = earlier
+  const command = kind === 'installs' ? earlier.command : `${earlier.command}${start.slice('kovo up'.length)}`
   const then = kind === 'installs' ? `, then \`${start}\`.` : ', which starts it too.'
+  // `kovo uninstall` takes the CLI and the server of one home: of another one, this server would run on.
+  const isOfHome = resolve(ctx.installDir ?? INSTALL_DIR) === resolve(config.home, 'cli')
+  const removes = isOfHome
+    ? ` Once ${name} works, \`kovo uninstall\` removes this one and keeps the data. That stops the server, so run the line of ${name} ` +
+      'once more after it.'
+    : ''
   const stays = kind === 'runs_beside'
-    ? ` This newer Kovo stays installed, and its next start would update Kovo and its database again. Once ${name} works, \`kovo uninstall\` ` +
-      `removes this one and keeps the data. That stops the server, so run the line of ${name} once more after it.`
+    ? ` This newer Kovo stays installed, and its next start would update Kovo and its database again.${removes}`
     : ''
   if (pin === undefined) {
-    const images = await dockerLine(ctx, config, ['image', 'ls', KOVO_IMAGE_REPOSITORY])
-    return {
-      text: `Kovo does not know which version that was: \`${images}\` lists those that are still there. Put the number of the ` +
-        `version you had before in place of <version>, and run \`${command}\`${then}${stays}`,
-      fixes: [{ text: 'See which versions of Kovo ran here', command: images }],
-    }
+    return howToFind(ctx, config, `Put the number of the version you had before in place of <version>, and run \`${command}\`${then}${stays}`)
   }
   const fixes = [{ text: `Install ${name}`, command }, ...(kind === 'installs' ? [{ text: 'Then start it', command: start }] : [])]
   return { text: `To install ${name}, run \`${command}\`${then}${stays}`, fixes }
+}
+
+/** {@link installEarlier} when nobody knows which version it was. @param {object} ctx @param {StackConfig} config @param {string} then */
+async function howToFind(ctx, config, then) {
+  const images = await dockerLine(ctx, config, ['image', 'ls', KOVO_IMAGE_REPOSITORY])
+  return {
+    text: `Kovo does not know which version that was: \`${images}\` lists those that are still there. ${then}`,
+    fixes: [{ text: 'See which versions of Kovo ran here', command: images }],
+  }
 }
 
 /** {@link installEarlier} for the version to go back to with this form, and for another one that may open the database too. */

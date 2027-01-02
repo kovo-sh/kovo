@@ -272,15 +272,19 @@ async function wentBack(t, on) {
 const startsNewer = line => /^kovo up\b/.test(line) || line.includes(RELEASE)
 
 for (const platform of ['linux', 'win32'])
-  for (const [how, folder] of Object.entries({ 'with npx': NPX, 'in ~/.kovo/cli': PLACED }))
+  for (const [how, folder, stack] of [
+    ['with npx', NPX, 'stack'],
+    ['in ~/.kovo/cli', PLACED, '.kovo'],
+    ['in ~/.kovo/cli, with its server in another folder', PLACED, 'stack'],
+  ])
     test(`0.0.6 was updated by a newer Kovo ${how} (${platform}): going back names it and the npx line that starts it, each time`, async t => {
-      const { pc, back, named } = await wentBack(t, { folder, platform, ran: ranFirst })
+      const { pc, back, named } = await wentBack(t, { folder, platform, stack, ran: ranFirst })
       const line = `${npx('0.0.6', platform)} --dir ${pc.home}`
       assert.deepEqual(commands(back), [line])
       assert.ok(back.data.message.includes(`To install Kovo v0.0.6, run \`${line}\``))
       assert.deepEqual(named.filter(startsNewer), [])
-      // Only an installed one is still there for the next command.
-      assert.equal(named.includes('kovo uninstall'), folder === PLACED, back.data.message)
+      // Only an installed one is still there for the next command, and an uninstall stops the server beside it alone.
+      assert.equal(named.includes('kovo uninstall'), stack === '.kovo', back.data.message)
       assert.equal(/stays installed/.test(back.data.message), folder === PLACED)
 
       // 0.0.6 started, and was updated once more.
@@ -310,12 +314,12 @@ const LEFT_BY = {
 }
 test('0.0.6 was updated by a prerelease that did not write it down: the answer says what the user has to do, in no line of the newer one', async t => {
   for (const [version, left] of Object.entries(LEFT_BY))
-    for (const [folder, platform] of [
-      [NPX, 'linux'],
-      [PLACED, 'linux'],
-      [NPX, 'win32'],
+    for (const [folder, platform, stack] of [
+      [NPX, 'linux', 'stack'],
+      [PLACED, 'linux', '.kovo'],
+      [NPX, 'win32', 'stack'],
     ]) {
-      const pc = await updated(t, { folder, platform, ran: ranFirst })
+      const pc = await updated(t, { folder, platform, stack, ran: ranFirst })
       // The server of the prerelease changes the database, and this is how its command leaves its notes.
       new Store(pc.docker.data).close()
       pc.ran(version)
@@ -328,6 +332,17 @@ test('0.0.6 was updated by a prerelease that did not write it down: the answer s
       assert.deepEqual(linesIn(back).filter(startsNewer), [])
       assert.equal(linesIn(back).includes('kovo uninstall'), folder === PLACED)
     }
+})
+
+test('a Kovo installed from git that does not know the version before asks for no version number: it can have been a commit', async t => {
+  const pc = await updated(t, { installRef: 'main', ran: ranFirst })
+  new Store(pc.docker.data).close()
+  pc.ran('0.0.7-rc.1')
+  pc.writeState(pc.home, {})
+  const back = await pc.json({ back: true, yes: true })
+  assert.match(back.data.message, /does not know which version that was: `docker image ls/)
+  assert.ok(back.data.message.includes('Install the version you had before, then run `kovo up'))
+  assert.doesNotMatch(back.data.message, /<version>/)
 })
 
 test('a failed update names --back only when it changed the database, also when it is tried again', async t => {
