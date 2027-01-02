@@ -19,7 +19,11 @@ import {
 import { historyBackfillNotice } from '../../src/components/run/history-backfill.ts'
 import { PHASE_LABEL } from '../../src/components/run/meta.ts'
 import { phaseNames, RUN_PHASES, runPhaseOf } from '../../src/components/run-state.ts'
-import { checkForKovoUpdate, createUpdateCheckStore, kovoInstallKind } from '../../src/server/app/update-check.ts'
+import {
+  checkForKovoUpdate,
+  createUpdateCheckStore,
+  kovoInstallKind,
+} from '../../src/server/app/update-check.ts'
 import type { RuntimeSourceLead } from '../../src/server/core/ports/kovo-scan-runtime.ts'
 import { bindSwarmLeadPersistence } from '../../src/server/engine/live-adapters.ts'
 import { Store } from '../../src/server/store.ts'
@@ -179,24 +183,29 @@ describe('run vocabulary', () => {
     assert.equal(kovoInstallKind({}), 'cli')
   })
 
-  const OFFICIAL = 'ghcr.io/kovo-sh/kovo-worker'
+  const RC = 'v0.0.7-rc.4'
+  const OWN = 'example.test/kovo-worker:v0.0.7'
   for (const [what, built, worker, newest, shown, offered] of [
-    ['the final that reuses the preview image', 'v0.0.7-rc.4', `${OFFICIAL}:v0.0.7`, '0.0.7', '0.0.7', false],
-    ['the same final as `latest`', 'v0.0.7-rc.4', `${OFFICIAL}:latest`, '0.0.7', '0.0.7', false],
-    ['that final when a later one is out', 'v0.0.7-rc.4', `${OFFICIAL}:v0.0.7`, '0.0.8', '0.0.7', true],
-    ['`latest` when a later one is out', 'v0.0.7-rc.4', `${OFFICIAL}:latest`, '0.0.8', '0.0.7', true],
-    ['the real preview', 'v0.0.7-rc.4', `${OFFICIAL}:v0.0.7-rc.4`, '0.0.7', '0.0.7-rc.4', true],
-    ['the real preview when a later one is out', 'v0.0.7-rc.4', `${OFFICIAL}:v0.0.7-rc.4`, '0.0.8', '0.0.7-rc.4', true],
-    ['a worker of another version', 'v0.0.7-rc.4', `${OFFICIAL}:v0.0.8`, '0.0.8', '0.0.7-rc.4', true],
-    ['a preview with a commit worker', 'v0.0.7-rc.4', `${OFFICIAL}:sha-63a498c`, '0.0.7', '0.0.7-rc.4', true],
-    ["a worker image of the user's own", 'v0.0.7-rc.4', 'example.test/kovo-worker:v0.0.7', '0.0.7', '0.0.7-rc.4', true],
-    ['a final built as itself', 'v0.0.7', `${OFFICIAL}:v0.0.7`, '0.0.7', '0.0.7', false],
-    ['a commit build', 'sha-63a498c', `${OFFICIAL}:sha-63a498c`, '0.0.7', null, false],
-    ['a development build', 'dev', `${OFFICIAL}:latest`, '0.0.7', null, false],
+    ['a final that reuses the preview image', RC, 'v0.0.7', '0.0.7', '0.0.7', false],
+    ['the same final as `latest`', RC, 'latest', '0.0.7', '0.0.7', false],
+    ['that final when a later one is out', RC, 'v0.0.7', '0.0.8', '0.0.7', true],
+    ['`latest` when a later one is out', RC, 'latest', '0.0.8', '0.0.7', true],
+    ['the real preview', RC, RC, '0.0.7', '0.0.7-rc.4', true],
+    ['the real preview, later one out', RC, RC, '0.0.8', '0.0.7-rc.4', true],
+    ['a worker of another version', RC, 'v0.0.8', '0.0.8', '0.0.7-rc.4', true],
+    ['a preview with a commit worker', RC, 'sha-63a498c', '0.0.7', '0.0.7-rc.4', true],
+    ["a worker image of the user's own", RC, OWN, '0.0.7', '0.0.7-rc.4', true],
+    ['a final built as itself', 'v0.0.7', 'v0.0.7', '0.0.7', '0.0.7', false],
+    ['a commit build', 'sha-63a498c', 'sha-63a498c', '0.0.7', null, false],
+    ['a development build', 'dev', 'latest', '0.0.7', null, false],
   ] as const) {
     it(`the update check names the running version: ${what}`, async () => {
       const status = await checkForKovoUpdate({
-        env: { KOVO_VERSION: built, KOVO_WORKER_IMAGE: worker, KOVO_APP_ROOT: '/nonexistent' },
+        env: {
+          KOVO_VERSION: built,
+          KOVO_WORKER_IMAGE: worker === OWN ? OWN : `ghcr.io/kovo-sh/kovo-worker:${worker}`,
+          KOVO_APP_ROOT: '/nonexistent',
+        },
         fetchImpl: async () => Response.json({ tag_name: `v${newest}` }),
         store: createUpdateCheckStore(),
       })

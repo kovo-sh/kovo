@@ -161,7 +161,7 @@ export function getCurrentKovoVersion(env: NodeJS.ProcessEnv = process.env): str
   const fromEnv = usableVersion(env.KOVO_VERSION)
   const workerImage = (env.KOVO_WORKER_IMAGE ?? '').trim()
   if (fromEnv) {
-    const final = fromEnv.replace(/-.*/, '')
+    const [final = fromEnv] = fromEnv.split('-')
     return [`v${final}`, 'latest'].some(tag => workerImage === `${WORKER_REPOSITORY}:${tag}`) ? final : fromEnv
   }
   const worker = WORKER_IMAGE_RE.exec(workerImage)
