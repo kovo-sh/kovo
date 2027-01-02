@@ -155,6 +155,71 @@ describe('Phase-0 active-discovery hand-off', () => {
     }
   })
 
+  /** `/` and every other path answer a redirect to a page of `to`. */
+  const redirectsTo =
+    (to: string): Site =>
+    () =>
+      answer(302, { location: `${to}/login` })
+  /** The first request gets `first`, later ones `rest`. */
+  const firstThen = (first: Site, rest: Site): Site => {
+    let asked = false
+    return path => {
+      const site = asked ? rest : first
+      asked = true
+      return site(path)
+    }
+  }
+  const ANSWERED_THEN_STOPPED: readonly {
+    readonly name: string
+    readonly limit: number
+    readonly sites: () => Scenario['sites']
+    readonly dead: readonly string[]
+    readonly circuit5xxThreshold?: number
+  }[] = [
+    {
+      name: 'its redirect target is paused, after its own probe and one more timeout',
+      limit: SAMPLES + 1,
+      sites: () => ({ [API]: silent, [WWW]: redirectsTo(API) }),
+      dead: [API],
+    },
+    {
+      name: 'its redirect target is paused by this probe alone',
+      limit: 1,
+      sites: () => ({ [WWW]: redirectsTo(API), [API]: silent }),
+      dead: [],
+    },
+    {
+      name: 'it answered a redirect to a silent site, then fell silent and is paused itself',
+      limit: 1,
+      sites: () => ({ [WWW]: firstThen(redirectsTo(API), silent), [API]: silent }),
+      dead: [],
+    },
+    {
+      name: 'its own 503 opens the circuit after a refused connection',
+      limit: SAMPLES + 1,
+      sites: () => ({ [WWW]: firstThen(refused, () => answer(503)) }),
+      dead: [],
+      circuit5xxThreshold: 2,
+    },
+  ]
+  for (const { name, limit, sites, dead, ...rest } of ANSWERED_THEN_STOPPED)
+    it(`a site that answered stays live: ${name}`, async t => {
+      using _ = withEnv({ KOVO_V9_MAX_CONSECUTIVE_TIMEOUTS: String(limit) })
+      const { activeDiscovery, stops, skippedDeadHosts } = await recon(t, {
+        sites: sites(),
+        ...rest,
+      })
+      assert.ok(activeDiscovery.liveOrigins.includes(WWW))
+      assert.deepEqual(
+        stops.filter(s => s.origin === WWW),
+        [{ origin: WWW, reason: 'circuit_open' }],
+      )
+      assert.deepEqual(
+        skippedDeadHosts.map(h => h.origin),
+        dead,
+      )
+    })
+
   it('transport_dead and broker_denied origins are excluded', async t => {
     const { activeDiscovery, stops, skippedDeadHosts, dialed } = await recon(t, {
       sites: { [WWW]: healthy, [API]: refused, [ADMIN]: healthy },

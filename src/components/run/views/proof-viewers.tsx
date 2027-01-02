@@ -419,9 +419,9 @@ export function ReceiptView({ diff, proofReceipt, exchangeIds = [], pair }: { di
 }
 
 /** Redacted structured receipt tree alone (for proofs that are not a control vs. variant pair). */
-export function ReceiptTree({ diff, proofReceipt, title }: { diff?: unknown; proofReceipt?: unknown; title?: string }) {
+export function ReceiptTree({ diff, proofReceipt }: { diff?: unknown; proofReceipt?: unknown }) {
   const tree = useMemo(() => normalizeReceiptComparison({ diff, proofReceipt }).tree, [diff, proofReceipt])
-  return tree == null ? null : <div data-slot="receipt-tree" className="mb-3 min-w-0"><JsonTree value={tree} title={title} /></div>
+  return tree == null ? null : <div data-slot="receipt-tree" className="mb-3 min-w-0"><JsonTree value={tree} /></div>
 }
 
 /** Verdict-card outcome: control and variant as two `status · bytes · timing` mono cells. */
@@ -508,7 +508,7 @@ export function CompositeDagRail({ summary }: { summary: CompositeDagSummary }) 
 }
 
 /** Composite chain card + rail straight from a replay spec row (for views that cannot import the inspector). */
-export function ChainProof({ replay, retests, compact }: {
+export function ChainProof({ replay, retests, compact = false }: {
   replay: Parameters<typeof extractCompositeProofSummary>[0]
   retests?: Parameters<typeof extractCompositeProofSummary>[1]
   compact?: boolean

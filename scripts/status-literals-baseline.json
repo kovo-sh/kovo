@@ -21,7 +21,6 @@
     "src/server/kernel/oracles/intra-tenant-rbac-twin.ts": 1,
     "src/server/kernel/oracles/intra-tenant-rbac.ts": 2,
     "src/server/kernel/oracles/tenancy-visibility.ts": 1,
-    "src/server/kernel/oracles/xff-ratelimit-bypass.ts": 2,
     "src/server/kernel/support/capability-lattice.ts": 2,
     "src/server/kernel/support/conversion-guards.ts": 2,
     "src/server/kernel/support/signed-url-mint.ts": 2,

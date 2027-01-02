@@ -71,7 +71,7 @@ export function Dropdown({ label, icon, children, title, className, menuClassNam
       : e.key === 'End' ? items.length - 1
         : e.key === 'ArrowDown' ? (cur < 0 ? 0 : (cur + 1) % items.length)
           : (cur < 0 ? items.length - 1 : (cur - 1 + items.length) % items.length)
-    items[next].focus()
+    items[next]?.focus()
   }
   const onTriggerKey = (e: ReactKeyboardEvent<HTMLButtonElement>) => {
     if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
@@ -260,16 +260,21 @@ export function VList<T>({ items, itemKey, height, render, overscan = 10, classN
   const own = useRef<HTMLDivElement>(null)
   const ref = listRef ?? own
   const offsets = useMemo(() => {
-    const o = new Array<number>(items.length + 1)
-    o[0] = 0
-    for (let i = 0; i < items.length; i++) o[i + 1] = o[i] + height(items[i])
+    let y = 0
+    const o = [y]
+    for (const item of items) { y += height(item); o.push(y) }
     return o
   }, [items, height])
   const total = offsets[items.length]
   const [range, setRange] = useState<[number, number]>([0, 40])
   const find = useCallback((y: number) => {
     let lo = 0, hi = items.length
-    while (lo < hi) { const mid = (lo + hi) >> 1; if (offsets[mid + 1] <= y) lo = mid + 1; else hi = mid }
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1
+      const bottom = offsets[mid + 1]
+      if (bottom !== undefined && bottom <= y) lo = mid + 1
+      else hi = mid
+    }
     return lo
   }, [offsets, items.length])
   const update = useCallback(() => {
@@ -293,10 +298,12 @@ export function VList<T>({ items, itemKey, height, render, overscan = 10, classN
   const prevFirst = useRef<string | null>(null)
   useLayoutEffect(() => {
     const el = ref.current
-    const firstKey = items.length ? itemKey(items[0]) : null
+    const [first] = items
+    const firstKey = first === undefined ? null : itemKey(first)
     if (anchor && el && prevFirst.current && firstKey !== prevFirst.current && el.scrollTop > 0) {
       const idx = items.findIndex(it => itemKey(it) === prevFirst.current)
-      if (idx > 0) el.scrollTop += offsets[idx]
+      const added = offsets[idx]
+      if (added !== undefined) el.scrollTop += added
     }
     prevFirst.current = firstKey
   }, [items, itemKey, offsets, anchor, ref])
@@ -305,6 +312,7 @@ export function VList<T>({ items, itemKey, height, render, overscan = 10, classN
     const el = ref.current
     if (!el || scrollToIndex == null || scrollToIndex < 0 || scrollToIndex >= items.length) return
     const top = offsets[scrollToIndex], bot = offsets[scrollToIndex + 1]
+    if (top === undefined || bot === undefined) return
     // keep the row clear of a sticky group head (32px)
     if (top < el.scrollTop + 32 && scrollToIndex > 0) el.scrollTop = Math.max(0, top - 32)
     else if (top < el.scrollTop) el.scrollTop = top
@@ -312,8 +320,11 @@ export function VList<T>({ items, itemKey, height, render, overscan = 10, classN
   }, [scrollToIndex]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const rows: ReactNode[] = []
-  for (let i = range[0]; i < Math.min(range[1], items.length); i++) {
-    rows.push(render(items[i], i, { position: 'absolute', top: offsets[i], left: 0, right: 0, height: offsets[i + 1] - offsets[i] }))
+  for (const [n, item] of items.slice(range[0], range[1]).entries()) {
+    const i = range[0] + n
+    const top = offsets[i], bottom = offsets[i + 1]
+    if (top === undefined || bottom === undefined) break
+    rows.push(render(item, i, { position: 'absolute', top, left: 0, right: 0, height: bottom - top }))
   }
   return <div ref={ref} className={cn(RW.list, className)} tabIndex={-1}>
     {items.length ? <div className="relative w-full" style={{ height: total }}>{rows}</div> : empty}

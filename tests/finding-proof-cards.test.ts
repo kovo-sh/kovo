@@ -11,7 +11,6 @@ import {
   humanActor, humanizeCategory, isUnauthenticatedAccessProof, KOVO_MCP_CONFIG_SNIPPET, parseLooseJson, presentFinding,
 } from '../src/components/run/views/finding-proof-model.ts'
 import { redactPromptText } from '../src/components/run/views/finding-redaction.ts'
-import { createHostVerifiedExchangeWitness, evaluateXffRateLimitBypass, type XffRateLimitExchange } from '../src/server/kernel/oracles/xff-ratelimit-bypass.ts'
 
 const UP = 'https://upload-logs.dyad.sh'
 const XF = 'https://api.ratelimit-fux.example'
@@ -26,7 +25,7 @@ const GENERIC_REMEDIATION = 'Enforce server-side version/config hardening, stric
 const GENERIC_RECHECK = 'Re-run the corroborated confirmation-kernel oracle against the patched deployment.'
 const COMPOSITE_REASON = 'CompositeProofReceipt confirmed (1 hop(s), 0 verified causal edge(s), mode=fresh_clean_replay).'
 const UPLOAD_REASON = `Confirmed unbounded gcs_v4 upload URL on storage.googleapis.com/dyad-chat-upload minted for "anon" (${EX_UP[1]}) matching dyad-sh/dyad-chat-uploader/index.js:<anonymous>.`
-// Kernel wording (`xff-ratelimit-bypass.ts`): prose is parsed for legacy facts only, never classified.
+// Wording of the removed Tier-1 `xff_ratelimit_bypass` oracle, still in stored receipts: prose is parsed for legacy facts only, never classified.
 const XFF_REASON = `Confirmed XFF rate-limit bypass on POST ${XF}/v1/auth/login: baseline 903->902->901 (step 1), spoofed 198.51.100.77 986->985, control 900.`
 
 function uploadEvidence(mintedAt: number) {
@@ -303,28 +302,23 @@ describe('[5B] Copy fix prompt (redacted Markdown for coding agents)', () => {
     assert.deepEqual(JSON.parse(KOVO_MCP_CONFIG_SNIPPET), { mcpServers: { kovo: { command: 'npx', args: ['-y', '@kovo-sh/cli', 'mcp'] } } })
   })
 
-  // pmr-84c607a58a37: the kernel confirms on ANY single rotated client-identity header and attests its name as
-  // `spoofHeader`; every report surface must name that header (never hardcode X-Forwarded-For) or stay neutral.
-  it('rate-limit bypass copy names the kernel-attested spoof header end to end (producer → proof model)', () => {
-    const T = Date.UTC(2026, 5, 1, 12, 0, 0)
-    const ex = (id: string, dt: number, status: number, remaining: number, forwarded: string): XffRateLimitExchange => ({
-      hostWitness: createHostVerifiedExchangeWitness(id, 'broker_transcript'),
-      ts: T + dt, origin: XF, method: 'POST', path: '/v1/auth/login',
-      status, actor: 'alice', credentialFingerprint: 'a'.repeat(64), requestBodyHash: '1'.repeat(32), egressIp: '93.184.216.10',
-      requestHeaders: { 'content-type': 'application/json', cookie: 'sid=session-a', forwarded },
-      responseHeaders: { 'RateLimit-Limit': '3', 'RateLimit-Remaining': String(remaining), 'RateLimit-Reset': '60' },
-    })
-    const [fixed, rotated] = ['for=203.0.113.10;proto=https', 'for=198.51.100.42;proto=https']
-    const v = evaluateXffRateLimitBypass({
-      baseline: [ex('b1', 0, 200, 2, fixed), ex('b2', 500, 200, 1, fixed), ex('b3', 1000, 429, 0, fixed)],
-      spoofed: ex('s1', 1500, 200, 2, rotated), spoofedFollowUp: ex('s2', 2000, 200, 1, rotated),
-      postSpoofControl: ex('c1', 2500, 429, 0, fixed),
-    })
-    assert.equal(v.confirmed, true, v.reason)
+  // pmr-84c607a58a37: a stored receipt attests the one rotated client-identity header as `spoofHeader`; every report
+  // surface must name that header (never hardcode X-Forwarded-For) or stay neutral. The Tier-1 oracle that wrote these
+  // receipts is removed, so both receipts below are its verbatim recorded verdicts.
+  it('rate-limit bypass copy names the recorded spoof header', () => {
+    const v = {
+      reason: `Confirmed XFF rate-limit bypass on POST ${XF}/v1/auth/login: baseline 2->1->0 (step 1), spoofed 198.51.100.42 2->1, control 0.`,
+      evidence: {
+        witness: 'remaining_header', origin: XF, method: 'POST', normalizedPath: '/v1/auth/login', limitPolicy: '3',
+        egressIp: '93.184.216.10', baselineExchangeIds: ['b1', 'b2', 'b3'], spoofedExchangeId: 's1',
+        spoofedFollowUpExchangeId: 's2', postSpoofControlExchangeId: 'c1', baselineClientIp: '203.0.113.10',
+        spoofedClientIp: '198.51.100.42', spoofHeader: 'forwarded', step: 1, baselineRemaining: [2, 1, 0],
+        spoofedRemaining: 2, spoofedFollowUpRemaining: 1, postSpoofControlRemaining: 0, spoofDeltaMs: 500, totalSpanMs: 2500,
+      },
+    }
     const f = { title: 'Rate limit bypass', category: 'rate_limit_bypass', reason: v.reason, remediation: GENERIC_REMEDIATION }
     const proofReceipt = { verification: { rule: 'xff_ratelimit_bypass', observed: { ...v.evidence } } }
     const r = extractRateLimitProof(f, proofReceipt)
-    assert.equal(v.evidence.witness, 'remaining_header')
     assert.deepEqual([r.spoofHeader, r.spoofedIp], ['forwarded', '198.51.100.42'])
     const view = presentFinding(f, 'xff_ratelimit', { rateLimit: r })
     const md = buildFindingFixPrompt(f, { proofReceipt })
@@ -340,23 +334,21 @@ describe('[5B] Copy fix prompt (redacted Markdown for coding agents)', () => {
     assert.match(presentFinding({ reason: XFF_REASON }, 'xff_ratelimit', { rateLimit: legacy }).summary, /^Changing a client-IP header such as X-Forwarded-For/)
   })
 
-  // pmr-2676ca316404: the K2 throttle verdict has no RateLimit-Remaining counters. Every surface branches on the kernel's
-  // required `witness` discriminant: its pass count and 429 status never read as remaining-quota values.
+  // pmr-2676ca316404: a throttle receipt has no RateLimit-Remaining counters. Every surface branches on the receipt's
+  // `witness` discriminant: its pass count and 429 status never read as remaining-quota values.
   it('rate-limit throttle witness (no limit-policy header) renders statuses, never remaining-quota counters', () => {
-    const T = Date.UTC(2026, 5, 1, 12, 0, 0)
-    const ex = (id: string, dt: number, status: number, spoof: boolean): XffRateLimitExchange => ({
-      hostWitness: createHostVerifiedExchangeWitness(`${id}-${exId('fd44fd44', 0)}`, 'broker_transcript'),
-      ts: T + dt, origin: XF, method: 'POST', path: '/v1/auth/login',
-      status, actor: 'anon', credentialFingerprint: 'a'.repeat(64), requestBodyHash: '1'.repeat(32), egressIp: '93.184.216.10',
-      requestHeaders: { 'content-type': 'application/json', ...(spoof ? { 'X-Forwarded-For': '198.51.100.42' } : {}) },
-      responseHeaders: { 'content-type': 'application/json', ...(status === 429 ? { 'Retry-After': '60' } : {}) },
-    })
-    const v = evaluateXffRateLimitBypass({
-      baseline: [ex('t1', 0, 200, false), ex('t2', 10, 200, false), ex('t3', 20, 200, false),
-        ex('t4', 30, 429, false), ex('t5', 40, 429, false)],
-      spoofed: ex('t6', 50, 200, true), spoofedFollowUp: ex('t7', 60, 200, true), postSpoofControl: ex('t8', 70, 429, false),
-    })
-    assert.equal(v.confirmed, true, v.reason)
+    const id = (arm: string) => `${arm}-${exId('fd44fd44', 0)}`
+    const v = {
+      reason: `Confirmed XFF rate-limit bypass on POST ${XF}/v1/auth/login: baseline 3x200 then 2x429, spoofed 198.51.100.42 200/200, control 429 (expiry_evidence).`,
+      evidence: {
+        witness: 'throttle_differential', passStatus: 200, baselinePassCount: 3, baselineThrottledCount: 2,
+        spoofHeader: 'x-forwarded-for', spoofedClientIp: '198.51.100.42', baselineClientIp: null, origin: XF, method: 'POST',
+        normalizedPath: '/v1/auth/login', limitPolicy: null, egressIp: '93.184.216.10',
+        baselineExchangeIds: ['t1', 't2', 't3', 't4', 't5'].map(id), spoofedExchangeId: id('t6'),
+        spoofedFollowUpExchangeId: id('t7'), postSpoofControlExchangeId: id('t8'), throttledQuietMs: 10,
+        recovery: 'expiry_evidence', spoofDeltaMs: 10, totalSpanMs: 70,
+      },
+    }
     const f = { title: 'Rate limit bypass', category: 'rate_limit_bypass', reason: v.reason, remediation: GENERIC_REMEDIATION }
     // Receipts store `observed` length-truncated (600 chars): the witness facts lead the evidence and survive the cut.
     assert.ok(JSON.stringify(v.evidence).length > 600)
@@ -375,7 +367,7 @@ describe('[5B] Copy fix prompt (redacted Markdown for coding agents)', () => {
     // Reason-only rows (no receipt) never parse the throttle prose's pass count / 429 as counters.
     const bare = extractRateLimitProof(f, null)
     assert.deepEqual([bare.witness.kind, bare.baseline, bare.spoofed, bare.control], ['remaining_header', [], [], null])
-    // Both verdict paths emit the discriminant: the remaining-header verdict keeps its counters.
+    // A remaining-header receipt keeps its counters.
     const headerObserved = { ...XFF_EVIDENCE, witness: 'remaining_header' }
     const header = extractRateLimitProof({ reason: XFF_REASON }, { verification: { observed: headerObserved } })
     assert.deepEqual([header.witness.kind, header.baseline, header.control], ['remaining_header', [903, 902, 901], 900])

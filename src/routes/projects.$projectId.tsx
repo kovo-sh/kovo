@@ -36,7 +36,7 @@ import { id as uuidSchema, type PublicPersona } from '../domain.ts'
 import { cn } from '../lib/cn.ts'
 
 type ProjectSearch = {
-  tab?: ProjectTabId
+  tab?: ProjectTabId | undefined
   newRun?: string
   syncError?: string
 }

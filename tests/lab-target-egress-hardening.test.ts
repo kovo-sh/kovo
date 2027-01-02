@@ -12,11 +12,11 @@ import {
 } from '../src/domain/project-inputs.ts'
 import {
   createLoopbackProxy,
-  EgressDeniedError,
   resolveAndValidateHost,
   type EgressLoopbackProxy,
 } from '../src/server/boundary/egress/gateway.ts'
 import { defaultEgressBoundary } from '../src/server/boundary/egress/spi.ts'
+import { isErr } from '../src/server/core/fx/result.ts'
 import { CANONICAL_TARGET_DIAL } from '../src/server/core/ports/universe-dial.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import {
@@ -98,14 +98,11 @@ const ask = (proxy: EgressLoopbackProxy, method: 'GET' | 'CONNECT', path: string
   })
 
 describe('lab target egress', () => {
-  const codeOf = async (work: Promise<unknown>): Promise<string | null> => {
-    try {
-      await work
-      return null
-    } catch (err) {
-      assert.ok(err instanceof EgressDeniedError, String(err))
-      return err.code
-    }
+  const codeOf = async (
+    checking: ReturnType<typeof resolveAndValidateHost>,
+  ): Promise<string | null> => {
+    const checked = await checking
+    return isErr(checked) ? checked.error.code : null
   }
 
   test('one public address among a target answers refuses it; other hosts keep their own rule', async () => {

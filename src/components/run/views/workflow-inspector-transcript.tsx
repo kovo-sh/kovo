@@ -19,7 +19,7 @@ import { WF_CHIP, WF_SPIN, WF_LOAD, WF_NONE, WF_PRE_JSON } from './workflow-insp
 
 export function Transcript({ a, s }: { a: Assignment; s: SessionState }) {
   const model = useRunModel()
-  const turns = s.data?.turns ?? []
+  const turns = s.last?.data.turns ?? []
   if (s.loading && !turns.length)
     return (
       <div className={WF_LOAD}>
@@ -98,9 +98,9 @@ const fmtSecs = (ms: number | null) =>
   ms == null ? 'no timing' : ms < 1000 ? `${fmtN(Math.round(ms))} ms` : `${(ms / 1000).toFixed(1)}s`
 
 /** "updated 12s ago" for the last successful transcript read (nothing until hydrated). */
-function UpdatedAgo({ at }: { at?: number }) {
+function UpdatedAgo({ at }: { at: number }) {
   const now = useNowTick()
-  if (!now || at == null) return null
+  if (!now) return null
   return (
     <span
       className="whitespace-nowrap text-[11px] tabular-nums text-fg-subtle"
@@ -226,7 +226,7 @@ function TurnTrace({
           )
         })}
         <span className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-x-2 gap-y-1">
-          <UpdatedAgo at={s.updatedAt} />
+          {s.last && <UpdatedAgo at={s.last.readAt} />}
           <button
             type="button"
             aria-pressed={follow}

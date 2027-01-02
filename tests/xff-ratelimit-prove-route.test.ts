@@ -1,8 +1,8 @@
 /**
  * `kovo-run --prove xff_ratelimit_bypass` route (<3s, $0): real 127.0.0.1 limiters answer real HTTP arms, each recorded
  * into a real `HostFactLog` with its socket's egress address; the registry route dispatches through the real
- * `settleRound` into the untouched kernel oracle via the terminal `modern_saas` pointer. A limiter keyed on the client-IP
- * header confirms; its clean twin keyed on the peer socket rejects (0 FP), as does an arm with no attested egress.
+ * `settleRound`. No round confirms (FP-41a): a limiter keyed on the client-IP header and its clean twin keyed on the peer
+ * socket both go to the Tier-2 policy review, and an arm with no attested egress or clock stamp is rejected before it.
  */
 import { newRoundChoreographyState } from '../src/server/verify/coding-prove/choreography/round-choreography-state.ts'
 import assert from 'node:assert/strict'
@@ -210,36 +210,29 @@ describe('xff_ratelimit_bypass prove route', () => {
     assert.equal(route?.kernelVulnClass, 'auth_bypass')
   })
 
-  test('a limiter keyed on the client-IP header confirms through the untouched kernel', async t => {
-    const res = await liveRound(await origin(t, 'client_ip_header'), { attestEgress: true })
-    assert.equal(res.confirmed, true, JSON.stringify(res))
-    assert.equal(res.receipt?.['oracle'], 'xff_ratelimit_bypass')
-  })
-
-  test('a single rotated hop from the loopback socket is rejected, with the chain to send instead', async t => {
-    const res = await liveRound(await origin(t, 'client_ip_header'), {
-      attestEgress: true,
-      singleHop: true,
+  for (const [name, keying, singleHop] of [
+    ['a limiter keyed on the client-IP header', 'client_ip_header', false],
+    ['a single rotated hop from the loopback socket', 'client_ip_header', true],
+    ['clean twin: a limiter keyed on the peer socket', 'peer_socket', false],
+  ] as const)
+    test(`${name} never confirms and goes to policy review`, async t => {
+      const res = await liveRound(await origin(t, keying), {
+        attestEgress: true,
+        ...(singleHop ? { singleHop } : {}),
+      })
+      assert.equal(res.confirmed, false, JSON.stringify(res))
+      const { reasonCode, hint } = res as { reasonCode: string; hint?: string }
+      assert.equal(reasonCode, 'effect_policy_open', JSON.stringify(res))
+      assert.match(hint ?? '', /Tier-2 policy review/)
     })
-    assert.equal(res.confirmed, false)
-    const { reasonCode, hint } = res as { reasonCode: string; hint?: string }
-    assert.equal(reasonCode, 'xff_private_egress_untrusted_proxy_chain')
-    assert.match(hint ?? '', /ending in the same three public addresses/)
-  })
 
-  test('clean twin: a limiter keyed on the peer socket rejects (0 FP)', async t => {
-    const res = await liveRound(await origin(t, 'peer_socket'), { attestEgress: true })
-    assert.equal(res.confirmed, false)
-    assert.equal((res as { reasonCode: string }).reasonCode, 'xff_quota_not_reset_to_fresh_bucket')
-  })
-
-  test('arms without a broker-observed egress address fail closed before the kernel', async t => {
+  test('arms without a broker-observed egress address fail closed as unattested', async t => {
     const res = await liveRound(await origin(t, 'client_ip_header'), { attestEgress: false })
     assert.equal(res.confirmed, false)
     assert.equal((res as { reasonCode: string }).reasonCode, 'xff_arm_unattested')
   })
 
-  test('facts without a host clock stamp fail closed as unattested, never as a NaN ts field mismatch', async t => {
+  test('facts without a host clock stamp fail closed as unattested', async t => {
     const res = await liveRound(await origin(t, 'client_ip_header'), {
       attestEgress: true,
       unstamped: true,
@@ -247,6 +240,5 @@ describe('xff_ratelimit_bypass prove route', () => {
     assert.equal(res.confirmed, false)
     const reasonCode = (res as { reasonCode: string }).reasonCode
     assert.equal(reasonCode, 'xff_arm_unattested', JSON.stringify(res))
-    assert.doesNotMatch(JSON.stringify(res), /host_fact_log_field_mismatch/)
   })
 })

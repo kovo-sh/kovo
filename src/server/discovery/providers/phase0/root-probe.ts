@@ -10,6 +10,7 @@ import {
   classifyBrokerFailure,
   type BrokerFailure,
 } from '../../../boundary/transport/broker-denial.ts'
+import { resolveRunOriginBudgetBreaker } from '../../../boundary/transport/origin-budget-breaker.ts'
 import { liveHostRuntime } from '../../../core/fx/host-runtime.ts'
 import { headerCI } from '../../../core/http/header-read.ts'
 import { serviceDescTargets } from '../../../core/http/link-relations.ts'
@@ -98,6 +99,24 @@ function reachedOrigin(failure: BrokerFailure): boolean {
     default:
       return assertNever(failure, 'BrokerFailure')
   }
+}
+
+/**
+ * Whether this refusal means the run gave up on `origin` itself: its first hop was not sent, because `origin` timed out
+ * too often and never answered. A pause met after a hop was sent is no such proof: it may be the redirect target's, or
+ * follow an answer of `origin`. A failed sample is no proof alone either: the redirect target may have been the silent one.
+ */
+function gaveUpSilentOrigin(
+  { broker, runId }: ProbeParams,
+  origin: string,
+  { circuit }: Extract<BrokerFailure, { readonly kind: 'circuit_open' }>,
+): boolean {
+  return (
+    circuit.wire === 'unsent' &&
+    circuit.origin === origin &&
+    resolveRunOriginBudgetBreaker(runId)?.isQuarantined(origin) === true &&
+    !broker.hasOriginAnswered(origin)
+  )
 }
 
 /** Probe `origin` (root first, calibration paths only when needed) and classify its liveness. */
@@ -200,8 +219,12 @@ export async function probeOriginLiveness(
       if (params.signal.aborted) return stopped('aborted')
       switch (failure.kind) {
         case 'circuit_open':
-          // Paused after these very samples, none answered: the run's own limit of timeouts was lower than the sample set.
-          if (samples.length > 0 && samples.every(s => s.kind === 'transport_error'))
+          // The run's own limit of timeouts was lower than the sample set: the samples taken are all there will be.
+          if (
+            samples.length > 0 &&
+            samples.every(s => s.kind === 'transport_error') &&
+            gaveUpSilentOrigin(params, origin, failure)
+          )
             return probed(samples.length)
           return stopped('circuit_open')
         case 'throttled':

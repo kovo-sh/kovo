@@ -10,7 +10,7 @@ import { assertNever } from '../../../shared/run-status.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import type { SseCaptureSummary, WireBodyCapture } from '../../core/http/wire-contracts.ts'
 import { untilAborted } from '../../core/async/until-aborted.ts'
-import { KillSwitchTrippedError } from '../../kill-switch.ts'
+import { unwrapOrThrow } from '../../core/fx/result.ts'
 import { assertPinnedPeer } from '../transport/broker-contracts.ts'
 import { isIpLiteralHost } from '../../public-suffix.ts'
 import {
@@ -30,7 +30,7 @@ import {
   responseBodyDecoding,
   responseHeadersFromRawHeaders,
 } from './gateway-headers.ts'
-import { EgressDeniedError, socketEgressIp } from './gateway-types.ts'
+import { egressDeniedError, EgressDeniedError, socketEgressIp } from './gateway-types.ts'
 import { clipWireHeaders, mintWireHeaderValue } from './wire-header-value.ts'
 import type {
   CompleteOrTruncatedBody,
@@ -386,10 +386,10 @@ export async function dialSinglePinnedHttp1(
  * A request-level transport failure before any response (reset / refused / TLS / socket error) in WHATWG `fetch`'s
  * rejection contract, `TypeError('fetch failed', { cause })`: this transport returns a `fetch` `Response`, so its
  * callers classify a reset exactly like a `fetch()` one (the shared provider classifier reads errno codes only inside
- * that envelope; a bare node error would read as an untyped non-provider failure). Kovo's own refusals pass unchanged.
+ * that envelope; a bare node error would read as an untyped non-provider failure). Only Node's own errors of the request
+ * come here: a refusal and a tripped kill switch reject the dial without it.
  */
 function fetchTransportFailure(err: Error): Error {
-  if (err instanceof EgressDeniedError || err instanceof KillSwitchTrippedError) return err
   return new TypeError('fetch failed', { cause: err })
 }
 
@@ -414,7 +414,10 @@ export async function dialPinnedFetchStream(
   }
   let validated: { url: URL; hostname: string; addresses: PinnedAddress[] }
   try {
-    validated = await untilAborted(resolveAndValidateHost(urlInput, policy, method), connect.signal)
+    validated = unwrapOrThrow(
+      await untilAborted(resolveAndValidateHost(urlInput, policy, method), connect.signal),
+      egressDeniedError,
+    )
     ks.assertAllowed(tenantId)
   } catch (err) {
     release()

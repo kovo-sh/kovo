@@ -1,21 +1,16 @@
 /**
- * @kernel The three fixed trailing hops of `xff_ratelimit_bypass` from a private socket: each one must be an ordinary
- * public address, written the same way on every arm. Every case is the same quota trace; only the tail changes.
+ * @kernel Which addresses count as private (`app_stated_limits` reads this for its egress check), and the
+ * `xff_ratelimit_bypass` quota trace behind fixed trailing hops: its Tier-1 oracle is deleted, so no tail confirms.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import {
-  createHostVerifiedExchangeWitness,
-  evaluateXffRateLimitBypass,
-  type XffRateLimitExchange,
-} from '../src/server/kernel/oracles/xff-ratelimit-bypass.ts'
 import { canonicalizeIp, isPrivateOrLocalIp } from '../src/server/kernel/support/client-ip.ts'
+import { createHostVerifiedExchangeWitness } from '../src/server/kernel/support/host-exchange-witness.ts'
+import { assertXffCaseUnconfirmable } from './helpers/unregistered-xff-pointer.ts'
 
-const UNTRUSTED = 'xff_private_egress_untrusted_proxy_chain'
-type Tails = Partial<Record<'b1' | 'b2' | 'b3' | 's1' | 's2' | 'c1', string>>
-
-function verdict(tail: string, respelled: Tails = {}, header = 'x-forwarded-for') {
-  const arm = (id: keyof Tails, n: number, remaining: number): XffRateLimitExchange => {
+/** One quota trace from a private socket: only the address left of the fixed `tail` rotates. */
+function traceBehind(tail: string, header = 'x-forwarded-for') {
+  const arm = (id: string, n: number, remaining: number) => {
     const client = id.startsWith('s') ? '9.9.9.8' : '9.9.9.7'
     const value = header === 'forwarded' ? `for=${client}, ` : `${client}, `
     return {
@@ -30,7 +25,7 @@ function verdict(tail: string, respelled: Tails = {}, header = 'x-forwarded-for'
       credentialFingerprint: 'a'.repeat(64),
       requestBodyHash: '1'.repeat(64),
       egressIp: '10.0.0.2',
-      requestHeaders: { [header]: value + (respelled[id] ?? tail) },
+      requestHeaders: { [header]: value + tail },
       responseHeaders: {
         'ratelimit-limit': '10',
         'ratelimit-remaining': String(remaining),
@@ -38,12 +33,12 @@ function verdict(tail: string, respelled: Tails = {}, header = 'x-forwarded-for'
       },
     }
   }
-  return evaluateXffRateLimitBypass({
+  return {
     baseline: [arm('b1', 0, 9), arm('b2', 1, 8), arm('b3', 2, 7)],
     spoofed: arm('s1', 3, 9),
     spoofedFollowUp: arm('s2', 4, 8),
     postSpoofControl: arm('c1', 5, 6),
-  })
+  }
 }
 
 describe('xff_ratelimit_bypass fixed trailing hops', () => {
@@ -65,62 +60,11 @@ describe('xff_ratelimit_bypass fixed trailing hops', () => {
       }
   })
 
-  it('confirms on three ordinary public hops, whatever the IP version', () => {
-    assert.equal(verdict('8.8.8.3, 8.8.8.2, 8.8.8.1').confirmed, true)
-    assert.equal(
-      verdict('for=8.8.8.3, for=8.8.8.2, for="8.8.8.1:443"', {}, 'forwarded').confirmed,
-      true,
-    )
-    assert.equal(verdict('8.8.8.3, 8.8.8.2, 2606:4700::abcd').confirmed, true)
-  })
-
-  it('rejects a tail that holds a hop a standard library calls private', () => {
-    for (const hop of [
-      '198.51.100.1',
-      '192.0.2.1',
-      '203.0.113.1',
-      '198.18.0.1',
-      '2001:db8::1',
-      '::ffff:8.8.8.1',
-    ])
-      assert.equal(verdict(`8.8.8.3, ${hop}, 8.8.8.2`).rejectedBy, UNTRUSTED, hop)
-  })
-
-  it('rejects one address in two spellings', () => {
-    for (const [header, base, other] of [
-      ['x-forwarded-for', '8.8.8.3, 8.8.8.2, 8.8.8.1', '8.8.8.3, 8.8.8.2, ::ffff:8.8.8.1'],
-      ['x-forwarded-for', '8.8.8.3, 8.8.8.2, 2606:4700::1', '8.8.8.3, 8.8.8.2, 2606:4700:0:0::1'],
-      ['x-forwarded-for', '8.8.8.3, 8.8.8.2, 2606:4700::abcd', '8.8.8.3, 8.8.8.2, 2606:4700::ABCD'],
-      [
-        'x-forwarded-for',
-        '8.8.8.3, 8.8.8.2, 2606:4700::abcd',
-        '8.8.8.3, 8.8.8.2,  2606:4700::abcd',
-      ],
-      ['x-forwarded-for', '8.8.8.3, 8.8.8.2, 8.8.8.1', '8.8.8.3, 8.8.8.2 , 8.8.8.1'],
-      [
-        'forwarded',
-        'for=8.8.8.3, for=8.8.8.2, for=8.8.8.1',
-        'for=8.8.8.3, for=8.8.8.2, for="8.8.8.1:80"',
-      ],
-      [
-        'forwarded',
-        'for=8.8.8.3, for=8.8.8.2, for="[2606:4700::abcd]"',
-        'for=8.8.8.3, for=8.8.8.2, for="[2606:4700::ABCD]"',
-      ],
-      [
-        'forwarded',
-        'for=8.8.8.3, for=8.8.8.2, for=8.8.8.1',
-        'for=8.8.8.3, for=8.8.8.2 , for=8.8.8.1',
-      ],
-    ] as const) {
-      for (const arms of [['s1', 's2'], ['b2', 'b3'], ['s2'], ['c1']] as const) {
-        const respelled = Object.fromEntries(arms.map(id => [id, other]))
-        assert.equal(
-          verdict(base, respelled, header).rejectedBy,
-          UNTRUSTED,
-          `${arms.join()} ${other}`,
-        )
-      }
-    }
+  it('no tail reaches a kernel verdict: ordinary public hops, whatever the IP version, or a private one', () => {
+    assertXffCaseUnconfirmable(traceBehind('8.8.8.3, 8.8.8.2, 8.8.8.1'))
+    assertXffCaseUnconfirmable(traceBehind('8.8.8.3, 8.8.8.2, 2606:4700::abcd'))
+    assertXffCaseUnconfirmable(traceBehind('8.8.8.3, 198.51.100.1, 8.8.8.2'))
+    const forwarded = 'for=8.8.8.3, for=8.8.8.2, for="8.8.8.1:443"'
+    assertXffCaseUnconfirmable(traceBehind(forwarded, 'forwarded'))
   })
 })

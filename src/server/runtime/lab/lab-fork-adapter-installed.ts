@@ -33,8 +33,7 @@ import type {
   LabName,
 } from '../../../domain/lab-copies.ts'
 import { assertNever } from '../../../shared/run-status.ts'
-import { err, isErr, isOk, ok, unwrapOrThrow } from '../../core/fx/result.ts'
-import type { Result } from '../../core/fx/result.ts'
+import { err, isErr, isOk, ok, unwrapOrThrow, type Result } from '../../core/fx/result.ts'
 import { independentBootOf } from '../../core/ports/fork-entropy.ts'
 import type { ForkNeed } from '../../core/ports/fork-entropy.ts'
 import { labCopyForkId } from '../../core/ports/universe-dial.ts'
@@ -306,11 +305,12 @@ class FrozenLab {
   async #readOriginal(signal: AbortSignal): Promise<AppAnswers> {
     const { origin, reads } = this.#at
     const policy = { allowLocalLab: true, allowedOrigins: [origin], labTargetOrigin: () => true }
+    const found = await untilAborted(resolveAndValidateHost(origin, policy), signal)
+    if (isErr(found)) throw new Error(`Kovo did not ask the app of the lab. ${found.error.reason}`)
+    const { url, hostname: host, addresses: all } = found.value
+    const app = { host, addresses: all.map(a => a.address), port: Number(url.port || 80) }
     try {
-      const found = await untilAborted(resolveAndValidateHost(origin, policy), signal)
-      const addresses = found.addresses.map(({ address }) => address)
-      const app = { host: found.hostname, addresses, port: Number(found.url.port || 80) }
-      return await readAnswers(app, found.url.host, reads, signal)
+      return await readAnswers(app, url.host, reads, signal)
     } catch (err) {
       signal.throwIfAborted()
       throw new Error(`The app of the lab gave Kovo no answer (${errDetail(err)}).`, { cause: err })

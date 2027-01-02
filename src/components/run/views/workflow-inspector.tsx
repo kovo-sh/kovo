@@ -381,7 +381,7 @@ export function WorkerInspector({ sel }: InspectorProps) {
       {tab === 'transcript' && <Transcript a={a} s={session} />}
       {tab === 'evidence' && <>
         {facts.length > 0 && <Section title="Facts" right={facts.length}><div className={WF_CTX}>{facts.map(f => <FactItem key={f.id} f={f} />)}</div></Section>}
-        <WorkerArtifacts arts={session.data?.artifacts ?? []} />
+        <WorkerArtifacts arts={session.last?.data.artifacts ?? []} />
         <RunFilesViewer runId={detail.run.id} projectId={detail.run.projectId} />
         {exs.length > 0 && (
           round0 && exs.length > 20

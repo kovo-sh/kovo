@@ -1,27 +1,22 @@
 /**
  * @kernel
- * FIX-QA-03AAD72E4-ORDER-PINS-BATCH1: three raw host-clock orderings migrated onto `kernel/support/host-order.ts`.
+ * FIX-QA-03AAD72E4-ORDER-PINS-BATCH1: raw host-clock orderings migrated onto `kernel/support/host-order.ts`.
  *   1. composite `async_pivot_binding` (`async_job`): a readback follows its trigger only when the trigger's span
  *      completed strictly before the readback was sent; a readback straddling every trigger fails closed.
  *   2. economic conservation window (`checkConservationWindow`): a cited action sharing its untimed stamp with the
  *      baseline or the final readback has no order, so the window is refused. Straddling, malformed and mixed spans:
  *      `conservation-window-completion-straddle.test.ts`.
- *   3. `xff_ratelimit_bypass`: the baseline -> spoof -> follow-up / control sequence is ordered on host spans; an
- *      overlapping, malformed or one-sided span is no order.
+ *   3. `xff_ratelimit_bypass`: its Tier-1 oracle is deleted, so no order of its sequence confirms.
  * Each fix has a straddle FP pin (confirmed on the raw-stamp rule before the fix) and a clean positive twin; untimed
  * pairs keep their legacy stamp order.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { verifyCausalEdge } from '../src/server/kernel/receipts/composite-receipt-3.ts'
-import {
-  createHostVerifiedExchangeWitness,
-  evaluateXffRateLimitBypass,
-  type XffRateLimitBypassInput,
-  type XffRateLimitExchange,
-} from '../src/server/kernel/oracles/xff-ratelimit-bypass.ts'
+import { createHostVerifiedExchangeWitness } from '../src/server/kernel/support/host-exchange-witness.ts'
 import type { HRec } from '../src/server/kernel/oracles/family-1.ts'
 import { checkConservationWindow } from '../src/server/kernel/oracles/family-3.ts'
+import { assertXffCaseUnconfirmable } from './helpers/unregistered-xff-pointer.ts'
 
 type Span = { readonly startedAt?: number; readonly endedAt?: number }
 type CausalArgs = Parameters<typeof verifyCausalEdge>
@@ -200,12 +195,7 @@ describe('the conservation window gives an equal untimed stamp no order', () => 
 // --- 3. xff_ratelimit_bypass sequence --------------------------------------------------------------------------------
 
 const NOW_MS = Date.UTC(2026, 5, 1, 12, 0, 0)
-const xffEx = (
-  id: string,
-  sent: number,
-  remaining: number,
-  o: Partial<XffRateLimitExchange> = {},
-): XffRateLimitExchange => ({
+const xffEx = (id: string, sent: number, remaining: number, o: Record<string, unknown> = {}) => ({
   hostWitness: createHostVerifiedExchangeWitness(id, 'broker_transcript'),
   origin: 'https://api.example.test',
   method: 'POST',
@@ -224,9 +214,7 @@ const spoof = { 'content-type': 'application/json', 'X-Forwarded-For': '198.51.1
 const span = (sent: number, done: number) => ({ startedAt: NOW_MS + sent, endedAt: NOW_MS + done })
 
 /** baseline 99/98/97, spoofed 99, follow-up 98, control 96; `spans` (by role) layers host spans over the send stamps. */
-function xffInput(
-  spans: Partial<Record<'b1' | 'b2' | 'b3' | 's1' | 's2' | 'c1', Span>> = {},
-): XffRateLimitBypassInput {
+function xffInput(spans: Partial<Record<'b1' | 'b2' | 'b3' | 's1' | 's2' | 'c1', Span>> = {}) {
   return {
     baseline: [
       xffEx('b1', 0, 99, spans.b1),
@@ -247,143 +235,10 @@ const serialSpans = {
   c1: span(2500, 2600),
 }
 
-describe('xff_ratelimit_bypass orders the probe sequence on host spans', () => {
-  it('clean twins: untimed send stamps and serial host spans both confirm', () => {
-    const untimed = evaluateXffRateLimitBypass(xffInput())
-    assert.equal(untimed.confirmed, true, untimed.reason)
-    const spanned = evaluateXffRateLimitBypass(xffInput(serialSpans))
-    assert.equal(spanned.confirmed, true, spanned.reason)
-  })
-
-  it('rejects a spoofed request sent while the last baseline was still in flight (concurrent span FP)', () => {
-    // Send stamps order the pair (1500 >= 1000); the last baseline completed at 1700, after the spoof was sent.
-    const res = evaluateXffRateLimitBypass(xffInput({ ...serialSpans, b3: span(1000, 1700) }))
-    assert.equal(res.confirmed, false)
-    assert.equal(res.rejectedBy, 'xff_spoof_before_baseline')
-  })
-
-  it('rejects overlapping baselines and a follow-up / control sent before the spoof completed', () => {
-    const base = evaluateXffRateLimitBypass(xffInput({ ...serialSpans, b1: span(0, 600) }))
-    assert.equal(base.rejectedBy, 'xff_non_monotonic_timestamps')
-    const follow = evaluateXffRateLimitBypass(xffInput({ ...serialSpans, s1: span(1500, 2050) }))
-    assert.equal(follow.rejectedBy, 'xff_followup_before_spoof')
-    const ctrl = evaluateXffRateLimitBypass(
-      xffInput({
-        ...serialSpans,
-        s1: span(1500, 1900),
-        s2: span(2000, 2100),
-        c1: span(1850, 2600),
-      }),
-    )
-    assert.equal(ctrl.rejectedBy, 'xff_control_before_spoof')
-  })
-
-  it('fails closed on a malformed or one-sided span and on a spanned / untimed mix', () => {
-    for (const s1 of [span(1500, 1400), { startedAt: NOW_MS + 1500 }]) {
-      const res = evaluateXffRateLimitBypass(xffInput({ ...serialSpans, s1 }))
-      assert.equal(res.confirmed, false, JSON.stringify(s1))
-    }
-    const { s1: _s1, ...mixed } = serialSpans
-    assert.equal(evaluateXffRateLimitBypass(xffInput(mixed)).confirmed, false)
-  })
-
-  it('R3-05 review: rejects a spanned spoofed exchange whose endedAt crosses the baseline window rollover cutoff; pre-cutoff twin confirms', () => {
-    const depleted = (spoofDoneMs: number): XffRateLimitBypassInput => ({
-      baseline: [
-        xffEx('b1', 100, 1, {
-          ...span(100, 150),
-          responseHeaders: { RateLimit: 'limit=2, remaining=1, reset=5' },
-        }),
-        xffEx('b2', 200, 0, {
-          ...span(200, 250),
-          responseHeaders: { RateLimit: 'limit=2, remaining=0, reset=5' },
-        }),
-        xffEx('b3', 300, 0, {
-          status: 429,
-          ...span(300, 350),
-          responseHeaders: { RateLimit: 'limit=2, remaining=0, reset=5' },
-        }),
-      ],
-      spoofed: xffEx('s1', 3500, 1, {
-        requestHeaders: spoof,
-        ...span(3500, spoofDoneMs),
-        responseHeaders: { RateLimit: 'limit=2, remaining=1, reset=5' },
-      }),
-      spoofedFollowUp: xffEx('s2', 5600, 0, {
-        requestHeaders: spoof,
-        ...span(5600, 5650),
-        responseHeaders: { RateLimit: 'limit=2, remaining=0, reset=5' },
-      }),
-      postSpoofControl: xffEx('c1', 5700, 0, {
-        status: 429,
-        ...span(5700, 5750),
-        responseHeaders: { RateLimit: 'limit=2, remaining=0, reset=5' },
-      }),
-    })
-    // Baseline expires at +5100 (cutoff +4100): spoofed sent at +3500 but ended at +5500 straddles rollover
-    const rolled = evaluateXffRateLimitBypass(depleted(5500))
-    assert.equal(rolled.confirmed, false, rolled.reason)
-    assert.equal(rolled.rejectedBy, 'xff_ratelimit_window_rolled_over')
-    // Clean twin: spoofed completes at +3600, strictly before cutoff +4100
-    const clean = evaluateXffRateLimitBypass(depleted(3600))
-    assert.equal(clean.confirmed, true, clean.reason)
-  })
-
-  it('R3-05 review3: anchors relative baseline resets to startedAt (not completion ts) and rejects non-epoch/inconsistent spans', () => {
-    // Clean socket-IP fixed-window limiter (limit=2, 5s window [0, 5000], ignores XFF) with slow baseline responses
-    // where ts === endedAt: window rolls over at +5000 before s1 (+5100..+5200).
-    const slowBaseline = (resetSec: number): XffRateLimitBypassInput => ({
-      baseline: [
-        xffEx('b1', 1500, 1, {
-          ...span(0, 1500),
-          responseHeaders: { RateLimit: `limit=2, remaining=1, reset=${resetSec}` },
-        }),
-        xffEx('b2', 3100, 0, {
-          ...span(1600, 3100),
-          responseHeaders: {
-            RateLimit: `limit=2, remaining=0, reset=${Math.max(1, resetSec - 1)}`,
-          },
-        }),
-        xffEx('b3', 4700, 0, {
-          status: 429,
-          ...span(3200, 4700),
-          responseHeaders: {
-            RateLimit: `limit=2, remaining=0, reset=${Math.max(1, resetSec - 3)}`,
-          },
-        }),
-      ],
-      spoofed: xffEx('s1', 5200, 1, {
-        requestHeaders: spoof,
-        ...span(5100, 5200),
-        responseHeaders: { RateLimit: `limit=2, remaining=1, reset=${resetSec}` },
-      }),
-      spoofedFollowUp: xffEx('s2', 5400, 0, {
-        requestHeaders: spoof,
-        ...span(5300, 5400),
-        responseHeaders: { RateLimit: `limit=2, remaining=0, reset=${resetSec}` },
-      }),
-      postSpoofControl: xffEx('c1', 5600, 0, {
-        status: 429,
-        ...span(5500, 5600),
-        responseHeaders: { RateLimit: `limit=2, remaining=0, reset=${resetSec}` },
-      }),
-    })
-    // 5s window expires at +5000 (cutoff +4000): s1 at +5100..+5200 is post-rollover and must reject
-    const rolled = evaluateXffRateLimitBypass(slowBaseline(5))
-    assert.equal(rolled.confirmed, false, rolled.reason)
-    assert.equal(rolled.rejectedBy, 'xff_ratelimit_window_rolled_over')
-    // Clean twin: 60s window expires at +60000 (cutoff +59000): s1 is well before rollover and confirms
-    const open = evaluateXffRateLimitBypass(slowBaseline(60))
-    assert.equal(open.confirmed, true, open.reason)
-    // Relative/monotonic (non-epoch) spans must fail closed instead of bypassing epoch expiry cutoff
-    const relSpans = {
-      b1: { startedAt: 100, endedAt: 150 },
-      b2: { startedAt: 200, endedAt: 250 },
-      b3: { startedAt: 300, endedAt: 350 },
-      s1: { startedAt: 3500, endedAt: 5500 },
-      s2: { startedAt: 5600, endedAt: 5650 },
-      c1: { startedAt: 5700, endedAt: 5750 },
-    }
-    assert.equal(evaluateXffRateLimitBypass(xffInput(relSpans)).confirmed, false)
+describe('xff_ratelimit_bypass: no order of the probe sequence confirms', () => {
+  it('untimed send stamps, serial host spans and a concurrent baseline all reach no verdict', () => {
+    assertXffCaseUnconfirmable(xffInput(), 'untimed')
+    assertXffCaseUnconfirmable(xffInput(serialSpans), 'serial spans')
+    assertXffCaseUnconfirmable(xffInput({ ...serialSpans, b3: span(1000, 1700) }), 'concurrent')
   })
 })
