@@ -143,6 +143,7 @@
 - Set up and test the accounts (test-accounts page). «**read** `kovo guide test-accounts`» «`kovo persona test <handle> --json`»
 - Run the first scan with every account. «`kovo scan --persona ada --persona alice --persona bob --json --no-wait`» «run `kovo wait <run-id> --json` with its `data.runId`»
 - A scan covers every address of the lab's project, with or without `--origin`; tell the user what it leaves out. «a scan covers every address of the lab's project» «in a lab `--origin` only says which lab» «When `data.target.notCovered` is not empty, tell the user which addresses the scan leaves out and why»
+- Tell the user before the first scan that it changes data in the lab, and where the app may reach a real service; limit it only when they want that. «A scan changes data in the lab: it also edits, deletes and uploads» «the app may itself call a real service that `.kovo/lab.json` allows in test mode» «Only when they want less, add `--tier 2`»
 - Copy Kovo's overview of the scan into the chat at the start, when it changed, and at the end; not on every check. «Copy it as you do in setup, and at the end beside the findings» «`kovo status --json` has the overview meanwhile»
 - Never mention approval questions before a lab scan. «Do not mention approval questions to the user before a lab scan» «Kovo approves the lab's risky requests itself.»
 - Summarise findings; offer the MCP server. «`data.findings.bySeverity`» «`data.verifiedFindings` is sorted by severity» «`kovo mcp`»

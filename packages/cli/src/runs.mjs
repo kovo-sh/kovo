@@ -23,8 +23,9 @@ import { exportedRun, exportRunToRepo, routeSurface, sarifWithoutSource } from '
 import { autoApprovedRequests, holdQuestion, nextCommands, runHold, runTurn } from './run-hold.mjs'
 import { everyRun, findingReproductions, resolveConnection, resolveHome, rpcCall, RpcError, RpcServerError } from './rpc.mjs'
 import { runProgress, scanBlock, shownNow, shownScans } from './scan-overview.mjs'
+import { SCAN_MAX_RPS, defaultLevel, whatItChanges } from './scan-level.mjs'
 import { goneScan, hadFiles, isScanAtWork, readScan, recordScan, scanEnd, scanFiles, stoppedScan } from './scan-record.mjs'
-import { coveredTarget, leftOutSentence, scanCoverage, scopeAssetIds } from './scan-scope.mjs'
+import { addressesToCover, coveredTarget, leftOutSentence, scanCoverage, scopeAssetIds } from './scan-scope.mjs'
 import { BUDGET_PRESETS, LAB_DEFAULT_BUDGET_PRESET, gateScanTarget, normalizeOrigin } from './scan-target.mjs'
 import { orTellCutOff, stopText, tellCutOff } from './run-stop.mjs'
 import { onboardingCommand } from './setup-envelope.mjs'
@@ -222,6 +223,7 @@ export function summarizeRun(data, live, reportable) {
     status: run.status,
     phase: run.phase,
     capabilityTier: run.capabilityTier,
+    changes: whatItChanges(run.capabilityTier),
     budgetUsd: run.budgetUsd,
     spentUsd: run.spentUsd ?? run.costUsd,
     judgingUsd: run.judgingUsd ?? null,
@@ -510,7 +512,7 @@ async function scan(ctx, typed, emit) {
   const tierRaw = parseIntOption('tier', flags.tier, { min: 1, max: 3 })
   const budget = resolveScanBudget(flags)
   const budgetUsd = budget.usd
-  const maxRps = parseIntOption('max-rps', flags['max-rps'], { min: 1, max: 1000 })
+  const maxRpsPerOrigin = parseIntOption('max-rps', flags['max-rps'], { min: 1, max: 1000 }) ?? SCAN_MAX_RPS
   const timeoutSec = parseIntOption('timeout', flags.timeout ?? '3600', { min: 10, max: 7 * 24 * 3600 })
   const pollMs = ctx.pollMs ?? 5_000
   const log = flags.json ? () => {} : ctx.err
@@ -549,10 +551,11 @@ async function scan(ctx, typed, emit) {
   const { origins: scanOrigins, projectId } = target
   const detail = projectId === given ? givenDetail : await rpcCall(ctx, conn, 'projectData', { projectId })
   if (!flags.project) checkInProject(ctx, home, scanOrigins, detail)
-  // Personas (test accounts) to sign in as: handles/ids of this project's personas; they raise an unset tier to 2.
-  const personaPlan = planScanPersonas({ projectId: projectId ?? null, detail, refs: flags.persona ?? [], tier: tierRaw }, ctx)
+  const toCover = [...scanOrigins, ...addressesToCover(home, projectId, detail)]
+  const tier = /** @type {import('./scan-level.mjs').ScanLevel} */ (tierRaw ?? defaultLevel(toCover))
+  // Personas (test accounts) to sign in as: handles/ids of this project's personas.
+  const personaPlan = planScanPersonas({ projectId: projectId ?? null, detail, refs: flags.persona ?? [], tier }, ctx)
   if (personaPlan.kind === 'usage') throw usage(personaPlan.message, personaPlan.hint)
-  const tier = personaPlan.tier
   const personas = personaPlan.summary
   const approvedPersonas = personaPlan.approvedIds.length ? { approvedPersonaIds: personaPlan.approvedIds } : {}
   const targetSummary = { kind: 'local_lab' }
@@ -583,10 +586,10 @@ async function scan(ctx, typed, emit) {
     requestId: randomUUID(),
     projectId,
     goal: (flags.goal ?? DEFAULT_GOAL).slice(0, 8000),
-    ...(tier !== undefined ? { capabilityTier: tier } : {}),
+    capabilityTier: tier,
     ...approvedPersonas,
     budgetUsd,
-    ...(maxRps !== undefined ? { maxRpsPerOrigin: maxRps } : {}),
+    maxRpsPerOrigin,
   }
   const created = await rpcCall(ctx, conn, 'createRun', runInput)
   const runId = created?.id
@@ -598,6 +601,7 @@ async function scan(ctx, typed, emit) {
   recordScan(home, runId, conn.url, {
     failOn, projectId, budget, target: targetSummary, personas, sarif: inCwd(flags.sarif), markdown: inCwd(flags.markdown),
   })
+  log(`[kovo] ${whatItChanges(tier)}`)
   log(`[kovo] Created run ${runId} with budget ${budgetLabel(budget)}; waiting for discovery to finish ...`)
 
   // 3. Approve scope once discovery lands in review (bounded wait). Somebody may do that in the dashboard first.
@@ -623,10 +627,10 @@ async function scan(ctx, typed, emit) {
       assetIds,
       expectedScopeRevision: Number(data.run.scopeRevision ?? 0),
       consent: true,
-      ...(tier !== undefined ? { capabilityTier: tier } : {}),
+      capabilityTier: tier,
       ...approvedPersonas,
       budgetUsd,
-      ...(maxRps !== undefined ? { maxRpsPerOrigin: maxRps } : {}),
+      maxRpsPerOrigin,
     }
     try {
       await rpcCall(ctx, conn, 'commandRun', approval)
@@ -655,7 +659,8 @@ async function scan(ctx, typed, emit) {
         + `${waitForRunText(runId)} ${stopText(runId)}${leftOut && ` ${leftOut}`}${personaHint(personas)}${openScan(link)}`
       const { dashboardLink } = link
       const covered = coveredTarget(targetSummary, coverage)
-      return emit('ok', message, { runId, projectId, budget, target: covered, personas, dashboardLink, ...shown })
+      const changes = whatItChanges(tier)
+      return emit('ok', message, { runId, projectId, changes, budget, target: covered, personas, dashboardLink, ...shown })
     }
     if (leftOut) ctx.err(leftOut)
     // Scripts read the run id from stdout.
@@ -791,7 +796,7 @@ export async function answerRun(ctx, flags, emit, command, conn, data, endedAt, 
   const end = scanEnd(runId, data)
   if (turn.kind !== 'over') {
     const link = await dashboardLink(ctx, conn, runId)
-    const extra = { ...asked, dashboardLink: link.dashboardLink, ...shown }
+    const extra = { changes: whatItChanges(data.run.capabilityTier), ...asked, dashboardLink: link.dashboardLink, ...shown }
     nameEnd(ctx, home, end)
     if (turn.kind === 'needs_user') return runHeld(ctx, emit, command, runId, data, turn.hold, extra, more, link)
     return scopeOpen(ctx, emit, home, runId, extra, more, link)
