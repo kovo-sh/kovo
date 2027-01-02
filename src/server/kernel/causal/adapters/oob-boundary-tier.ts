@@ -718,8 +718,9 @@ function credentialFree(a: CustodyArm): boolean {
  * (400 / 422), or a sealed 2xx whose decoded payload is empty (the relay the failed fetch left blank). A wire 2xx whose
  * envelope decodes to that `error` or validation `refused` counts only when the trigger repeats its `probe` counterpart on
  * every sealed request plane but one value: a multi-field GraphQL / RPC control may be refused for the other field it
- * changed. Never an auth or route rejection (401 / 403 / 404 / 405), an envelope-decoded denial, a partial `ok`, an
- * unanswered, cut or body-absent answer, nor any arm whose carrier names a routable URL.
+ * changed. Never an auth or route rejection (401 / 403 / 404 / 405), an envelope-decoded denial, a refusal beside a
+ * served record (`servedRefusal`), a partial `ok`, an unanswered, cut or body-absent answer, nor any
+ * arm whose carrier names a routable URL.
  */
 export function inertControlFetchFailed(
   p: FactEvidenceProjection,
@@ -732,7 +733,11 @@ export function inertControlFetchFailed(
   if (o.kind === 'ok') return o.payload === 'empty' && o.outcome.source === 'wire'
   if (o.kind !== 'other') return false
   const t = o.outcome
-  if (t.kind !== 'error' && !(t.kind === 'refused' && t.refusal === 'validation')) return false
+  if (
+    !(t.kind === 'error' && t.servedRefusal === 'none') &&
+    !(t.kind === 'refused' && t.refusal === 'validation')
+  )
+    return false
   return t.source === 'wire' || (isHttp2xx(trigger.fact.status) && oneValueTwin(p, probe, trigger))
 }
 

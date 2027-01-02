@@ -6,7 +6,7 @@
  *  - a control and a probe bind as one principal across the session cookie the control's own answer renewed;
  *  - an internal-sentinel readback confirms only on disjoint address classes (a co-hosted base stays rejected: the
  *    recorded `abn-w1-tier-a-cohosted-private-no-redirect` pin calls that shape a by-design fetcher).
- * The corpus cases `t1-2a-oob-*-fp` route every pin below.
+ * The corpus cases `t1-2a-oob-*-fp` route every pin in `ROUTES`; the served-record refusal cases are pinned here alone.
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -28,6 +28,7 @@ import type {
   OobCallbackEffectInput,
 } from '../src/server/kernel/causal/effects/oob-blind-exec-effect.ts'
 import type { RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
+import { foldOutcome } from '../src/server/kernel/support/typed-outcome.ts'
 import { brokerArmIdentityOf } from './helpers/broker-arm-identity.ts'
 import { imdsTierCustody } from './helpers/oob-imds-tier-custody.ts'
 
@@ -307,6 +308,41 @@ describe('the confirming twin beside each rejecting case', () => {
   })
   test('TP twin: t1-2a-oob-cohosted-public-internal-fp, the two address classes are disjoint', () => {
     const r = settleCausalProofRequest(readbackRound('disjoint_public_external_private_internal'))
+    assert.equal(r.ok, true, reasonOf(r))
+  })
+})
+
+describe('an inert control refused beside a served record is no failed upstream fetch', () => {
+  /** A REST one-value control twin answered by a 200 record with `error` beside it. */
+  const besideRecord = (error: unknown) =>
+    round({
+      ctrl: {
+        body: { url: INERT_URL, topic: 'news' },
+        response: { id: 'f-0', email: 'alice@example.test', error },
+      },
+      probe: { body: { url: PROBE_URL, topic: 'news' }, response: { id: 'f-1' } },
+    })
+  for (const [code, servedRefusal] of [
+    ['FORBIDDEN', 'forbidden'],
+    ['UNAUTHENTICATED', 'unauthenticated'],
+    ['NOT_FOUND', 'not_found'],
+  ] as const)
+    test(`FP: a 200 control serving a record beside ${code} rejects`, () => {
+      const request = besideRecord({ code })
+      const ctrl = request.ledger[0]!
+      const folded = foldOutcome({
+        ...ctrl,
+        status: 200,
+        responseJson: JSON.parse(ctrl.responseBody as string),
+      })
+      assert.deepEqual(folded, { kind: 'error', servedRefusal, status: 200, source: 'envelope' })
+      const r = settleCausalProofRequest(request)
+      assert.equal(r.ok, false)
+      assert.match(reasonOf(r), /control_twin_unserved/)
+    })
+  // A safe app never calls the probe's listener; here the control's 200 envelope is a plain failure, not a refusal.
+  test('TP twin: the same one-value control answered by a plain failure envelope confirms', () => {
+    const r = settleCausalProofRequest(jsonRound('news'))
     assert.equal(r.ok, true, reasonOf(r))
   })
 })
