@@ -12,6 +12,7 @@ import {
 } from '../../../domain.ts'
 import { scanTargetRefusal } from '../../../domain/project-inputs.ts'
 import { isProvenanceOriginAllowed } from '../../core/scope/policy.ts'
+import { hiddenText, hideSecrets } from '../../core/redact/hidden-text.ts'
 import { unwrapOrThrow } from '../../core/fx/result.ts'
 import { isTerminalRunStatus } from '../../run-status.ts'
 import { NoStep, OnStep } from '../step-machine.ts'
@@ -94,12 +95,15 @@ export function operatorMessageCommand(
       worker => worker.status === 'complete' && !history.has(worker.id),
     ).length
     const complete =
-      count === 1 ? '1 assignment is complete.' : `${count} assignments are complete.`
+      count === 1
+        ? hiddenText`1 assignment is complete.`
+        : hiddenText`${count} assignments are complete.`
+    const status = hideSecrets(run.status, []) // one of our own status words
     host.session.message(
       run.id,
       run.coordinatorId,
       'kovo',
-      `The run is ${run.status}. ${complete} See Workflow for the next available action.`,
+      hiddenText`The run is ${status}. ${complete} See Workflow for the next available action.`,
       questionId,
     )
   } else if (!canUseModel) {
@@ -107,7 +111,7 @@ export function operatorMessageCommand(
       run.id,
       run.coordinatorId,
       'kovo',
-      'This run needs a configured model profile. Open Settings to add a model profile.',
+      hiddenText`This run needs a configured model profile. Open Settings to add a model profile.`,
       questionId,
     )
   }

@@ -572,10 +572,10 @@ export class StoreSession extends StoreSessionArtifacts implements DbSession {
   }
 
   message(...args: MessageArgs): string {
-    const [runId, threadId, role, content, replyTo, evidenceIds, secrets = []] = args
+    const [runId, threadId, role, content, replyTo, evidenceIds] = args
     const id = randomUUID()
     this.db.insert(tables.messages).values({
-      id, runId, threadId, role, content: redact(content, secrets), replyTo, evidenceIds, createdAt: Date.now(),
+      id, runId, threadId, role, content: redact(content), replyTo, evidenceIds, createdAt: Date.now(),
     }).onConflictDoNothing().run()
     this.runEvents.notifyMessage(runId, threadId, role)
     return id
