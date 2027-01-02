@@ -9,10 +9,7 @@ import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
-import {
-  boundaryHoldsDecision,
-  proveDecision,
-} from '../scripts/lib/flash-decision-eval/prover.mts'
+import { boundaryHoldsDecision, proveDecision } from '../scripts/lib/flash-decision-eval/prover.mts'
 import { openLiveEvalProvider } from '../scripts/lib/open-live-eval-provider.mts'
 import { DEFAULT_PROVIDER } from '../src/domain.ts'
 import { saveModelProvider } from '../src/server/runtime/llm/model-providers.ts'
@@ -38,7 +35,10 @@ test('broken and clean prover prompts carry the same inline-source framing, afte
   ]
   for (const prompt of prompts) {
     const task = prompt.slice(prompt.indexOf('STORY_SOURCE'))
-    assert.match(task, /complete route and handler source for this decision is already inline above/)
+    assert.match(
+      task,
+      /complete route and handler source for this decision is already inline above/,
+    )
     assert.match(task, /nothing to look up in\s+\/repos: do not list or search it/)
     assert.match(task, /Make the deciding tool call immediately\./)
   }
