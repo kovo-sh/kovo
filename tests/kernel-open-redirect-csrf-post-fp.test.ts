@@ -1,8 +1,8 @@
 /**
  * `header_contract` / `open_redirect` cross-site deliverability: an unsafe-method redirect confirms only when it is what a
  * cross-site HTML form submits (credential-free POST, form body, no anti-forgery or custom header). A POST that carried
- * an anti-forgery header, a session able to bind a body anti-forgery token, or a JSON body is a self-redirect. GET / HEAD
- * redirects stay linkable cross-site whatever headers the broker attached, but only when they sent no request body.
+ * an anti-forgery header, a session able to bind a body anti-forgery token, or a JSON body is a self-redirect. A GET
+ * redirect is linkable cross-site only when it sent no request body and no header a followed link never carries.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -21,6 +21,7 @@ const FORM = 'application/x-www-form-urlencoded'
 const CSRF_PROTECTED = 'redirect_unsafe_method_csrf_protected'
 const NOT_FORM = 'redirect_unsafe_method_not_form_deliverable'
 const NO_LINK_BODY = 'redirect_navigation_body_undeliverable'
+const NO_LINK_HEADER = 'redirect_navigation_header_undeliverable'
 
 type Arm = Partial<WitnessedWireExchange> & { path: string }
 
@@ -122,9 +123,11 @@ describe('header_contract open_redirect unsafe-method cross-site deliverability'
     rejects(run({ method: 'POST', inBody: true }), NOT_FORM)
   })
 
-  it('confirms a GET ?next= redirect even with a broker-attached anti-forgery header and session', () => {
-    const headers = { 'x-csrftoken': 'tok-a1', cookie: 'csrftoken=ck-a1; sessionid=s-1' }
-    const out = run({ method: 'GET', inBody: false, headers })
+  it('rejects a GET ?next= redirect sent with an anti-forgery header; its cookie-only twin confirms', () => {
+    const cookie = 'csrftoken=ck-a1; sessionid=s-1'
+    const withToken = { 'x-csrftoken': 'tok-a1', cookie }
+    rejects(run({ method: 'GET', inBody: false, headers: withToken }), NO_LINK_HEADER)
+    const out = run({ method: 'GET', inBody: false, headers: { cookie } })
     assert.equal(out.confirmed, true)
     assert.equal(out.rejectedBy, null)
   })
@@ -203,17 +206,18 @@ describe('header_contract open_redirect unsafe-method cross-site deliverability'
   it('rejects a form POST redirect probed without cross-site Origin provenance', () => {
     const post = (h: Record<string, string>) =>
       run({ method: 'POST', inBody: true, headers: { 'content-type': FORM, ...h } })
-    rejects(post({ origin: T, referer: `${T}/` }), NOT_FORM)
-    rejects(post({}), NOT_FORM)
-    rejects(post({ origin: 'https://evil.target.test' }), NOT_FORM)
+    const cross = { 'sec-fetch-site': 'cross-site' }
+    rejects(post({ ...cross, origin: T, referer: `${T}/` }), NOT_FORM)
+    rejects(post(cross), NOT_FORM)
+    rejects(post({ ...cross, origin: 'https://evil.target.test' }), NOT_FORM)
     rejects(post({ origin: 'null', 'sec-fetch-site': 'same-origin' }), NOT_FORM)
-    rejects(post({ origin: 'null', referer: `${T}/start` }), NOT_FORM)
+    rejects(post({ ...cross, origin: 'null', referer: `${T}/start` }), NOT_FORM)
   })
 
   it('confirms a credential-free form POST redirect', () => {
     const attacker = 'https://attacker.example'
     const provenance: Record<string, string>[] = [
-      { origin: 'null' },
+      { origin: 'null', 'sec-fetch-site': 'cross-site' },
       { origin: attacker, referer: `${attacker}/x`, 'sec-fetch-site': 'cross-site' },
     ]
     for (const ct of [FORM, 'multipart/form-data; boundary=x', 'text/plain;charset=UTF-8'])
@@ -230,9 +234,10 @@ describe('header_contract open_redirect unsafe-method cross-site deliverability'
       }
   })
 
-  it('classifies both codes as resendable, never a refutation', () => {
+  it('classifies every code as resendable, never a refutation', () => {
     assert.equal(classifyKernelRejectCode(CSRF_PROTECTED), 'flash_suppliable')
     assert.equal(classifyKernelRejectCode(NOT_FORM), 'flash_suppliable')
     assert.equal(classifyKernelRejectCode(NO_LINK_BODY), 'flash_suppliable')
+    assert.equal(classifyKernelRejectCode(NO_LINK_HEADER), 'flash_suppliable')
   })
 })

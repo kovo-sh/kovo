@@ -255,22 +255,8 @@ describe('browser pages and visits over the ScopedBrowser grant binder', () => {
     assert.equal(stats.closes, 2, 'lease torn down after the page load')
   })
 
-  test('session maps interactive steps; a script locator is validated fail-closed', async t => {
-    const { runtime, host, stats } = harness(t)
-    const result = await runtime.runSession(
-      'alice',
-      `${origin}/app`,
-      [
-        { kind: 'fill', selector: '#q', value: 'benign' },
-        { kind: 'click', selector: '#go' },
-        { kind: 'waitForSelector', selector: '#done', timeoutMs: 500 },
-      ],
-      { requestGuard: UNGUARDED_REQUESTS, signal: undefined },
-    )
-    assert.deepEqual(
-      result.steps.map(s => s.kind),
-      ['fill', 'click', 'waitForSelector'],
-    )
+  test('a script locator is validated fail-closed', async t => {
+    const { host, stats } = harness(t)
     const loads = stats.signals.length
     for (const act of ['page.locator(42).click()', "page.locator('#q').fill({ value: 'x' })"]) {
       const out = await host.runExploreScript({

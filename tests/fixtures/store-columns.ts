@@ -7,7 +7,7 @@ export const STORE_COLUMNS: {
   readonly form: number
   readonly tables: Readonly<Record<string, string>>
 } = {
-  form: 23,
+  form: 24,
   tables: {
     api_dependencies:
       'consumer_endpoint_id created_at id observed_transitions persona_handle producer_endpoint_id resource_key ' +
@@ -96,7 +96,7 @@ export const STORE_COLUMNS: {
     project_specs: 'content created_at id kind name origin project_id',
     projects:
       'created_at default_scope id lab_config lab_data_stores lab_gateway lab_listed_hosts ' +
-      'lab_sign_in_providers lab_vendor_routes name sandbox_write_allowlist seeds tenant_id workspace_id',
+      'lab_sign_in_providers lab_vendor_routes name seeds tenant_id workspace_id',
     replay_specs:
       'assignment_id attempt_count created_at finding_id goal_revision id last_verification_diff proof_artifact_id ' +
       'proof_kind proof_receipt proof_runtime proof_script_sha256 proof_verdict run_id scope_revision source_origins ' +

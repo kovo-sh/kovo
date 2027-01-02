@@ -520,16 +520,19 @@ describe('prove realm membrane: live page arguments run script code only under t
   /** One explore script over a live page; every load or action reaching the browser port lands in `reached`. */
   async function pageRound(script: string, timeoutMs = 30_000) {
     const reached: unknown[] = []
-    const port = withRenderedLivePages({
-      visitPage: async (_persona, url) => {
-        reached.push(url)
+    const port = withRenderedLivePages(
+      {
+        visitPage: async (_persona, url) => {
+          reached.push(url)
+          throw new Error('port reached')
+        },
+      },
+      undefined,
+      (_persona, actions) => {
+        reached.push(actions)
         throw new Error('port reached')
       },
-      runSession: async (_persona, _url, steps) => {
-        reached.push(steps)
-        throw new Error('port reached')
-      },
-    })
+    )
     const host = createCodingProveHost({
       ...proveHostTestPorts(),
       runId: 'realm-live-page',

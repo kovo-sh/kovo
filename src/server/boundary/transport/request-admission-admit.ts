@@ -688,7 +688,7 @@ function admitClassification(
       }
   }
 
-  // 9. ScopePolicy + Tier + Approval Policy + Leases + SandboxWriteAllowlist + Exact Grant
+  // 9. ScopePolicy + Tier + Approval Policy + Exact Grant
   const evaluateConsuming = internalOptions.evaluateConsumingHooks !== false
   const multipartKind = detectMultipartRequest({
     headers: decisionHeaders,

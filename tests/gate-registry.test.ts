@@ -300,6 +300,9 @@ describe('check-test-signal scoped skip (declared input scope)', () => {
     'scripts/lib/merge-infra-spawn-sync.mts',
   ]
   const EXHIBIT_TARGET = 'src/server/protocol/operation-ir.ts'
+  /** Two extra roots: the lockfile rule must not hang on whether the canary's own closure imports a package today. */
+  const PACKAGE_ROOT = 'scripts/imports-a-package.ts'
+  const LOCAL_ROOT = 'scripts/imports-no-package.ts'
   let root = ''
   let base = ''
   let skipRun: Promise<SpawnAsyncResult> | null = null
@@ -307,7 +310,11 @@ describe('check-test-signal scoped skip (declared input scope)', () => {
   const readRepo = (rel: string): string => readFileSync(join(REPO_ROOT, rel), 'utf8')
   /** The base commit's files: the canary's closure, the planner and its imports, `tests/scenarios/`, one doc. */
   const baseFiles = (): Record<string, string> => {
-    const files: Record<string, string> = { 'docs/notes.md': '# notes\n' }
+    const files: Record<string, string> = {
+      'docs/notes.md': '# notes\n',
+      [PACKAGE_ROOT]: "import { z } from 'zod'\nexport const s = z.string()\n",
+      [LOCAL_ROOT]: 'export const s = 1\n',
+    }
     const roots = TEST_SIGNAL_INPUT_SCOPE.roots.map(r => join(REPO_ROOT, r))
     for (const [abs, text] of moduleClosure(roots, new Set([join(REPO_ROOT, PLANNER_FILES[0]!)]), () => {}))
       files[relative(REPO_ROOT, abs)] = text
@@ -379,9 +386,14 @@ describe('check-test-signal scoped skip (declared input scope)', () => {
     onBranch('empty')
     appendFileSync(join(root, 'tests/scenarios/ledger.ts'), '// dirty\n')
     assert.equal(verdict().kind, 'run')
-    // A package import in the closure (the engine's domain types import zod) puts the lockfile in scope.
+    // A package import in the closure puts the lockfile in scope; a closure without one leaves it out.
     onBranch('lockfile')
-    assert.deepEqual(verdict(), { kind: 'run', reason: 'in-scope change: package-lock.json' })
+    const { roots, prefixes } = TEST_SIGNAL_INPUT_SCOPE
+    assert.deepEqual(scopedSkipVerdict(root, base, { roots: [...roots, PACKAGE_ROOT], prefixes }), {
+      kind: 'run',
+      reason: 'in-scope change: package-lock.json',
+    })
+    assert.deepEqual(scopedSkipVerdict(root, base, { roots: [LOCAL_ROOT], prefixes }), { kind: 'skip', changed: 1, closure: 1 })
   })
 
   test('fails closed: unknown base, empty changed set, unresolvable closure', () => {

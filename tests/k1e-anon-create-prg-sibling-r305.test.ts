@@ -8,6 +8,7 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { assessMissingAuthenticationDifferential } from '../src/server/kernel/causal/anon-create-entitlement.ts'
 import { asJson } from '../src/server/kernel/support/json-leaves.ts'
+import { withRefusedVisitorEntries } from './helpers/refused-visitor-reads.ts'
 
 const ORIGIN = 'https://app.example.invalid'
 const ROUTE = '/app/shop/uploads'
@@ -81,12 +82,12 @@ const reads = (body = PAGE, path = CREATED): Entry[] => [
 
 const assess = (entries: Entry[], after: Entry[] = []) =>
   assessMissingAuthenticationDifferential({
-    entries: [
+    entries: withRefusedVisitorEntries([
       ...entries,
       authed('c', 200, '{"id":"doc_1"}', { arm: 'control' }),
       entry('p', 'probe', 200, '{"id":"doc_2"}'),
       ...after,
-    ] as never,
+    ]) as never,
     controlId: 'c',
     probeId: 'p',
     hostMints: [],
@@ -215,11 +216,11 @@ describe('K1E: authenticated PRG create as the sibling guard witness', () => {
     ]
     const timed = (entries: Entry[]) =>
       assessMissingAuthenticationDifferential({
-        entries: [
+        entries: withRefusedVisitorEntries([
           ...entries,
           at(authed('c', 200, '{"id":"doc_1"}', { arm: 'control' }), 60, 70),
           at(entry('p', 'probe', 200, '{"id":"doc_2"}'), 80, 90),
-        ] as never,
+        ]) as never,
         controlId: 'c',
         probeId: 'p',
         hostMints: [],

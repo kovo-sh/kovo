@@ -1,9 +1,9 @@
 /**
  * `tenancy_handle_squat` host wiring, Rung 1 (<5s, $0, zero LLM): the registry's own worked example of each witness
  * runs through the real in-process seam -> prove host -> `settleHandleSquat` -> untouched kernel
- * `evaluateTenancyHandleSquat` against a 127.0.0.1 twin pair. The vulnerable twin confirms `sequential_prediction`
+ * `evaluateTenancyHandleSquat` against a 127.0.0.1 twin pair. The vulnerable twin passes every check of `sequential_prediction`
  * (a predicted server-minted id read back after the victim's create) and `pre_registration` (a pre-claimed published
- * key shadowed by the victim's later claim); the clean twin (tenant-scoped reads) rejects both (0 FP), and the host
+ * key shadowed by the victim's later claim), and the kernel leaves its policy open (FP-07); the clean twin (tenant-scoped reads) rejects both (0 FP), and the host
  * fails closed on a missing handle param or a missing witness role before the kernel runs.
  */
 import assert from 'node:assert/strict'
@@ -163,9 +163,10 @@ describe('tenancy_handle_squat prove-host settlement', () => {
     ['pre_registration', 'pre_registration', exampleOf('pre_registration')],
     ['sequential_prediction blocks', 'sequential_prediction', sequentialScript()],
   ] as const) {
-    it(`${name}: the vulnerable twin confirms through the kernel`, async t => {
+    it(`${name}: the kernel leaves the vulnerable twin to the policy review`, async t => {
       const out = await proveOn(t, 'vulnerable', witness, script)
-      assert.equal(out.confirmed, true, JSON.stringify(out))
+      assert.equal(out.confirmed, false, JSON.stringify(out))
+      assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
     })
 
     it(`${name}: the tenant-scoped clean twin rejects (0 FP)`, async t => {
@@ -192,9 +193,9 @@ describe('tenancy_handle_squat prove-host settlement', () => {
 
   // principal_b's seeding hop is `victimWrite` under pre_registration: a second victimCanary on the claim's own
   // `victimSetup` must not steal the binding (the generic setup preference once bound it -> `victim_mint_unbound`).
-  it('pre_registration: a victimSetup mint beside the victimWrite mint binds victimWrite and confirms', async t => {
+  it('pre_registration: a victimSetup mint beside the victimWrite mint binds victimWrite and passes every check', async t => {
     const out = await proveOn(t, 'vulnerable', 'pre_registration', preRegistrationScript())
-    assert.equal(out.confirmed, true, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
   })
 
   it('pre_registration: the clean twin still rejects with both mints (0 FP)', async t => {
@@ -215,7 +216,7 @@ describe('tenancy_handle_squat prove-host settlement', () => {
     const beforeSeed = "await b.fetch('/fixture-a/handles/next?c=' + kovo.mint('victimCanary'))"
     const script = sequentialScript({ beforeSeed })
     const out = await proveOn(t, 'vulnerable', 'sequential_prediction', script)
-    assert.equal(out.confirmed, true, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
   })
 
   it('victim_mint_unbound is a custody gap, never a refutation', () => {
@@ -240,7 +241,9 @@ describe('tenancy_handle_squat prove-host settlement', () => {
         const mode = 'pre_registration'
         const script = exampleOf(mode)
         const out = await rt.kernel.runProofScript({ oracle: 'tenancy_handle_squat', mode, script })
-        assert.equal(out.confirmed, twin === 'vulnerable', JSON.stringify(out))
+        const code = twin === 'vulnerable' ? 'effect_policy_open' : CLEAN_REJECT[mode]
+        assert.equal(out.confirmed, false, JSON.stringify(out))
+        assert.equal(out.reasonCode, code, JSON.stringify(out))
         const runId = rt.cell.run.id
         const reader = host.storage.createKisExchangeReader(runId)
         const capsules = host.storage.listKernelInputSnapshots(runId).map(row => {

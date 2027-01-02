@@ -1,8 +1,8 @@
 /**
- * Tier conversion, URL/port/origin scope, and lease-eligibility primitives for request admission
+ * Tier conversion, and URL/port/origin scope primitives for request admission
  * (split from `request-admission.ts`).
  */
-import type { ApprovedEndpointPattern, CapabilityTier } from '../../../domain.ts'
+import type { CapabilityTier } from '../../../domain.ts'
 import { canonicalPathAndQuery, originRoleFor } from '../../core/scope/policy.ts'
 import type { ScopePolicy } from '../../core/scope/policy.ts'
 import { grantAllowsLocalLab, resolveSafetyConfig } from '../../core/config/index.ts'
@@ -124,64 +124,4 @@ export function isOriginInGrantScope(
     if (role === 'auth' || role === 'asset') return true
   }
   return grant.canRead(origin)
-}
-
-export function matchesSandboxWriteAllowlist(
-  origin: CanonicalOrigin,
-  pathname: string,
-  rawPathAndQuery: string,
-  patterns: readonly ApprovedEndpointPattern[],
-): boolean {
-  const rawPathOnly = rawPathAndQuery.split('?')[0] ?? rawPathAndQuery
-  if (
-    rawPathOnly.includes('..') ||
-    // @syntactic-regex: rfc RFC 3986 §2.1 / §5.2.4 percent-encoded dot segment — traversal
-    /%2e/i.test(rawPathOnly) ||
-    // @syntactic-regex: rfc RFC 3986 §2.4 percent-encoded percent — double-encoding
-    /%25/i.test(rawPathOnly) ||
-    pathname.includes('..') ||
-    // @syntactic-regex: rfc RFC 3986 §3.3 path grammar — CR / LF / NUL / backslash fall outside it
-    /[\r\n\0\\]/.test(rawPathOnly)
-  ) {
-    return false
-  }
-  // Iteratively decode up to 3 passes to catch double/triple-encoded path traversal
-  let decoded = rawPathOnly
-  for (let pass = 0; pass < 3; pass += 1) {
-    let next: string
-    try {
-      next = decodeURIComponent(decoded)
-    } catch {
-      return false
-    }
-    // @syntactic-regex: rfc RFC 3986 §3.3 path grammar — CR / LF / NUL / backslash fall outside it
-    if (next.includes('..') || /[\r\n\0\\]/.test(next)) return false
-    if (next === decoded) break
-    decoded = next
-  }
-  for (const pattern of patterns) {
-    let patOrigin: string
-    try {
-      patOrigin = new URL(pattern.origin).origin
-    } catch {
-      continue
-    }
-    if (patOrigin !== origin) continue
-    const patMethod = (pattern.method || 'POST').toUpperCase()
-    if (patMethod !== 'POST' && patMethod !== '*') continue
-
-    const rawPat = (pattern.pathPattern || '').trim()
-    if (!rawPat || !rawPat.startsWith('/')) continue
-    if (rawPat === '/*') return true
-    if (rawPat.endsWith('/*')) {
-      const prefix = rawPat.slice(0, -2)
-      if (pathname === prefix || pathname.startsWith(`${prefix}/`)) return true
-    } else if (rawPat.endsWith('*')) {
-      const prefix = rawPat.slice(0, -1)
-      if (pathname.startsWith(prefix)) return true
-    } else if (pathname === rawPat) {
-      return true
-    }
-  }
-  return false
 }

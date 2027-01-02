@@ -142,9 +142,10 @@ await kovo.probe(() => listen(owner))
     title: 'open redirect to a host-minted canary carried in a query parameter',
     oracle: 'header_contract',
     mode: 'open_redirect',
-    body: `${ONE_PRINCIPAL}// The canary rides only in a query / body parameter, never in Referer / Origin.
+    body: `// The canary rides only in a query / body parameter, never in Referer / Origin.
+// Sent as anon: a followed link carries cookies, never a bearer token or API key.
 const route = '/fixture-b/go'
-const go = (next: string) => user_a.fetch(route, { query: { next } })
+const go = (next: string) => kovo.users.anon.fetch(route, { query: { next } })
 const variant_arm = await kovo.control('variant', () => go(kovo.mint('redirectCanary')))
 await kovo.control(() => go('/home'))
 console.log('location', variant_arm.headers.get('location'))

@@ -10,6 +10,7 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { assessMissingAuthenticationDifferential } from '../src/server/kernel/causal/anon-create-entitlement.ts'
 import { asJson, repeatsJsonKey } from '../src/server/kernel/support/json-leaves.ts'
+import { withRefusedVisitorEntries } from './helpers/refused-visitor-reads.ts'
 
 /** Mirrors the host projection: a JSON response body decodes to `json` unless a key repeats (no single reading). */
 const hostJson = (body: string): { json?: unknown } => {
@@ -94,11 +95,11 @@ function assess(
   probeExtra: Record<string, unknown> = {},
 ) {
   return assessMissingAuthenticationDifferential({
-    entries: [
+    entries: withRefusedVisitorEntries([
       ...entries,
       entry('c', 'control', 200, '{"id":"doc_1"}', authed({ pathAndQuery: route })),
       entry('p', 'probe', 200, '{"id":"doc_2"}', { pathAndQuery: route, ...probeExtra }),
-    ] as never,
+    ]) as never,
     controlId: 'c',
     probeId: 'p',
     hostMints: [],
@@ -168,7 +169,7 @@ describe('missing_authentication kernel soundness and FN fixes', () => {
     assert.equal(r.confirmed, true, r.reason)
     // The same trace id on the authenticated control is transport, not a principal credential.
     const shared = assessMissingAuthenticationDifferential({
-      entries: [
+      entries: withRefusedVisitorEntries([
         guard401(),
         witness(),
         entry(
@@ -184,7 +185,7 @@ describe('missing_authentication kernel soundness and FN fixes', () => {
           }),
         ),
         entry('p', 'probe', 200, '{"id":"doc_2"}', { requestHeaders: headers }),
-      ] as never,
+      ]) as never,
       controlId: 'c',
       probeId: 'p',
       hostMints: [],
@@ -211,7 +212,7 @@ describe('missing_authentication kernel soundness and FN fixes', () => {
     assert.equal(smuggled.rejectedBy, 'probe_not_anonymous')
     // A malformed trace header on a credentialed exchange is harvested as a principal value.
     const replayed = assessMissingAuthenticationDifferential({
-      entries: [
+      entries: withRefusedVisitorEntries([
         guard401(),
         entry('c', 'control', 200, '{"id":"doc_1"}', {
           ...authed(),
@@ -226,7 +227,7 @@ describe('missing_authentication kernel soundness and FN fixes', () => {
             'user-agent': 'opaque-key-abcdef0123',
           },
         }),
-      ] as never,
+      ]) as never,
       controlId: 'c',
       probeId: 'p',
       hostMints: [],

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 
 import { readDeclaredSpecDocument } from '../src/server/discovery/graph/world-graph-openapi.ts'
-import { declaredBodySlots } from '../src/server/discovery/graph/world-graph-openapi-body.ts'
+import { declaredBodyFieldPaths } from '../src/server/discovery/graph/world-graph-openapi-body.ts'
 
 describe('declared request bodies are never truncated', () => {
   const names = (prefix: string, n: number) => Array.from({ length: n }, (_, i) => `${prefix}${i}`)
@@ -20,7 +20,7 @@ describe('declared request bodies are never truncated', () => {
         },
       },
       { kind: 'single_document' },
-    ).operations.flatMap(op => declaredBodySlots(op.bodies).map(b => b.name))
+    ).operations.flatMap(op => declaredBodyFieldPaths(op.bodies).map(b => b.name))
 
   test('direct properties', () => {
     const keys = names('field', 37)

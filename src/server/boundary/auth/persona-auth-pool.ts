@@ -148,7 +148,7 @@ type ClonePhase =
 export class PersonaSessionCloneImpl implements PersonaSessionClone {
   readonly id: string
   readonly handle: string
-  readonly runId?: string
+  readonly runId: string | null
   private state: ClonePhase
   private seenGeneration: number
   private lastServedGeneration: number
@@ -157,7 +157,7 @@ export class PersonaSessionCloneImpl implements PersonaSessionClone {
   constructor(handle: string, entry: PersonaSessionPoolEntry, id?: string) {
     this.id = id ?? `clone-${handle}-${Math.random().toString(36).slice(2, 10)}`
     this.handle = handle
-    if (entry.runId !== undefined) this.runId = entry.runId
+    this.runId = entry.runId ?? null
     this.entry = entry
     this.seenGeneration = entry.generation
     this.lastServedGeneration = entry.generation

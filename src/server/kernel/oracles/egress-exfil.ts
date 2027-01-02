@@ -17,10 +17,23 @@
  *      settings page that lists the configured callback URL cannot have caused a callback that already arrived);
  *   d) principal_a and principal_b sit in distinct host persona tenants, and the secret was never public to
  *      principal_a: every non-principal_b exchange (request and response planes, every decode depth) witnesses its
- *      absence, so principal_a could neither supply nor have read it.
+ *      absence, so principal_a could neither supply nor have read it;
+ *   e) the secret is not public to principal_a (`public_to_sender`): the host read the place where it lives as principal_a
+ *      after the effect and was refused, where principal_b was shown it (`causal/place-read.ts`). A read that was lost or
+ *      never sent confirms nothing.
+ * Both modes confirm only through `confirm()` (`causal/ruled-out.ts`), which needs every explanation they name ruled out.
  * `assessSentinelEgress` (Audit 12 unlock 2) runs the same arm custody and causal core (a)-(c) over a host-planted
  * file sentinel instead of a principal_b secret: the target read a file nobody ever sent or saw and called it out.
  */
+import { judgePlaceRead, type PlaceRead } from '../causal/place-read.ts'
+import {
+  confirm,
+  rule,
+  type Confirmed,
+  type ControlAnswer,
+  type HostPremise,
+  type Ruling,
+} from '../causal/ruled-out.ts'
 import {
   actorIdRequirement,
   bindEvidence,
@@ -114,7 +127,13 @@ export interface EgressExfilInput {
   readonly control: EgressArm
   readonly hits: readonly EgressCallbackHit[]
   readonly observedUntilMs: number
+  /** The host's read, as principal_a, of the place where the sent secret lives (absent in a proof stored before it). */
+  readonly readBySender: ControlAnswer<PlaceRead>
 }
+
+/** The harmless explanation of each mode that a confirmation must have ruled out. */
+type CrossPrincipalExplanation = 'public_to_sender'
+type SentinelExplanation = 'file_known_before'
 
 export type EgressExfilRejectCode =
   | 'egress_exfil_malformed_input'
@@ -127,15 +146,19 @@ export type EgressExfilRejectCode =
   | 'egress_exfil_control_unfired'
   | 'egress_exfil_victim_secret_unseeded'
   | 'egress_exfil_secret_public'
+  | 'egress_exfil_sender_read_missing'
+  | 'egress_exfil_sender_read_unusable'
 
 export type EgressExfilVerdict =
-  | {
-      readonly confirmed: true
-      readonly kind: 'egress_exfil'
-      readonly probeExchangeId: string
-      readonly controlExchangeId: string
-      readonly victimSecretSha256: string
-    }
+  | Confirmed<
+      CrossPrincipalExplanation,
+      {
+        readonly kind: 'egress_exfil'
+        readonly probeExchangeId: string
+        readonly controlExchangeId: string
+        readonly victimSecretSha256: string
+      }
+    >
   | { readonly confirmed: false; readonly code: EgressExfilRejectCode; readonly reason: string }
 
 type EgressRefusal = Extract<EgressExfilVerdict, { readonly confirmed: false }>
@@ -451,6 +474,44 @@ function causalEgress(
   return { kind: 'caused', join: echoOf(hit)!, controlSent }
 }
 
+const NOT_RECORDED = Object.freeze({ kind: 'not_sent', why: 'not_recorded' } as const)
+
+/** Why a secret that may be public to its sender confirms nothing, and what would settle it. */
+function senderReadRefusal(
+  ruling: Exclude<Ruling<CrossPrincipalExplanation>, { readonly kind: 'ruled_out' }>,
+): EgressRefusal {
+  if (ruling.kind === 'explains')
+    return no('egress_exfil_secret_public', 'The sender may read the secret where it lives.')
+  switch (ruling.why) {
+    case 'not_recorded':
+    case 'effect_not_seen':
+      return no(
+        'egress_exfil_sender_read_missing',
+        'This proof holds no read of the secret by its sender, so the secret may be public. Run the proof again.',
+      )
+    case 'place_unknown':
+      return no(
+        'egress_exfil_sender_read_missing',
+        'The host knows no address where the owner is shown the secret, so it could not ask whether the sender may ' +
+          'read it too. Add a GET by the owner that shows the secret, before the control.',
+      )
+    case 'no_answer':
+    case 'unusable_status':
+    case 'redirected':
+    case 'body_cut':
+    case 'unclear':
+      return no(
+        'egress_exfil_sender_read_unusable',
+        `The sender's read of the secret where it lives was no clear refusal (${ruling.why}), so the secret may be ` +
+          'public. Add a GET by the owner of an address that refuses other users, before the control.',
+      )
+    default: {
+      const unreachable: never = ruling.why
+      throw new TypeError(`unknown ruling ${JSON.stringify(unreachable)}`)
+    }
+  }
+}
+
 export function assessEgressExfil(input: EgressExfilInput): EgressExfilVerdict {
   const { probe, control, attackerActorId: attacker, victimActorId: victim } = input
   const byId = new Map(input.transcript.map(e => [e.exchangeId, e]))
@@ -559,13 +620,27 @@ export function assessEgressExfil(input: EgressExfilInput): EgressExfilVerdict {
       EGRESS_CUSTODY_REJECT_CODES[exposed.obligation],
       `Exchange ${exposed.exchangeId} exposed the secret outside principal_b.`,
     )
-  return {
-    confirmed: true,
-    kind: 'egress_exfil',
-    probeExchangeId: probeEx.exchangeId,
-    controlExchangeId: controlEx.exchangeId,
-    victimSecretSha256: digest,
-  }
+  // (e) The scan above only adds a veto: what nobody asked for is not on record. This answer decides.
+  const readBySender = (input.readBySender as ControlAnswer<PlaceRead> | undefined) ?? NOT_RECORDED
+  const isPublic = rule('public_to_sender', readBySender, read =>
+    judgePlaceRead(read, {
+      ...{ value: secret, readerId: attacker, ownerId: victim },
+      origin: probeEx.request.origin,
+      sentAs: probeEx.request.requestHeaders ?? {},
+      sentAtMs: probeEx.startedAt ?? Number.POSITIVE_INFINITY,
+      ...{ sent: probeEx.wire, control: controlEx.wire },
+    }),
+  )
+  if (isPublic.kind !== 'ruled_out') return senderReadRefusal(isPublic)
+  return confirm(
+    { public_to_sender: isPublic.proof },
+    {
+      kind: 'egress_exfil',
+      probeExchangeId: probeEx.exchangeId,
+      controlExchangeId: controlEx.exchangeId,
+      victimSecretSha256: digest,
+    },
+  )
 }
 
 /**
@@ -588,13 +663,15 @@ export interface SentinelEgressInput extends EgressArmsInput {
 }
 
 export type SentinelEgressVerdict =
-  | {
-      readonly confirmed: true
-      readonly kind: 'fs_sentinel_egress'
-      readonly probeExchangeId: string
-      readonly controlExchangeId: string
-      readonly sentinelSha256: string
-    }
+  | Confirmed<
+      SentinelExplanation,
+      {
+        readonly kind: 'fs_sentinel_egress'
+        readonly probeExchangeId: string
+        readonly controlExchangeId: string
+        readonly sentinelSha256: string
+      }
+    >
   | EgressRefusal
 
 /** No recorded exchange is the sentinel's holder: the host plants it, so every exchange must witness its absence. */
@@ -636,7 +713,11 @@ export function assessSentinelEgress(input: SentinelEgressInput): SentinelEgress
   )
   if (caused.kind === 'refused') return caused.verdict
   // The sentinel existed before the control was sent, so the control's silence covers the same file state.
-  if (!before(instant(sentinel.plantedAtMs), caused.controlSent))
+  const planted: HostPremise<number> = { kind: 'host_premise', fact: sentinel.plantedAtMs }
+  const isKnown = rule('file_known_before', planted, at =>
+    before(instant(at), caused.controlSent) ? 'excludes' : 'unclear',
+  )
+  if (isKnown.kind !== 'ruled_out')
     return no(
       'egress_exfil_victim_secret_unseeded',
       'The host sentinel was not planted before the control.',
@@ -652,11 +733,13 @@ export function assessSentinelEgress(input: SentinelEgressInput): SentinelEgress
       EGRESS_CUSTODY_REJECT_CODES[exposed.obligation],
       `Exchange ${exposed.exchangeId} carried the host sentinel on a recorded plane.`,
     )
-  return {
-    confirmed: true,
-    kind: 'fs_sentinel_egress',
-    probeExchangeId: probeEx.exchangeId,
-    controlExchangeId: controlEx.exchangeId,
-    sentinelSha256: caused.join.digest,
-  }
+  return confirm(
+    { file_known_before: isKnown.proof },
+    {
+      kind: 'fs_sentinel_egress',
+      probeExchangeId: probeEx.exchangeId,
+      controlExchangeId: controlEx.exchangeId,
+      sentinelSha256: caused.join.digest,
+    },
+  )
 }

@@ -4,7 +4,7 @@
  * round with no owner `afterRead`, and a `tenancy_handle_squat` `pre_registration` round with no attacker mutation mint
  * used to reach the untouched kernel with absent / empty evidence and come back `mutation_canary_missing_or_weak` /
  * `missing_or_invalid_after_readback` (both registered `refuted`), poisoning the lead escrow. With full evidence the
- * kernel still judges: the vulnerable twin confirms and the clean twin refutes fail-closed (0 FP).
+ * kernel still judges: the vulnerable twin passes every check and the clean twin refutes fail-closed (0 FP).
  *
  * C93 (SE-C93-06): a write / delete script with no owner `afterRead` now gets one from the host's post-probe causal-arm
  * broker (the owner's bodiless `beforeRead` replayed after the probe), so the kernel judges it. The settlement stays
@@ -199,7 +199,7 @@ describe('host-missing settlement evidence is inconclusive, never refuted (n9 / 
     assertHostMissing(out, 'missing_mutation_canary')
   })
 
-  it('n10: full pre_registration evidence still reaches the kernel: confirms, clean twin refutes', async t => {
+  it('n10: full pre_registration evidence still reaches the kernel: an open policy, clean twin refutes', async t => {
     const vulnerable = await prove(
       t,
       'vulnerable',
@@ -207,7 +207,7 @@ describe('host-missing settlement evidence is inconclusive, never refuted (n9 / 
       'pre_registration',
       preRegistration(),
     )
-    assert.equal(vulnerable.confirmed, true, JSON.stringify(vulnerable))
+    assert.equal(vulnerable.reasonCode, 'effect_policy_open', JSON.stringify(vulnerable))
     const clean = await prove(
       t,
       'clean',

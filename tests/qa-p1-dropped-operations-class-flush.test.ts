@@ -5,7 +5,7 @@
  *   1. `isOpenApiDocument`: an unquoted YAML `swagger: 2.0` / `openapi: 3.0` (parsed as a number) is still a spec.
  *   2. `readDeclaredSpecDocument`: `trace` / `query` operations and local `$ref` Path Items are kept.
  *   3. Declared id-shaped literal paths (`/rpc/getUserByIdV2`) each keep their endpoint row; observed ids still fold.
- *   4. `buildStaticWorkspaceSnapshot`: oversize and uncached `retainSource` files are counted, never silent.
+ *   4. `extractStaticSdlRoutes`: a schema over the document ceiling is counted unread, never silent.
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -19,12 +19,13 @@ import {
   isOpenApiDocument,
 } from '../src/server/core/http/openapi-document.ts'
 import { readDeclaredSpecDocument } from '../src/server/discovery/graph/world-graph-openapi.ts'
-import { declaredBodySlots } from '../src/server/discovery/graph/world-graph-openapi-body.ts'
+import { declaredBodyFieldPaths } from '../src/server/discovery/graph/world-graph-openapi-body.ts'
 import { finalizePhase0DiscoverySurface } from '../src/server/discovery/providers/index.ts'
 import { ingestDeclaredSurface } from '../src/server/discovery/providers/phase0/declared-surface.ts'
 import { parseJsonOrYaml } from '../src/server/discovery/providers/phase0/surface-parsers.ts'
 import { closeSharedUntrustedComputePool } from '../src/server/runtime/sandbox/untrusted-compute-pool.ts'
-import { buildStaticWorkspaceSnapshot } from '../src/server/static-workspace-snapshot.ts'
+import { extractStaticSdlRoutes } from '../src/server/discovery/providers/phase0/static-routes.ts'
+import { DECLARED_SPEC_MAX_FILE_BYTES } from '../src/server/core/budgets/run-safety-budgets-repo-topology.ts'
 import type { Store } from '../src/server/store.ts'
 import { realGrant } from './helpers/real-grant.ts'
 
@@ -97,7 +98,7 @@ describe('dropped-operations: world-graph-openapi declared operations', () => {
     )
     assert.deepEqual(del?.params, [{ name: 'id', location: 'path' }])
     assert.deepEqual(
-      declaredBodySlots(del?.bodies ?? []).map(b => b.name),
+      declaredBodyFieldPaths(del?.bodies ?? []).map(b => b.name),
       ['reason'],
     )
   })
@@ -162,7 +163,7 @@ describe('dropped-operations: declared id-shaped literal paths', () => {
       origins: [ORIGIN],
       grant,
       reposDir: undefined,
-      staticSnapshot: undefined,
+      mountedRepos: [],
       signal,
     })
     assert.deepEqual(templatesOf(storage, runId, 'openapi'), [
@@ -181,7 +182,7 @@ describe('dropped-operations: declared id-shaped literal paths', () => {
       origins: [ORIGIN],
       grant,
       reposDir: undefined,
-      staticSnapshot: undefined,
+      mountedRepos: [],
       signal,
     })
     assert.deepEqual(
@@ -239,58 +240,32 @@ describe('dropped-operations: declared id-shaped literal paths', () => {
   })
 })
 
-describe('dropped-operations: static workspace snapshot telemetry', () => {
-  it('counts oversize files and retained sources the byte budget left uncached', () => {
+describe('dropped-operations: repository GraphQL schema telemetry', () => {
+  const sdlOf = (files: Readonly<Record<string, string>>) => {
     const reposDir = mkdtempSync(join(tmpdir(), 'kovo-dropped-ops-'))
     try {
-      const repo = join(reposDir, 'acme', 'app-a')
-      mkdirSync(repo, { recursive: true })
-      writeFileSync(join(repo, 'big.graphql'), `type Query { a: Int }\n${'#'.repeat(3000)}\n`)
-      writeFileSync(join(repo, 'a.graphql'), `type Query { b: Int }\n${' '.repeat(900)}\n`)
-      writeFileSync(join(repo, 'b.graphql'), `type Query { c: Int }\n${' '.repeat(900)}\n`)
-      writeFileSync(join(repo, 'notes.txt'), 'hello\n')
-      const snapshot = buildStaticWorkspaceSnapshot(reposDir, {
-        retainSource: rel => rel.endsWith('.graphql'),
-        maxFileBytes: 1024,
-        maxTotalBytes: 1024,
-      })
-      const stats = snapshot.walkStats
-      assert.equal(stats.kind, 'walked')
-      if (stats.kind !== 'walked') return
-      assert.equal(
-        stats.oversizeSkipped,
-        1,
-        'the >maxFileBytes schema is reported, not silently absent',
-      )
-      assert.equal(
-        stats.retainedUncached.total_bytes,
-        1,
-        'one of the two retained schemas exceeded the byte budget',
-      )
-      assert.equal(stats.retainedUncached.unreadable, 0)
-      assert.equal(snapshot.sourceByPath.size, 1)
-      assert.ok(
-        snapshot.files.includes('acme/app-a/a.graphql') &&
-          snapshot.files.includes('acme/app-a/b.graphql'),
-      )
-      assert.ok(!snapshot.files.includes('acme/app-a/big.graphql'))
+      mkdirSync(join(reposDir, 'acme', 'app-a'), { recursive: true })
+      for (const [name, text] of Object.entries(files))
+        writeFileSync(join(reposDir, 'acme', 'app-a', name), text)
+      const { routes, unread } = extractStaticSdlRoutes(reposDir)
+      return { operations: routes.map(r => r.pathTemplate), unread }
     } finally {
       rmSync(reposDir, { recursive: true, force: true })
     }
+  }
+
+  it('counts a schema over the document ceiling and keeps its siblings', () => {
+    const big = `type Query { a: Int }\n${'#'.repeat(DECLARED_SPEC_MAX_FILE_BYTES)}\n`
+    assert.deepEqual(sdlOf({ 'big.graphql': big, 'b.graphql': 'type Query { b: Int }\n' }), {
+      operations: ['#gql:query:b'],
+      unread: 1,
+    })
   })
 
   it('a clean walk reports zero drops', () => {
-    const reposDir = mkdtempSync(join(tmpdir(), 'kovo-dropped-ops-'))
-    try {
-      mkdirSync(join(reposDir, 'acme', 'app-b'), { recursive: true })
-      writeFileSync(join(reposDir, 'acme', 'app-b', 'schema.graphql'), 'type Query { a: Int }\n')
-      const stats = buildStaticWorkspaceSnapshot(reposDir, { retainSource: () => true }).walkStats
-      assert.equal(stats.kind, 'walked')
-      if (stats.kind !== 'walked') return
-      assert.equal(stats.oversizeSkipped, 0)
-      assert.deepEqual({ ...stats.retainedUncached }, { total_bytes: 0, unreadable: 0 })
-    } finally {
-      rmSync(reposDir, { recursive: true, force: true })
-    }
+    assert.deepEqual(sdlOf({ 'schema.graphql': 'type Query { a: Int }\n' }), {
+      operations: ['#gql:query:a'],
+      unread: 0,
+    })
   })
 })

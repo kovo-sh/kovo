@@ -10,6 +10,7 @@
  * serve still shows a public object.
  * Pure over the sealed facts; any doubt is `null`.
  */
+import type { MissingAuthenticationRejectCode } from '../../kernel/causal/anon-create-entitlement.ts'
 import type { NamedSecret } from '../../redact.ts'
 import { reachedPersonaOf } from '../../core/ports/sealed-effect-witness.ts'
 import { routeEffectPlaneOf } from '../coding-prove/prove-oracle-routing.ts'
@@ -21,6 +22,7 @@ import {
 } from '../replay/kernel-input-snapshot.ts'
 import { guardedDisclosureOf, guardedHandleDecoyOf } from './anonymous-read-corroboration.ts'
 import { credentialTakeoverEffectOf } from './credential-takeover-effect.ts'
+import { dbInsertEffectOf } from './db-insert-effect.ts'
 import { decoyBaselineOf, type DecoyBaseline } from './decoy-selector-control.ts'
 import { presentedCredentialCrossingOf } from './gated-credential.ts'
 import { issuedHandleReachOf } from './issued-handle-reach.ts'
@@ -45,7 +47,10 @@ export type TokenGatedCrossing = {
 
 export type AnonCrossingProof =
   | TokenGatedCrossing
-  /** The credential-free write changed what a signed-in principal reads (`anonymousWriteEffectOf`). */
+  /**
+   * The credential-free write changed what a signed-in principal reads: two of that principal's reads show it
+   * (`anonymousWriteEffectOf`), or the host read the new row in the database itself (`dbInsertEffectOf`).
+   */
   | { readonly kind: 'anonymous_write_effect' }
   /**
    * A request that is no read answered with an owner's data once it named that owner: `bareRefusalId` named nobody and was
@@ -56,6 +61,8 @@ export type AnonCrossingProof =
   | { readonly kind: 'withheld_object_exposure' }
   /** An exported file passed every wire check but the one only the source can answer. */
   | { readonly kind: 'export_left_to_source' }
+  /** An anonymous create beside a guarded sibling, which nobody was seen to read back: only the source tells whether it is open on purpose. */
+  | { readonly kind: 'create_left_to_source' }
   /**
    * One value it presented let it in, and nobody was handed that value: the same request was refused without it and with
    * another one (`gatedCredentialOf`). Whether the source ships the value is the reviewer's to show.
@@ -112,6 +119,10 @@ const isExportLeftToSource = (s: KernelInputSnapshotV1): boolean =>
     s.failedStage === 'single_tenant_scope_unattested' ||
     s.failedStage === 'authenticated_shared_scope')
 
+/** The kernel held every rule of an anonymous create but who may read what it made. */
+const isCreateLeftToSource = (s: KernelInputSnapshotV1): boolean =>
+  s.reasonCode === ('create_read_access_unproven' satisfies MissingAuthenticationRejectCode)
+
 /** What the selector already read off the capsule for its other questions. */
 interface SelectorReadings {
   readonly hasAnonymousWriteEffect: boolean
@@ -131,7 +142,8 @@ export function anonCrossingProofOf(
   if (!isAnonymousKisFact(snapshot, probe)) return null
   const gated = tokenGatedCrossingOf(snapshot, probe)
   if (gated !== null) return gated
-  if (read.hasAnonymousWriteEffect) return { kind: 'anonymous_write_effect' }
+  if (read.hasAnonymousWriteEffect || dbInsertEffectOf(snapshot, probe) !== null)
+    return { kind: 'anonymous_write_effect' }
   if (read.isWithheldElsewhere) {
     const guarded = guardedDisclosureOf(snapshot, probe)
     return guarded === null
@@ -139,6 +151,7 @@ export function anonCrossingProofOf(
       : { kind: 'decoy_gated_disclosure', bareRefusalId: guarded.decoy.exchangeId }
   }
   if (isExportLeftToSource(snapshot)) return { kind: 'export_left_to_source' }
+  if (isCreateLeftToSource(snapshot)) return { kind: 'create_left_to_source' }
   const { anonymousRefusals, secrets } = read
   const credential = presentedCredentialCrossingOf(snapshot, probe, anonymousRefusals, secrets)
   if (credential !== null) return { kind: credential }
