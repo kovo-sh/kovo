@@ -22,7 +22,7 @@ import { kovoFixes } from './setup-job-report.mjs'
 import { localConnection } from './setup-recovery.mjs'
 import { isPassed, labBootedAt, labProjectId, lastLabBoot } from './setup-state.mjs'
 import { stackFingerprint, startedStackUnchanged } from './stack-fingerprint.mjs'
-import { resolveStackConfig } from './stack-engine.mjs'
+import { onlyLooking, resolveStackConfig } from './stack-engine.mjs'
 import { startedEngine } from './stack-started.mjs'
 import { assertNever, isQuestion, lookAtState } from './util.mjs'
 
@@ -155,12 +155,13 @@ export async function bringStackUp(local, home, state, deps, deadline, announce,
 
 /**
  * What setup asks before the start job puts the server of this CLI in the place of an older one; null when no scan is in the way. Asked
- * here anew by each call: the job would first stop a lab that the scan can be at work on, and its end could be read after the scan.
+ * here anew by each call: the job would first stop a lab that the scan can be at work on, and its end could be read after the scan. This
+ * call starts nothing for it: where Docker cannot be asked, the job brings that back, and its start looks again.
  * @param {JobCtx} local @param {string} home @returns {Promise<JobError | null>}
  */
 async function askForServer(local, home) {
   try {
-    await askBeforeNewServer(local, resolveStackConfig(local, home), { json: true, force: local.force }, SETUP_LINES)
+    await askBeforeNewServer(onlyLooking(local), resolveStackConfig(local, home), { json: true, force: local.force }, SETUP_LINES)
     return null
   } catch (error) {
     if (!isQuestion(error)) throw error

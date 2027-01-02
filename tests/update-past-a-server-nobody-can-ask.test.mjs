@@ -247,33 +247,54 @@ async function updatedMachine(t, make) {
 }
 
 for (const [system, { make, skip }] of Object.entries(SYSTEMS)) {
-  test(
-    `${system}: after kovo down and an update, kovo setup leaves the start of the machine to its background job`,
-    { skip },
-    async t => {
-      const pc = await updatedMachine(t, make)
-      const { world } = pc
+  const REMOTE = 'https://kovo.example.com'
+  for (const [what, prepare] of Object.entries({
+    'after kovo down': async pc => {
       const down = await pc.cli('down', '--json')
-      assert.equal(world.on, false, down.said)
-      world.did.length = 0
-      const atSpawn = []
-      world.setup = {
-        browserSignIn: async () => ({
-          ...{ kind: 'needs_human', reason: 'Waiting for the sign-in.', action: 'Sign in.' },
-          url: 'https://openrouter.ai/auth',
-        }),
-        spawnJob: () => async (_home, name) => {
-          atSpawn.push({ name, did: [...world.did], on: world.on })
-          // The job takes longer than a call waits for it.
-          const { now } = Date
-          t.mock.method(Date, 'now', () => now() + 60_000)
-          return process.pid
-        },
-      }
-      const { said } = await pc.cli('setup', '--json')
-      assert.deepEqual(atSpawn, [{ name: 'start', did: [], on: false }], said)
+      assert.equal(pc.world.on, false, down.said)
     },
-  )
+    'after kovo down, with another program at the port and the session of another server':
+      async pc => {
+        await pc.cli('down', '--json')
+        writeSession(pc.home, { url: REMOTE, origin: REMOTE, token: TOKEN })
+        pc.world.healthy = true
+      },
+    'with a machine that is on and a Docker that does not answer': async ({ world }) => {
+      const { runner } = world
+      world.runner = async (cmd, args, options) =>
+        /docker.* (info|version|ps|inspect|image|container|compose) /.test(
+          `${cmd} ${args.join(' ')} `,
+        )
+          ? no('Cannot connect to the Docker daemon')
+          : runner(cmd, args, options)
+    },
+  }))
+    test(
+      `${system}: an update ${what}: kovo setup leaves the start of the machine to its background job`,
+      { skip },
+      async t => {
+        const pc = await updatedMachine(t, make)
+        const { world } = pc
+        await prepare(pc)
+        world.did.length = 0
+        const atSpawn = []
+        world.setup = {
+          browserSignIn: async () => ({
+            ...{ kind: 'needs_human', reason: 'Waiting for the sign-in.', action: 'Sign in.' },
+            url: 'https://openrouter.ai/auth',
+          }),
+          spawnJob: () => async (_home, name) => {
+            atSpawn.push({ name, did: [...world.did] })
+            // The job takes longer than a call waits for it.
+            const { now } = Date
+            t.mock.method(Date, 'now', () => now() + 60_000)
+            return process.pid
+          },
+        }
+        const { said } = await pc.cli('setup', '--json')
+        assert.deepEqual(atSpawn, [{ name: 'start', did: [] }], said)
+      },
+    )
 
   test(
     `${system}: a server that answers is asked also when Kovo's own Docker counts as off, before anything starts`,

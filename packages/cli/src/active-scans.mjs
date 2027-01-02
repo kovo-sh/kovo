@@ -264,9 +264,7 @@ async function hasNoScan(ctx, config, seen) {
 /**
  * Before a start of Kovo puts a new server in the place of the one that runs: ask the user when that would cut off a scan, unless
  * `--force`. It asks as {@link refuseWhileScanning}, but a paused scan of an older server, which does not say whether its last work is
- * over, is kept: after a restart of the computer every scan is paused. The session in its container is the one that holds. Where Kovo's
- * own Docker counts as off, only a server that answers has scans, and the saved session must do: the start brings that Docker back, and
- * this call does not wait for it.
+ * over, is kept: after a restart of the computer every scan is paused. The session in its container is the one that holds.
  * @param {object} ctx @param {StackConfig} config @param {{ dir?: string, json?: boolean, force?: boolean }} flags
  * @param {StartLines} lines @returns {Promise<import('./lab-news.mjs').LabNews[]>} what the answer says of the scans that stay
  * @typedef {{ again: string, now: string }} StartLines `again`: the command that goes on once the scan is over; `now`: the one that does
@@ -274,10 +272,9 @@ async function hasNoScan(ctx, config, seen) {
  */
 export async function askBeforeNewServer(ctx, config, flags, { again, now }) {
   const { bind, port } = readState(config.home)
-  const session = (await ownDockerOff(ctx, config.home)) ? undefined : await containerSession(ctx, config)
   // The new server can get another address than the one that runs.
   const running = port ? { ...config, ...stackConnection({ bind, port }) } : config
-  const { scans, kept } = await sortScans(ctx, running, {}, run => run.work !== 'under_way', session)
+  const { scans, kept } = await sortScans(ctx, running, {}, run => run.work !== 'under_way', await containerSession(ctx, config))
   const line = lineFor(ctx, flags)
   const isFree = scans.checked ? scans.active.length === 0 : await hasNoScan(ctx, config, scans)
   if (isFree || flags.force) return keptNews(kept, line)
