@@ -146,7 +146,11 @@ describe('1. query-dispatched handlers', () => {
       assert.equal(key, op)
       assert.equal(key as string, parseCanonicalOperationKey(`${op}&id=7`) as string)
       const read = splitLeadOperationKey(key)
-      assert.equal(canonicalLeadOperationKey(read.method, read.path), key, 'reading it back changes nothing')
+      assert.equal(
+        canonicalLeadOperationKey(read.method, read.path),
+        key,
+        'reading it back changes nothing',
+      )
     }
     const [edit, view] = ['edit', 'view'].map(a =>
       canonicalLeadOperationKey('POST', `/index.php?action=${a}`),
