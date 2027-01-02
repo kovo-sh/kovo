@@ -16,7 +16,7 @@ import { execFile } from 'node:child_process'
 import { existsSync, lstatSync } from 'node:fs'
 import { join } from 'node:path'
 import { runtimeConfigEnv } from '../core/config/index.ts'
-import { redact } from '../redact.ts'
+import { type FixedOrHidden, hiddenText, type HiddenText, hideSecrets, type RunEventWriter } from '../core/redact/hidden-text.ts'
 import { resolveBoundedBudgetCap, resolveStartupConcurrency, runBoundedParallel, settledValuesOrThrow } from '../run-safety-budgets.ts'
 import { hasGithubPat } from '../github-auth.ts'
 import { listMountedRepos, projectReposDir } from './github-repo-sync.ts'
@@ -48,6 +48,8 @@ export type ScanStartResyncFn = (
 >>
 
 export interface ScanStartRepoSyncOptions {
+  /** The first `max` characters of an error, without the secrets the run holds when it comes. */
+  shownError: (error: unknown, max: number) => HiddenText
   signal?: AbortSignal
   env?: Readonly<Record<string, string | undefined>>
   /** Forwarded to the GitHub sync (credential path, git base URL, …). */
@@ -74,7 +76,7 @@ export interface ScanStartRepoRecord {
 export interface ScanStartSyncWarning {
   fullName: string | null
   reasonCode: 'timeout' | 'total_budget_exhausted' | 'auth' | 'rate_limited' | 'network' | 'restore_failed' | 'error'
-  reason: string
+  reason: HiddenText
   fallbackCommitSha: string | null
 }
 
@@ -167,7 +169,7 @@ const NETWORK_ERROR_CODES: Readonly<Record<string, true>> = {
 
 /**
  * Classify a sync failure from typed fields on the error and its `cause` chain (HTTP `status`, system `code`), never from
- * the redacted message prose; anything untyped is `error` and its redacted message stays the human-facing `reason`.
+ * the message prose; anything untyped is `error` and its message, secrets hidden, stays the human-facing `reason`.
  */
 function classifyFailure(error: unknown, timedOut: boolean): ScanStartSyncWarning['reasonCode'] {
   if (timedOut) return 'timeout'
@@ -182,8 +184,8 @@ function classifyFailure(error: unknown, timedOut: boolean): ScanStartSyncWarnin
   return 'error'
 }
 
-const reasonText = (error: unknown): string =>
-  redact(error instanceof Error ? error.message : String(error)).slice(0, 240)
+/** Characters of an error that a warning shows. */
+const REASON_CHARS = 240
 
 function alreadyRecorded(store: ScanStartRepoSyncStore, runId: string): boolean {
   try {
@@ -195,7 +197,9 @@ function alreadyRecorded(store: ScanStartRepoSyncStore, runId: string): boolean 
   }
 }
 
-function emit(store: ScanStartRepoSyncStore, runId: string, kind: string, message: string, detail: Record<string, unknown>): void {
+function emit<const M extends string>(
+  store: RunEventWriter, runId: string, kind: string, message: FixedOrHidden<M>, detail: Record<string, unknown>,
+): void {
   try {
     store.event(runId, kind, message, detail)
   } catch (error) {
@@ -244,7 +248,7 @@ async function syncOneBounded(
 export async function syncLinkedReposAtScanStart(
   store: ScanStartRepoSyncStore,
   run: { id: string; projectId: string },
-  options: ScanStartRepoSyncOptions = {},
+  options: ScanStartRepoSyncOptions,
 ): Promise<ScanStartRepoSyncOutcome> {
   const startedAt = Date.now()
   try {
@@ -254,10 +258,10 @@ export async function syncLinkedReposAtScanStart(
     const warning: ScanStartSyncWarning = {
       fullName: null,
       reasonCode: 'error',
-      reason: reasonText(error),
+      reason: options.shownError(error, REASON_CHARS),
       fallbackCommitSha: null,
     }
-    emit(store, run.id, 'repo.scan_sync_warning', `Scan-start repo sync failed open: ${warning.reason}`, { ...warning })
+    emit(store, run.id, 'repo.scan_sync_warning', hiddenText`Scan-start repo sync failed open: ${warning.reason}`, { ...warning })
     return { status: 'failed_open', repos: [], warnings: [warning], elapsedMs: Date.now() - startedAt }
   }
 }
@@ -287,7 +291,7 @@ async function syncLinkedReposUnguarded(
       cached.push({ fullName: repo.fullName, ...head, warningsCount: 0, source: 'cached' })
     }
     emit(store, run.id, 'repo.scan_sync_notice',
-      `GitHub is not connected; scanning ${cached.length} cached ${cached.length === 1 ? 'repo' : 'repos'} without refresh.`,
+      hiddenText`GitHub is not connected; scanning ${cached.length} cached ${cached.length === 1 ? 'repo' : 'repos'} without refresh.`,
       { reason: 'no_github_credential', repos: cached, elapsedMs: Date.now() - startedAt })
     return outcome('skipped_no_credential', cached)
   }
@@ -309,6 +313,7 @@ async function syncLinkedReposUnguarded(
     warning?: ScanStartSyncWarning
   }> => {
     options.signal?.throwIfAborted()
+    const name = hideSecrets(repo.fullName, [])
     const before = await readCachedHead(repo.dir)
     const remaining = deadline - Date.now()
     const attemptStartedAt = Date.now()
@@ -321,13 +326,14 @@ async function syncLinkedReposUnguarded(
       if (isErr(resynced)) {
         // Also said when the run stops meanwhile: nothing else names the last copy.
         const { backupDir } = resynced.error
+        const kept = hideSecrets(backupDir, [])
         const warning: ScanStartSyncWarning = {
-          fullName: repo.fullName, reasonCode: resynced.error.kind, reason: reasonText(repoRestoreError(resynced.error)),
+          fullName: repo.fullName, reasonCode: resynced.error.kind,
+          reason: options.shownError(repoRestoreError(resynced.error), REASON_CHARS),
           fallbackCommitSha: null,
         }
         emit(store, run.id, 'repo.scan_sync_warning',
-          `Could not refresh ${repo.fullName}, and its source is not scanned: `
-          + `the old clone could not be put back and is kept in ${backupDir}.`,
+          hiddenText`Could not refresh ${name}, and its source is not scanned: the old clone could not be put back and is kept in ${kept}.`,
           { ...warning, backupDir })
         return { warning }
       }
@@ -350,14 +356,15 @@ async function syncLinkedReposUnguarded(
       // before the signal timer lands.
       const timedOut = remaining > 0 && (timeout?.aborted === true || Date.now() - attemptStartedAt >= budgetMs)
       const fallback = await readCachedHead(repo.dir)
+      const at = fallback.commitSha ? hiddenText` at ${hideSecrets(fallback.commitSha, [])}` : ''
       const warning: ScanStartSyncWarning = {
         fullName: repo.fullName,
         reasonCode: remaining <= 0 ? 'total_budget_exhausted' : classifyFailure(error, timedOut),
-        reason: reasonText(error),
+        reason: options.shownError(error, REASON_CHARS),
         fallbackCommitSha: fallback.commitSha,
       }
       emit(store, run.id, 'repo.scan_sync_warning',
-        `Could not refresh ${repo.fullName} (${warning.reasonCode}); scanning cached clone${fallback.commitSha ? ` at ${fallback.commitSha}` : ''}.`,
+        hiddenText`Could not refresh ${name} (${warning.reasonCode}); scanning cached clone${at}.`,
         { ...warning })
       return { record: { fullName: repo.fullName, ...fallback, warningsCount: 0, source: 'cached' }, warning }
     }
@@ -369,8 +376,9 @@ async function syncLinkedReposUnguarded(
   const warnings: ScanStartSyncWarning[] = perRepo.flatMap(entry => entry.warning ? [entry.warning] : [])
 
   const elapsedMs = Date.now() - startedAt
-  const pinned = repos.map(r => [r.fullName, r.commitSha].filter(Boolean).join('@')).join(', ')
-  emit(store, run.id, 'repo.scan_synced', `Scan pinned ${repos.length} linked ${repos.length === 1 ? 'repo' : 'repos'}: ${pinned}.`, {
+  const pinned = hideSecrets(repos.map(r => [r.fullName, r.commitSha].filter(Boolean).join('@')).join(', '), [])
+  const linkedRepos = repos.length === 1 ? 'repo' : 'repos'
+  emit(store, run.id, 'repo.scan_synced', hiddenText`Scan pinned ${repos.length} linked ${linkedRepos}: ${pinned}.`, {
     repos,
     warningsCount: warnings.length,
     elapsedMs,

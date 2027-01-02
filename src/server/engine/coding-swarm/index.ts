@@ -21,6 +21,7 @@
 import type { KovoEngine, KovoEngineResult } from '../../core/ports/kovo-scan-runtime.ts'
 import type { V9Option7ExecutionSeam, V9Option7RunRef } from '../index.ts'
 import { codingSwarmEngine } from './coordinator-engine.ts'
+import { hiddenText, hideSecrets } from '../../core/redact/hidden-text.ts'
 import { tryRecordEvent } from '../../core/fx/try-store.ts'
 import { runProviderCircuitSnapshot } from '../run-provider-circuit.ts'
 import { swarmRunFailureSettlement } from './run-failure-settlement.ts'
@@ -87,7 +88,7 @@ async function runEngineBody(
     if (bridge.runtime.llm === null) {
       // Surfaced, never silent: without a seam LLM port the engine fails the run closed.
       const detail = { engineId: engine.id }
-      const msg = `Kovo Swarm (${engine.id}) has no seam LLM port: the run fails closed.`
+      const msg = hiddenText`Kovo Swarm (${hideSecrets(engine.id, [])}) has no seam LLM port: the run fails closed.`
       seam.storage.event(run.id, 'v9.option7.llm_unbound', msg, detail)
     }
     const { llm } = bridge.runtime

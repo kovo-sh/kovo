@@ -12,6 +12,7 @@ import { isSeamCounter } from '../core/ports/run-graph.ts'
 import { uncoveredOriginsOf } from '../core/scope/uncovered-origins.ts'
 import type { RuntimeSourceLead } from '../core/ports/kovo-scan-runtime.ts'
 import { type NamedSecret, redact } from '../redact.ts'
+import { hiddenText, type RunEventWriter } from '../core/redact/hidden-text.ts'
 import { encodeInertHtmlText } from '../core/redact/redact-variants.ts'
 import { resolveLiveSandboxReplCapacity } from '../core/budgets/run-safety-budgets-workload.ts'
 import {
@@ -163,12 +164,13 @@ interface SeamRunFailure {
 export const V9_MODEL_REQUIRED_CODE = 'V9_MODEL_REQUIRED'
 
 export function assertV9ModelConfigured(
-  storage: StorePart<'event'>,
+  storage: RunEventWriter,
   run: Pick<Run, 'id'>,
   profiles: readonly ResolvedModelProfile[],
 ): void {
   if (resolveProfilePoolForRole('tactical', profiles).length > 0) return
-  const message = `${V9_MODEL_REQUIRED_CODE}: Kovo Swarm needs an enabled model profile (tactical role); configure an AI model provider in Settings.`
+  const needed = 'Kovo Swarm needs an enabled model profile (tactical role)'
+  const message = hiddenText`${V9_MODEL_REQUIRED_CODE}: ${needed}; configure an AI model provider in Settings.`
   try {
     storage.event(run.id, 'v9.option7.unconfigured', message, {
       code: V9_MODEL_REQUIRED_CODE,

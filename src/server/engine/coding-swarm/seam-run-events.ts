@@ -2,6 +2,13 @@
  * The seam kernel port's auxiliary run writes: failure events and durable source leads. Each one reports on work that is
  * already settled, so a failing store is counted and never thrown into the worker whose round or lead it describes.
  */
+import {
+  type FixedOrHidden,
+  hiddenText,
+  type HiddenText,
+  hideSecrets,
+} from '../../core/redact/hidden-text.ts'
+import type { NamedSecret } from '../../redact.ts'
 import type { RuntimeSourceLead } from '../../core/ports/kovo-scan-runtime.ts'
 import type {
   MadeUpTwinReport,
@@ -11,10 +18,10 @@ import { assertNever } from '../../run-status.ts'
 import type { SeamKernelState } from './seam-kernel-port.ts'
 
 /** Append one run event; a store that refuses it is counted `<kind>_event_unwritten`. */
-export function recordSeamEvent(
+export function recordSeamEvent<const M extends string>(
   st: SeamKernelState,
   kind: string,
-  message: string,
+  message: FixedOrHidden<M>,
   detail: Record<string, unknown>,
 ): void {
   try {
@@ -25,16 +32,23 @@ export function recordSeamEvent(
 }
 
 /** What the visitor got, as the event's message says it and as its detail holds it. */
-function gotOf(answer: UnusableTwinAnswer): readonly [string, Record<string, unknown>] {
+function gotOf(
+  answer: UnusableTwinAnswer,
+  secrets: readonly NamedSecret[],
+): readonly [HiddenText, Record<string, unknown>] {
   switch (answer.kind) {
     case 'http_status':
-      return [`was answered HTTP ${answer.status}`, { status: answer.status }]
+      return [hiddenText`was answered HTTP ${answer.status}`, { status: answer.status }]
     case 'no_response':
-      return [`got no answer (${answer.reason})`, { noResponse: answer.reason }]
+      return [
+        hiddenText`got no answer (${hideSecrets(answer.reason, secrets)})`,
+        { noResponse: answer.reason },
+      ]
     case 'token_in_doubt': {
       const { status, missing } = answer
       const pages = missing.map(({ url, why }) => `${new URL(url).pathname}: ${why.reasonCode}`)
-      const text = `was refused with HTTP ${status}, maybe for its form token alone (no answer from ${pages.join(', ')})`
+      const silent = hideSecrets(pages.join(', '), secrets)
+      const text = hiddenText`was refused with HTTP ${status}, maybe for its form token alone (no answer from ${silent})`
       return [text, { status, missingTokenPages: pages }]
     }
     default:
@@ -51,16 +65,22 @@ export function madeUpTwinRecorder(st: SeamKernelState): (report: MadeUpTwinRepo
   const open = new Set<string>() // lives with the run's kernel port; bounded by the pages it left unjudged
   return ({ claim, page, outcome }) => {
     const key = JSON.stringify([claim, page.origin, page.method, page.path])
-    const at = `${page.method} ${page.path} (${claim})`
+    const secrets = st.seam.transcript?.secrets ?? [] // the list of the session, which is kept current
+    const at = hideSecrets(`${page.method} ${page.path} (${claim})`, secrets)
     const detail = { claim, ...page }
     if (outcome.kind === 'judged') {
       if (open.delete(key))
-        recordSeamEvent(st, 'coding_prove.page_judged', `Judged after all: ${at}.`, detail)
+        recordSeamEvent(
+          st,
+          'coding_prove.page_judged',
+          hiddenText`Judged after all: ${at}.`,
+          detail,
+        )
       return
     }
     open.add(key)
-    const [got, fact] = gotOf(outcome.answer)
-    const message = `Not judged: ${at}. The host's read of the page as a visitor without an account ${got}.`
+    const [got, fact] = gotOf(outcome.answer, secrets)
+    const message = hiddenText`Not judged: ${at}. The host's read of the page as a visitor without an account ${got}.`
     recordSeamEvent(st, 'coding_prove.page_not_judged', message, { ...detail, ...fact })
   }
 }

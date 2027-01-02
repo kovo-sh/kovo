@@ -42,6 +42,7 @@ import {
   type ProviderTestSeams,
 } from '../../runtime/llm/provider-core-options.ts'
 import type { WorkerBackend } from '../../runtime/sandbox/worker-backend.ts'
+import { hiddenText, hideSecrets, type RunEventWriter } from '../../core/redact/hidden-text.ts'
 import type { Assignment, Run, Store } from '../../store.ts'
 import { recordWireExchange } from '../../verify/exchange-recorder.ts'
 import { createFindingSink, type FindingSink } from '../../verify/finding-sink.ts'
@@ -134,7 +135,7 @@ function tripAuthOf(env: NodeJS.ProcessEnv): TripAuth {
 }
 
 /** The run's contract scope: every trip persists as a `contract.violation` event, and an aborting one writes its trip line. */
-function createRunContracts(storage: Store, rawRunId: string): ContractScope {
+function createRunContracts(storage: RunEventWriter, rawRunId: string): ContractScope {
   const runId = parseRunId(rawRunId)
   if (runId === null) throw new Error(`composeRun: malformed run id (${rawRunId.length} chars)`)
   return createContractScope({
@@ -142,9 +143,14 @@ function createRunContracts(storage: Store, rawRunId: string): ContractScope {
     runId,
     auth: tripAuthOf(runtimeConfigEnv()),
     persist: ({ id, severity, kind, facts }) =>
-      void storage.event(runId, 'contract.violation', `Runtime contract ${id} tripped.`, {
-        ...{ id, severity, kind, facts },
-      }),
+      void storage.event(
+        runId,
+        'contract.violation',
+        hiddenText`Runtime contract ${hideSecrets(id, [])} tripped.`,
+        {
+          ...{ id, severity, kind, facts },
+        },
+      ),
     writeTripLine: line => void process.stderr.write(`${line}\n`),
   })
 }

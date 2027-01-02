@@ -4,6 +4,7 @@
  */
 import type { Tool } from '@earendil-works/pi-ai'
 import type { HostRuntime } from '../core/fx/host-runtime.ts'
+import { hiddenText, hideSecrets, type RunEventWriter } from '../core/redact/hidden-text.ts'
 import type { ProviderCallPurpose } from '../provider-runtime-policy.ts'
 import type { NamedSecret } from '../redact.ts'
 import type { ResolvedModelProfile } from '../runtime/llm/model-settings.ts'
@@ -107,7 +108,7 @@ const TRACE_COUNTER_EVENT = 'v9.turn.trace_counter'
  * truncation (rare; carries the clipped field) and every power-of-two milestone of other counters (log-bounded volume).
  */
 export function bumpTraceCounter(
-  deps: Pick<V9TurnDriverDeps, 'storage' | 'run' | 'metrics'>,
+  deps: Pick<V9TurnDriverDeps, 'run' | 'metrics'> & { readonly storage: RunEventWriter },
   key: string,
   detail: Readonly<Record<string, unknown>> = {},
 ): void {
@@ -115,7 +116,7 @@ export function bumpTraceCounter(
   const count = (counters[key] = (counters[key] ?? 0) + 1)
   if (key !== ASSISTANT_OUTPUT_TRUNCATED_COUNTER && (count & (count - 1)) !== 0) return
   try {
-    const message = `Option 7 v9 live-trace counter ${key} reached ${count}.`
+    const message = hiddenText`Option 7 v9 live-trace counter ${hideSecrets(key, [])} reached ${count}.`
     deps.storage.event(deps.run.id, TRACE_COUNTER_EVENT, message, {
       key,
       count,

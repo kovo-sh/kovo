@@ -8,14 +8,15 @@
 import type { HostRuntime } from '../core/fx/host-runtime.ts'
 import { defaultRuntimeEnv } from '../core/fx/runtime-env.ts'
 import { planPeakLoadRetry } from '../runtime/llm/model-pool.ts'
+import { hiddenText, hideSecrets, type RunEventWriter } from '../core/redact/hidden-text.ts'
 import { redact, type NamedSecret } from '../redact.ts'
 import type { ProviderFailureError } from '../runtime/llm/provider-core-errors.ts'
-import type { Run, Store } from '../store.ts'
+import type { Run } from '../store.ts'
 import type { StallCreditedRunTimeHorizon } from './coding-swarm/seam-contracts.ts'
 import type { Option7TurnRequest } from './engine-contracts.ts'
 
 export interface PeakLoadRetryInput {
-  readonly storage: Store
+  readonly storage: RunEventWriter
   readonly runtime: HostRuntime
   readonly run: Run
   readonly signal: AbortSignal
@@ -68,11 +69,13 @@ export async function awaitPeakLoadRetry(input: PeakLoadRetryInput): Promise<num
     random: defaultRuntimeEnv().random,
   })
   if (waitMs === null || waitMs >= input.horizon.remainingMs()) return null
+  const profile = hideSecrets(profileId, [])
+  const asset = hideSecrets(req.asset.assetId, [])
   try {
     input.storage.event(
       input.run.id,
       'v9.option7.provider_peak_load_retry',
-      `Option 7 v9 retrying ${profileId} once in ${waitMs}ms on ${req.asset.assetId} turn ${req.turn}.`,
+      hiddenText`Option 7 v9 retrying ${profile} once in ${waitMs}ms on ${asset} turn ${req.turn}.`,
       {
         assetId: req.asset.assetId,
         turn: req.turn,

@@ -3,6 +3,7 @@
  * Extracted from `in-process-execution-seam.ts`; the seam is the sole production caller.
  */
 import { isLoopbackLiteral } from '../core/ports/floor-and-load.ts'
+import { type FixedOrHidden, hiddenText, hideSecrets } from '../core/redact/hidden-text.ts'
 import type { RunComposeDeps } from './compose/compose-run.ts'
 
 export type CanaryListenerHost = RunComposeDeps['canaryBroker']
@@ -18,8 +19,19 @@ const stoppingCanaryListeners = new WeakMap<CanaryListenerHost, Promise<void>>()
 /** A `local-lab` cell's loopback-callback diagnostic sink: the run event log + the seam counter. */
 export interface CanaryOriginDiagnostics {
   readonly bump: (name: string) => void
-  readonly event: (kind: string, message: string, detail: Record<string, unknown>) => void
+  readonly event: <const M extends string>(
+    kind: string,
+    message: FixedOrHidden<M>,
+    detail: Record<string, unknown>,
+  ) => void
 }
+
+const UNREACHABLE_LOOPBACK =
+  'a target in its own container or network namespace resolves loopback to itself and can never reach this collector.'
+const BIND_HOST = 'KOVO_CANARY_HOST (bind address, e.g. the docker0 bridge IP or 0.0.0.0)'
+const ADVERTISE_HOST =
+  'KOVO_CANARY_ADVERTISE_HOST (host minted into callback URLs, e.g. host.docker.internal)'
+const SET_CANARY_HOST = hiddenText`Set ${BIND_HOST} with ${ADVERTISE_HOST}, or KOVO_CANARY_PUBLIC_URL, before the run starts.`
 
 /**
  * Diagnose a loopback OOB callback origin: `127.0.0.1`/`localhost` callbacks only reach a target sharing the host's
@@ -34,12 +46,10 @@ function diagnoseLoopbackCanaryOrigin(
   const callback = new URL(info.effectiveBaseUrl)
   if (!isLoopbackLiteral(callback.hostname)) return
   diag.bump('seam.in_process.canary_loopback_callback_origin')
+  const origin = hideSecrets(callback.origin, [])
   diag.event(
     'canary.loopback_callback_origin',
-    `local-lab OOB callbacks advertise loopback origin ${callback.origin}: a target in its own container or ` +
-      'network namespace resolves loopback to itself and can never reach this collector. Set KOVO_CANARY_HOST ' +
-      '(bind address, e.g. the docker0 bridge IP or 0.0.0.0) with KOVO_CANARY_ADVERTISE_HOST (host minted into ' +
-      'callback URLs, e.g. host.docker.internal), or KOVO_CANARY_PUBLIC_URL, before the run starts.',
+    hiddenText`local-lab OOB callbacks advertise loopback origin ${origin}: ${UNREACHABLE_LOOPBACK} ${SET_CANARY_HOST}`,
     {
       callbackOrigin: callback.origin,
       bindHost: info.host,

@@ -31,6 +31,7 @@ import {
   scaleRunWorkerConcurrency,
   settledValuesOrThrow,
 } from '../src/server/orchestration/startup-parallel.ts'
+import { shownRunError } from '../src/server/orchestration/run-secrets.ts'
 import { projectReposDir } from '../src/server/remediation/github-repo-sync.ts'
 import { syncLinkedReposAtScanStart, type ScanStartRepoSyncOutcome } from '../src/server/remediation/scan-start-repo-sync.ts'
 import { RUN_WORKER_CONCURRENCY_HARD_CEILINGS, STARTUP_CONCURRENCY_DEFAULTS } from '../src/server/run-safety-budgets.ts'
@@ -213,6 +214,7 @@ test('scan-start repo sync: 15 linked repos sync with bounded parallelism, linke
   let peak = 0
   const started = Date.now()
   const outcome = await syncLinkedReposAtScanStart(store, { id: run.id, projectId: project.id }, {
+    shownError: (error, max) => shownRunError(store, store.run(run.id), error, max),
     env: {},
     hasCredential: () => true,
     concurrency: 5,
@@ -242,6 +244,7 @@ test('scan-start repo sync: abort mid-fan-out still throws (never pins a partial
   linkFakeRepos(dir, project.id, 6)
   const controller = new AbortController()
   await assert.rejects(syncLinkedReposAtScanStart(store, { id: run.id, projectId: project.id }, {
+    shownError: (error, max) => shownRunError(store, store.run(run.id), error, max),
     env: {},
     hasCredential: () => true,
     concurrency: 2,
@@ -274,6 +277,7 @@ test('scan-start repo sync: cached HEAD pin ignores an inherited GIT_DIR (hook /
   execFileSync('git', ['-C', outerDir, 'checkout', '-q', '-b', 'outer-branch'])
   using _env = withEnv({ GIT_DIR: join(outerDir, '.git'), GIT_WORK_TREE: outerDir })
   const outcome = await syncLinkedReposAtScanStart(store, { id: run.id, projectId: project.id }, {
+    shownError: (error, max) => shownRunError(store, store.run(run.id), error, max),
     env: {},
     hasCredential: () => true,
     resync: async () => { throw new Error('GitHub API GET failed (502)') },
@@ -371,7 +375,9 @@ test('startRunRefreshers: one failed persona still fails the run with that perso
 
 test('joinScanStartRepoSync consumes an in-flight prefetch; a failed/aborted prefetch is re-run', async t => {
   const { store } = tempStore(t, 'kovo-speedup-join-')
-  const run = { id: `run-${randomUUID()}`, projectId: 'p-none' }
+  const project = store.createProject(newProject.parse({ requestId: randomUUID(), name: 'Org', seeds: ['https://app.example.test'] }))
+  const { id } = store.createRun(newRun.parse({ requestId: randomUUID(), projectId: project.id, goal: 'Join QA' }))
+  const run = store.run(id)
   const sentinel: ScanStartRepoSyncOutcome = { status: 'synced', repos: [], warnings: [], elapsedMs: 1 }
   let spawns = 0
   const spawn = () => { spawns += 1; return sleep(20).then(() => sentinel) }

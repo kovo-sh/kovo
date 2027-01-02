@@ -20,6 +20,7 @@ import {
   parseVariantOperationKey,
   splitLeadOperationKey,
 } from '../../core/url/lead-operation-key.ts'
+import { hiddenText } from '../../core/redact/hidden-text.ts'
 import { redact } from '../../redact.ts'
 import {
   type BoardLeadHost,
@@ -172,7 +173,7 @@ export class SourceLeadEmitter {
       recordAcquittal: a =>
         o.rt.telemetry.recordEvent(
           LEAD_ACQUITTED_EVENT,
-          `Lead #${a.seq} acquitted on ${a.basis.kind} evidence`,
+          hiddenText`Lead #${a.seq} acquitted on ${a.basis.kind} evidence`,
           { ...redactedAcquittal(a) },
         ),
     }

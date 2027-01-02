@@ -9,6 +9,7 @@ import { operationLedgerForRun } from '../../boundary/ledger/operation-ledger.ts
 import type { Grant } from '../../boundary/transport/broker.ts'
 import type { OperationLedgerRow } from '../../core/discovery/operation-ledger-types.ts'
 import { bodyParamLocationOfMediaType } from '../../core/http/body-media-location.ts'
+import type { RunEventWriter } from '../../core/redact/hidden-text.ts'
 import type { PathReading } from '../../core/url/lead-operation-key.ts'
 import { normalizeRouteTemplate } from '../../core/url/route-template.ts'
 import { MULTIPLEXED_OP_ID_PROTOCOLS, splitOperationSuffix, withOperationSuffix } from '../../protocol/operation-key.ts'
@@ -17,7 +18,7 @@ import type { Phase0TruncationRecord, SurfaceDelta } from '../spi.ts'
 import { extractCodeRoutesDelta, repoRelativeCodeLocation } from './code-routes.ts'
 import { upsertSurfaceParam } from './phase0/surface-classifier.ts'
 
-type Phase0SurfaceStore = StorePart<'upsertEndpoint' | 'upsertEndpointParam' | 'event'>
+type Phase0SurfaceStore = StorePart<'upsertEndpoint' | 'upsertEndpointParam'> & RunEventWriter
 
 export interface Phase0SurfaceFinalizeInput {
   readonly runId: string

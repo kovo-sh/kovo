@@ -25,6 +25,16 @@ export const hiddenText = <const V extends readonly (string | number)[]>(
   ...values: { readonly [K in keyof V]: V[K] extends string ? FixedOrHidden<V[K]> : V[K] }
 ): HiddenText => String.raw({ raw: words }, ...values) as HiddenText
 
+/** Who writes run events: every message is fixed words or hidden text. A whole `Store` fits. */
+export interface RunEventWriter {
+  event<const M extends string>(
+    runId: string | null,
+    kind: string,
+    message: FixedOrHidden<M>,
+    detail?: Record<string, unknown>,
+  ): unknown
+}
+
 /** The first `max` characters. */
 export const clipHidden = (text: HiddenText, max: number): HiddenText =>
   text.slice(0, max) as HiddenText

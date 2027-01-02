@@ -16,6 +16,7 @@ import { eq } from 'drizzle-orm'
 import type { Finding } from '../src/domain.ts'
 import type { DeclarativeReplaySpec } from '../src/replay-spec.ts'
 import { type Grant } from '../src/server/boundary/transport/broker.ts'
+import type { NamedSecret } from '../src/server/redact.ts'
 import { PATCH_AUTHOR_BUDGETS } from '../src/server/core/budgets/run-safety-budgets-patch-author.ts'
 import '../src/server/remediation/patch-workflow.ts'
 import {
@@ -178,7 +179,11 @@ async function labTrial(
   return { lab, storage, lr, events, worker, sent }
 }
 
-async function trial(lr: PatchLabRetestContext, signal?: AbortSignal): Promise<Gate6State> {
+async function trial(
+  lr: PatchLabRetestContext,
+  signal?: AbortSignal,
+  secrets: readonly NamedSecret[] = [],
+): Promise<Gate6State> {
   const st = {
     finalStatus: 'proposed',
     callerCompatibility: 'unknown',
@@ -188,6 +193,7 @@ async function trial(lr: PatchLabRetestContext, signal?: AbortSignal): Promise<G
   const params = {
     runId: lr.runId,
     finding,
+    secrets,
     ...(signal ? { signal } : {}),
   } as unknown as PatchWorkflowParams
   const authorOutput = { diff: DIFF } as unknown as PatchAuthorOutput
@@ -345,4 +351,29 @@ test('a rollback whose files stay unreadable quarantines the lab', async t => {
   assert.equal(st.reasonCode, 'rollback_desync')
   assert.equal(lab.runner.getTarget(lr.runId), undefined)
   assert.equal(lab.isServing(), false)
+})
+
+test('a work tree that cannot be removed is told without the password its error quotes', async t => {
+  const { lab, storage, lr } = await labTrial(t)
+  // Made up, and of a shape no pattern names a secret. It stands in the path of the scratch folder.
+  const secret = { value: 'plum-orchard-17-west', placeholder: '[persona:member-a:secret]' }
+  const dir = mkdtempSync(join(tmpdir(), 'kovo-g6-fc-scratch-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  using _env = withEnv({ KOVO_TMPDIR: join(dir, secret.value) })
+  const isWorkTree = (path: string) => path.includes('kovo-patch-gate6-work-')
+  {
+    using _ = failFs('rmSync', 'EIO', isWorkTree)
+    await trial(lr, undefined, [secret])
+  }
+  assert.equal(lab.launched.length, 2, 'the trial ran and was rolled back')
+  const told = storage
+    .eventsAfter(lr.runId, 0, 10_000)
+    .filter(e => e.kind === 'lab.patch_trial_scratch_cleanup_failed')
+  assert.equal(told.length, 1)
+  const { message } = told[0]!
+  assert.equal(message.includes(secret.value), false, 'the password is readable')
+  assert.match(
+    message,
+    /^EIO: injected, rm '.*\/\[persona:member-a:secret\]\/kovo-patch-gate6-work-/,
+  )
 })

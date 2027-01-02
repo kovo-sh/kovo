@@ -10,6 +10,7 @@ import { join } from 'node:path'
 import type { Finding } from '../../domain.ts'
 import { assertNever } from '../../shared/run-status.ts'
 import { PATCH_AUTHOR_BUDGETS } from '../core/budgets/run-safety-budgets-patch-author.ts'
+import { hideSecrets } from '../core/redact/hidden-text.ts'
 import { applyUnifiedDiffToDirectory, type LabTargetHandle } from '../lab-runner.ts'
 import {
   copyTreeCow,
@@ -513,7 +514,9 @@ async function rollbackGate6Trial(trial: Gate6Trial): Promise<boolean> {
     try {
       rmSync(dir, { recursive: true, force: true })
     } catch (err) {
-      lr.storage?.event(lr.runId, 'lab.patch_trial_scratch_cleanup_failed', errorText(err), { dir })
+      // Kept current by the caller while the trial runs; a caller without accounts gives none.
+      const why = hideSecrets(errorText(err), trial.params.secrets ?? [])
+      lr.storage?.event(lr.runId, 'lab.patch_trial_scratch_cleanup_failed', why, { dir })
     }
   }
   return Boolean(rollbackError)

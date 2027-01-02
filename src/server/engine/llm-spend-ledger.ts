@@ -30,6 +30,7 @@ import type {
 import { OUTPUT_CEILING_LOWERED_EVENT, PRICE_LOOKUP_FAILED_EVENT } from '../core/ports/llm-spend.ts'
 import { err, ok, type Err } from '../core/fx/result.ts'
 import { assertNever } from '../../shared/run-status.ts'
+import { hiddenText, hideSecrets, type RunEventWriter } from '../core/redact/hidden-text.ts'
 import type { Store, StorePart } from '../store.ts'
 import { JudgingMoney, type JudgingAnswer, type JudgingPrices } from './judging-money.ts'
 
@@ -286,7 +287,7 @@ export function judgingAccount(storage: StorePart<'run'>, runId: string): Judgin
 
 /** The run's meter for one kind of caller; every meter of a run shares the run row and the calls under way. */
 export function runSpendMeter(
-  storage: StorePart<'recordLlmSpend' | 'reserveLlmSpend' | 'run' | 'event'>,
+  storage: StorePart<'recordLlmSpend' | 'reserveLlmSpend' | 'run'> & RunEventWriter,
   runId: string,
   { part, turnsPerCall, onPersistFailure }: RunSpendMeterOptions,
 ): LlmSpendMeter {
@@ -334,11 +335,12 @@ export function runSpendMeter(
     const kind = JSON.stringify([isMain, purpose])
     if (holds.tracedCeilings.has(kind)) return
     holds.tracedCeilings.add(kind)
+    const call = hiddenText`a call that may use ${outputTokens}`
     try {
       storage.event(
         runId,
         OUTPUT_CEILING_LOWERED_EVENT,
-        `What is left of the budget pays for ${paidTokens} output tokens of a call that may use ${outputTokens}, so it asks for no more.`,
+        hiddenText`What is left of the budget pays for ${paidTokens} output tokens of ${call}, so it asks for no more.`,
         { purpose, part: isMain ? 'main' : 'judging', outputTokens, paidTokens },
       )
     } catch (err) {
@@ -428,11 +430,12 @@ export function runSpendMeter(
         const cause = JSON.stringify([model, why])
         if (holds.tracedLookups.has(cause)) return
         holds.tracedLookups.add(cause)
+        const unread = hiddenText`OpenRouter's prices for ${hideSecrets(model, [])} could not be read (${hideSecrets(why, [])})`
         try {
           storage.event(
             runId,
             PRICE_LOOKUP_FAILED_EVENT,
-            `OpenRouter's prices for ${model} could not be read (${why}). Until they can, calls go at the price of the model profile and no dearer.`,
+            hiddenText`${unread}. Until they can, calls go at the price of the model profile and no dearer.`,
             { model, why },
           )
         } catch (err) {

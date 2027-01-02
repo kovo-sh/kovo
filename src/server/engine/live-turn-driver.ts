@@ -11,6 +11,7 @@
  */
 import { normalizeContext } from '@earendil-works/pi-ai'
 import { overflowHalveWindow, providerOptionsFor, resolveProviderRuntimePolicy } from '../provider-runtime-policy.ts'
+import { hiddenText, hideSecrets } from '../core/redact/hidden-text.ts'
 import { redact } from '../redact.ts'
 import { recordProfileFailure, recordProfileSuccess, type ResolvedModelProfile } from '../runtime/llm/model-settings.ts'
 import { BudgetExceededError, classifyProviderFailure, ProviderFailureError } from '../runtime/llm/provider.ts'
@@ -116,6 +117,9 @@ interface CandidatePrefill {
   readonly rollingLatencyP99Ms: number | null
 }
 
+/** A turn as run events name it: the id of its asset and its number. */
+const turnName = ({ asset, turn }: Option7TurnRequest) => hiddenText`${hideSecrets(asset.assetId, [])} turn ${turn}`
+
 /** Provider-telemetry scenario of every v9 turn. */
 const V9_SCENARIO = 'v9-option7'
 
@@ -164,7 +168,8 @@ async function runCandidateAttempt(
       else lastPermitWaitMs.delete(sessionKey)
     }
     try {
-      deps.storage.event(deps.run.id, 'llm.permit_acquired', `${candidate.name} granted a permit after ${grant.permitWaitMs}ms.`, {
+      const message = hiddenText`${hideSecrets(candidate.name, [])} granted a permit after ${grant.permitWaitMs}ms.`
+      deps.storage.event(deps.run.id, 'llm.permit_acquired', message, {
         // The store redacts `sessionId`: the asset and branch name the conversation in the persisted row.
         assetId: req.asset.assetId, branchId: req.branchId, turn: req.turn, profileId: candidate.id, ...grant, sessionId: sessionKey,
       })
@@ -208,7 +213,9 @@ async function runCandidateAttempt(
     onReasoningAdaptation: ({ event, model, protocol, from, ...change }) => {
       const to = 'to' in change ? change.to : 'none'
       try {
-        const message = `${candidate.name} refused reasoning effort ${from ?? 'unset'}; the turn was re-sent with ${to}.`
+        const name = hideSecrets(candidate.name, [])
+        const efforts = [hideSecrets(from ?? 'unset', []), hideSecrets(to, [])] as const
+        const message = hiddenText`${name} refused reasoning effort ${efforts[0]}; the turn was re-sent with ${efforts[1]}.`
         deps.storage.event(deps.run.id, `llm.${event}`, message, {
           provider: candidate.name, profileId: candidate.id, model, protocol, from, ...change, to,
         })
@@ -366,7 +373,9 @@ export function createV9TurnDriver(input: V9TurnDriverDeps): Option7TurnDriver {
     if (lastAllCoolingEventMs !== null && now - lastAllCoolingEventMs < 30_000) return
     lastAllCoolingEventMs = now
     try {
-      deps.storage.event(deps.run.id, 'v9.option7.provider_cooldown_all_open', `Option 7 v9: every provider profile is cooling down; routing ${req.asset.assetId} turn ${req.turn} to the earliest-expiring profile.`, {
+      const routed = hiddenText`routing ${turnName(req)} to the earliest-expiring profile`
+      const message = hiddenText`Option 7 v9: every provider profile is cooling down; ${routed}.`
+      deps.storage.event(deps.run.id, 'v9.option7.provider_cooldown_all_open', message, {
         assetId: req.asset.assetId, turn: req.turn, profileIds: [...profileIds],
         cooldownRemainingMs: profileIds.map(id => circuitRouter.cooldownRemainingMs(id)),
       })
@@ -383,7 +392,9 @@ export function createV9TurnDriver(input: V9TurnDriverDeps): Option7TurnDriver {
     deps.metrics.kvPrefix = kvPrefix.telemetry()
     if (out.firstDrift) {
       try {
-        deps.storage.event(deps.run.id, 'v9.kv_prefix.drift_absorbed', `Option 7 v9 kept the messages[0..1] prefix frozen on ${req.asset.assetId} turn ${req.turn}; host prefix rewrites moved to a tail delta.`, {
+        const kept = hiddenText`kept the messages[0..1] prefix frozen on ${turnName(req)}`
+        const message = hiddenText`Option 7 v9 ${kept}; host prefix rewrites moved to a tail delta.`
+        deps.storage.event(deps.run.id, 'v9.kv_prefix.drift_absorbed', message, {
           assetId: req.asset.assetId, branchId: req.branchId, turn: req.turn, driftedIndexes: [...out.driftedIndexes], ...deps.metrics.kvPrefix,
         })
       } catch { /* telemetry is additive */ }
@@ -403,7 +414,8 @@ export function createV9TurnDriver(input: V9TurnDriverDeps): Option7TurnDriver {
     if (credit && credit.creditedMs > 0) {
       tally.bump(PROVIDER_STALL_CREDIT_COUNTER, credit.creditedMs)
       try {
-        const message = `Option 7 v9 credited ${credit.creditedMs}ms of discarded ${candidate.name} (${kind}) wait to the deadline.`
+        const name = hideSecrets(candidate.name, [])
+        const message = hiddenText`Option 7 v9 credited ${credit.creditedMs}ms of discarded ${name} (${kind}) wait to the deadline.`
         deps.storage.event(deps.run.id, 'v9.option7.provider_stall_credit', message, {
           assetId: req.asset.assetId, turn: req.turn, profileId: candidate.id, failureKind: kind, ...credit,
         })
@@ -472,7 +484,8 @@ export function createV9TurnDriver(input: V9TurnDriverDeps): Option7TurnDriver {
         const skipped = remaining.filter(c => !next.includes(c))
         if (skipped.length > 0) {
           try {
-            deps.storage.event(deps.run.id, 'v9.option7.provider_cooldown_skip', `Option 7 v9 skipped ${skipped.length} cooling profile(s) on ${req.asset.assetId} turn ${req.turn}.`, {
+            const message = hiddenText`Option 7 v9 skipped ${skipped.length} cooling profile(s) on ${turnName(req)}.`
+            deps.storage.event(deps.run.id, 'v9.option7.provider_cooldown_skip', message, {
               assetId: req.asset.assetId, turn: req.turn, skippedProfileIds: skipped.map(c => c.id),
               cooldownRemainingMs: skipped.map(c => circuitRouter.cooldownRemainingMs(c.id)), allCooling: rerouted.allOpenFallback,
             })
@@ -634,7 +647,10 @@ export function createV9TurnDriver(input: V9TurnDriverDeps): Option7TurnDriver {
       }
       if (nextCandidate) {
         try {
-          deps.storage.event(deps.run.id, 'v9.option7.provider_failover', `Option 7 v9 failover on ${req.asset.assetId} turn ${req.turn}: ${candidate.name} (${kind}) -> ${nextCandidate.name}.`, {
+          const from = hideSecrets(candidate.name, [])
+          const to = hideSecrets(nextCandidate.name, [])
+          const message = hiddenText`Option 7 v9 failover on ${turnName(req)}: ${from} (${kind}) -> ${to}.`
+          deps.storage.event(deps.run.id, 'v9.option7.provider_failover', message, {
             assetId: req.asset.assetId, turn: req.turn, fromProfileId: candidate.id, fromProfileName: candidate.name,
             toProfileId: nextCandidate.id, toProfileName: nextCandidate.name, failureKind: kind,
             attemptElapsedMs: outcome.elapsedMs, reason: cleanMsg,
@@ -655,7 +671,8 @@ export function createV9TurnDriver(input: V9TurnDriverDeps): Option7TurnDriver {
     if (!oneShotPlanner && overflowWindows.length > 0 && overflowWindows.length === failureSummaries.length) {
       const contextWindow = Math.min(...overflowWindows)
       try {
-        deps.storage.event(deps.run.id, 'v9.option7.context_overflow', `Option 7 v9 prompt overflowed every profile window tried on ${req.asset.assetId} turn ${req.turn}.`, {
+        const message = hiddenText`Option 7 v9 prompt overflowed every profile window tried on ${turnName(req)}.`
+        deps.storage.event(deps.run.id, 'v9.option7.context_overflow', message, {
           assetId: req.asset.assetId, branchId: req.branchId, turn: req.turn, promptTokens, contextWindow,
           recoveryWindow: overflowHalveWindow(contextWindow),
         })

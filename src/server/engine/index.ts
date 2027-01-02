@@ -12,6 +12,7 @@ import type { RequestBroker } from '../boundary/transport/broker.ts'
 import type { HostRuntime } from '../core/fx/host-runtime.ts'
 import type { CanonicalOrigin } from '../core/ports/floor-and-load.ts'
 import type { KovoConcurrencyTopology, RuntimeSourceLead } from '../core/ports/kovo-scan-runtime.ts'
+import type { RunEventWriter } from '../core/redact/hidden-text.ts'
 import type { ExternalReportIntake } from '../discovery/external-report-intake.ts'
 import type { HostFactLog } from '../host-fact-log.ts'
 import type { PersistedProveArtifact } from '../verify/coding-prove/prove-artifact.ts'
@@ -41,13 +42,7 @@ export interface V9Option7RunRef {
   readonly id: string
 }
 
-export interface V9Option7StorageSeam {
-  event(
-    runId: string | null,
-    kind: string,
-    message: string,
-    detail?: Record<string, unknown>,
-  ): unknown
+export interface V9Option7StorageSeam extends RunEventWriter {
   run(runId: string): {
     id: string
     approvedPersonaIds: readonly string[]

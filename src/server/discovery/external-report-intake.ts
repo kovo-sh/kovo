@@ -24,6 +24,7 @@ import {
 } from 'node:fs'
 import { extname, isAbsolute, join } from 'node:path'
 import { HOST_MARKER_RE } from '../../domain/seed-recipe.ts'
+import { hiddenText, hideSecrets, type RunEventWriter } from '../core/redact/hidden-text.ts'
 import { SHARED_FILE_MODE } from '../core/scratch/shared-plane-files.ts'
 import type { StorePart } from '../store.ts'
 
@@ -132,16 +133,17 @@ export function inspectExternalReport(
 
 /** Durably stamp the run's report provenance (`scoredBenchmarkEligible: false`) as a run event. */
 export function stampExternalReportIntake(
-  storage: StorePart<'event'>,
+  storage: RunEventWriter,
   runId: string,
   intake: ExternalReportIntake,
 ): void {
+  const at = hiddenText`/kovo-shared/${hideSecrets(intake.sharedDoc, [])}`
+  const focus = intake.focusReport ? ' (focus-report micro-run)' : ''
+  const unscored = 'this run is not benchmark-eligible.'
   storage.event(
     runId,
     EXTERNAL_REPORT_INTAKE_EVENT,
-    `External report intake (${intake.bytes} bytes) at /kovo-shared/${intake.sharedDoc}: unverified hypotheses` +
-      `${intake.focusReport ? ' (focus-report micro-run)' : ''}; ` +
-      'this run is not benchmark-eligible.',
+    hiddenText`External report intake (${intake.bytes} bytes) at ${at}: unverified hypotheses${focus}; ${unscored}`,
     { ...intake, sha256: intake.sha256 },
   )
 }

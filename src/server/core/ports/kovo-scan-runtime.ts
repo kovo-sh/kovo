@@ -6,6 +6,7 @@
  * path to `confirmed: true` — engines report counts from proven receipts, never self-assert a verdict.
  */
 import type { RunSurfaceLedger } from '../coverage/run-surface-ledger.ts'
+import type { FixedOrHidden } from '../redact/hidden-text.ts'
 import type { HostRuntime } from '../fx/host-runtime.ts'
 import type { MainPartMoney } from './llm-spend.ts'
 import type { RuntimeConcreteGet } from './runtime-concrete-get.ts'
@@ -157,7 +158,11 @@ export interface KovoScanRuntime {
   readonly telemetry: {
     recordCounter(name: string, delta?: number): void
     /** Append one structured run event (`kovo.sqlite` `events` row) the host persists durably. */
-    recordEvent(kind: string, message: string, detail: Readonly<Record<string, unknown>>): void
+    recordEvent<const M extends string>(
+      kind: string,
+      message: FixedOrHidden<M>,
+      detail: Readonly<Record<string, unknown>>,
+    ): void
     spendUsd(): number
     /** What the run's one money meter lets the main part still spend. */
     mainPartMoney(): MainPartMoney

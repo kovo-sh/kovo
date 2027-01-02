@@ -36,6 +36,7 @@ import { cvssV31Severity } from '../../../shared/cvss-v31.ts'
 import { isUnauthenticatedPersonaId } from '../../core/ports/kernel-host-ports.ts'
 import { isGate6CertifiedPatch, type Gate6AdvisoryExportResult } from '../../execution.ts'
 import { exportablePatchDiff, zdrAltersPatchCode } from '../../remediation/patch-code-redaction.ts'
+import { hiddenText, hideSecrets } from '../../core/redact/hidden-text.ts'
 import type { PatchProposal, Store } from '../../store.ts'
 import {
   blindedText,
@@ -611,7 +612,7 @@ export function exportAdvisoryBundle(input: ExportAdvisoryBundleInput): Gate6Adv
     storage.event(
       runId,
       'advisory.bundle.blocked',
-      `Advisory bundle ${bundleId} was not written: the leak gate found private run data in it.`,
+      hiddenText`Advisory bundle ${hideSecrets(bundleId, [])} was not written: the leak gate found private run data in it.`,
       { bundleId, violations: gate.violations },
     )
     return gate
@@ -622,7 +623,7 @@ export function exportAdvisoryBundle(input: ExportAdvisoryBundleInput): Gate6Adv
   storage.event(
     runId,
     ADVISORY_BUNDLE_EXPORTED_EVENT,
-    `Advisory bundle ${bundleId} exported locally for human review (not submitted).`,
+    hiddenText`Advisory bundle ${hideSecrets(bundleId, [])} exported locally for human review (not submitted).`,
     summary,
   )
   return { status: 'exported', bundleId, bundleDir }

@@ -18,6 +18,7 @@
  * `/repos` `rg` / `ast-grep`), never to a pre-LLM crawler.
  */
 import { assertNever } from '../../../shared/run-status.ts'
+import { type FixedOrHidden, hiddenText, hideSecrets, type RunEventWriter } from '../../core/redact/hidden-text.ts'
 import type { MountPrefixEvidence } from '../../core/url/mount-prefix.ts'
 import { resolvePrepassRequestCeiling } from '../../run-safety-budgets.ts'
 import { finalizePhase0DiscoverySurface } from './index.ts'
@@ -56,10 +57,11 @@ interface Phase0Counts {
   readonly paramsDiscovered: number
 }
 
-function emitStage(params: Phase0ReconParams, stage: 'static_ast' | 'host_fingerprint', label: string, counts: Phase0Counts, extra: {
-  origin?: string
-  hostsDone: number
-}): void {
+function emitStage<const M extends string>(
+  params: { readonly storage: RunEventWriter; readonly runId: string },
+  stage: 'static_ast' | 'host_fingerprint', label: FixedOrHidden<M>, counts: Phase0Counts,
+  extra: { origin?: string; hostsDone: number },
+): void {
   params.storage.event(params.runId, 'phase0.stage', label, {
     stage, label, ...(extra.origin ? { origin: extra.origin } : {}), hostsDone: extra.hostsDone, hostsTotal: counts.origins,
     endpointsDiscovered: counts.endpointsDiscovered, paramsDiscovered: counts.paramsDiscovered, requestsUsed: counts.requestsUsed,
@@ -135,11 +137,12 @@ export async function runPhase0Recon(params: Phase0ReconParams): Promise<Phase0R
         default: assertNever(reachability, 'Phase0OriginReachability.kind')
       }
     }
-    emitStage(params, 'host_fingerprint', `Probed origin liveness for ${origin}.`, counts(), { origin, hostsDone })
+    const probed = hiddenText`Probed origin liveness for ${hideSecrets(origin, [])}.`
+    emitStage(params, 'host_fingerprint', probed, counts(), { origin, hostsDone })
   }, { shouldStop: () => signal.aborted })
   for (const origin of origins) if (!observedPathsByOrigin.has(origin)) await recordUnstartedProbe(timeline, origin)
   if (ledger.truncations.length > 0) {
-    const label = `Phase-0 hit ${ledger.truncations.length} finite ceiling(s).`
+    const label = hiddenText`Phase-0 hit ${ledger.truncations.length} finite ceiling(s).`
     storage.event(runId, 'phase0.truncation', label, { truncations: ledger.truncations })
   }
   storage.event(runId, 'phase0.discovery', 'Phase-0 discovery counts.', {

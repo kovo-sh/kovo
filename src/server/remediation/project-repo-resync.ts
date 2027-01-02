@@ -7,6 +7,7 @@
  * Discover & sync RPC (`app/rpc/github.ts`) clones as one batch and shares `replaceRepoDerivedSpecs`.
  */
 import { assertNever } from '../../shared/run-status.ts'
+import { hiddenText, hideSecrets, type RunEventWriter } from '../core/redact/hidden-text.ts'
 import type { StorePart } from '../store.ts'
 import { isErr, ok, type Result } from '../core/fx/result.ts'
 import { projectReposDir } from './github-repo-sync.ts'
@@ -14,7 +15,7 @@ import { cloneGithubRepo } from './github-repo-sync-clone.ts'
 import type { RepoRestoreFailed } from './github-repo-sync-types.ts'
 import type { GithubSyncOptions, SyncedGithubRepo } from './github-repo-sync.ts'
 
-export type ProjectRepoResyncStore = StorePart<'directory' | 'event' | 'project' | 'projectsRepo' | 'upsertProjectSpecRaw'>
+export type ProjectRepoResyncStore = StorePart<'directory' | 'project' | 'projectsRepo' | 'upsertProjectSpecRaw'> & RunEventWriter
 
 export interface ProjectRepoResyncOptions extends GithubSyncOptions {
   signal?: AbortSignal
@@ -105,7 +106,7 @@ export async function resyncProjectRepo(
   const { specsImported, staleSpecsRemoved, keptSpecWarnings } = specsUnchanged
     ? { specsImported: 0, staleSpecsRemoved: 0, keptSpecWarnings: [] }
     : replaceRepoDerivedSpecs(db, projectId, repo)
-  db.event(null, 'repo.resynced', `Re-synced repository ${repo.fullName}.`, {
+  db.event(null, 'repo.resynced', hiddenText`Re-synced repository ${hideSecrets(repo.fullName, [])}.`, {
     projectId,
     repoSlug: repo.fullName,
     commitSha: repo.commitSha,

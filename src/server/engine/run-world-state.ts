@@ -13,6 +13,7 @@
  * kept losslessly); `composeRun` binds it onto `RunGraph.capturedWireVault` via `resolveRunCapturedWireVault`.
  */
 import { STORED_EXCHANGE_BACKFILL_BUDGET } from '../core/budgets/run-safety-budgets-workload.ts'
+import { type FixedOrHidden, hiddenText, type RunEventWriter } from '../core/redact/hidden-text.ts'
 import type { NamedSecret } from '../redact.ts'
 import type { Store } from '../store.ts'
 import type { CapturedWireVault } from './captured-wire-vault.ts'
@@ -20,14 +21,14 @@ import { BackfillBodyHydration } from './exchange-body-hydration.ts'
 import { getRunWireCatalog, registerRunWireCatalog, unregisterRunWireCatalog, WireTemplateCatalog } from './wire-template-catalog.ts'
 
 /** Store surface the WorldState backfill reads (and reports truncation through, when it carries a run-event sink). */
-export type WorldStateStore = Pick<Store, 'searchExchanges' | 'readBlobBytes'> & Partial<Pick<Store, 'event'>>
+export type WorldStateStore = Pick<Store, 'searchExchanges' | 'readBlobBytes'> & Partial<RunEventWriter>
 type StoredExchangeRow = ReturnType<Store['searchExchanges']>[number]
 
 const errorText = (err: unknown): string => (err instanceof Error ? err.message : String(err))
 
 /** Secret-free structured run event (counts only); a closed store is logged, never thrown into seam build. */
-function emitWorldStateEvent(
-  storage: WorldStateStore, runId: string, kind: string, message: string, detail: Record<string, unknown>,
+function emitWorldStateEvent<const M extends string>(
+  storage: WorldStateStore, runId: string, kind: string, message: FixedOrHidden<M>, detail: Record<string, unknown>,
 ): void {
   try { storage.event?.(runId, kind, message, detail) } catch (err) {
     console.warn(`[v9-worldstate] run ${runId}: ${kind} event dropped: ${errorText(err)}`)
@@ -63,7 +64,7 @@ function readStoredExchangeBackfill(
   }
   if (saturatedScopes > 0 || rows.length >= maxRows) {
     emitWorldStateEvent(storage, runId, 'v9.worldstate.backfill_truncated',
-      `Stored-exchange backfill kept ${rows.length} row(s); ${saturatedScopes} store page(s) saturated.`,
+      hiddenText`Stored-exchange backfill kept ${rows.length} row(s); ${saturatedScopes} store page(s) saturated.`,
       { rows: rows.length, maxRows, storePageRows, saturatedScopes, pagesRead })
   }
   // Pages are newest first: reverse, then a stable sort keeps same-instant rows in that oldest-first order.
@@ -148,7 +149,7 @@ export function adoptV9RunWorldState(input: {
   const existing = getRunWireCatalog(input.runId)
   const catalog = existing && !existing.disposed ? existing : openV9RunWorldState(input.runId)
   catalog.onTruncated(stats => emitWorldStateEvent(input.storage, input.runId, 'v9.worldstate.catalog_truncated',
-    `Wire catalog reached ${stats.maxExemplars} exemplars over ${stats.observedOps} observed op(s).`, { ...stats }))
+    hiddenText`Wire catalog reached ${stats.maxExemplars} exemplars over ${stats.observedOps} observed op(s).`, { ...stats }))
   hydrateWireCatalogFromStoredExchanges(catalog, input.storage, input.runId, input.approvedOrigins, input.secrets)
   return catalog
 }

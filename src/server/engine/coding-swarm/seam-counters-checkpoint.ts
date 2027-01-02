@@ -9,6 +9,7 @@
  * The interval timer is unref'd and cleared by `dispose()` (idempotent); after dispose nothing is emitted. A failed
  * event write is never swallowed silently: it is counted on the run's counters (`telemetry.counters_checkpoint_failed`).
  */
+import { hiddenText, type HiddenText } from '../../core/redact/hidden-text.ts'
 import type { HostRuntime, HostTimer } from '../../core/fx/host-runtime.ts'
 import { STOP_GATE_TRIPPED_COUNTER_PREFIX } from './types.ts'
 
@@ -33,7 +34,7 @@ export interface CountersCheckpointInput {
   readonly intervalMs: number
   readonly counters: Map<string, number>
   readonly refusals: ReadonlyMap<string, number>
-  readonly emit: (message: string, detail: CountersCheckpointDetail) => void
+  readonly emit: (message: HiddenText, detail: CountersCheckpointDetail) => void
 }
 
 export interface CountersCheckpoint {
@@ -66,7 +67,7 @@ export function createCountersCheckpoint(input: CountersCheckpointInput): Counte
       brokerRefusals: sorted(input.refusals),
     }
     try {
-      input.emit(`Run counters checkpoint #${seq} (${trigger}).`, detail)
+      input.emit(hiddenText`Run counters checkpoint #${seq} (${trigger}).`, detail)
     } catch {
       // Surfaced on the run's own counters (reported by the next checkpoint and the terminal event).
       const n = input.counters.get(COUNTERS_CHECKPOINT_FAILED_COUNTER) ?? 0
