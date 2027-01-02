@@ -17,8 +17,8 @@
     },
     {
       "id": "wake-coord-backlog-drainer",
-      "script": "scripts/wake-coord-backlog-drainer.mts",
-      "args": [],
+      "script": "/usr/bin/touch",
+      "args": ["@STATE_DIR@/drainer-wake.stamp"],
       "match": {},
       "cooldownSec": 60
     },
@@ -147,25 +147,20 @@
         "",
         "[Service]",
         "Type=simple",
+        "Restart=always",
+        "RestartSec=5min",
         "KillMode=process",
         "Slice=kovo-ops.slice",
         "Nice=15",
         "OOMPolicy=kill",
         "WorkingDirectory=@REPO_DIR@",
         "Environment=PATH=%h/.local/share/mise/shims:%h/.local/bin:/usr/local/bin:/usr/bin:/bin",
-        "ExecStart=/usr/bin/env node @REPO_DIR@/scripts/coord-backlog-drainer.mts --daemon"
-      ],
-      "timer": [
-        "[Unit]",
-        "Description=Kovo Guardian coordinator backlog drainer supervisor timer",
-        "",
-        "[Timer]",
-        "OnActiveSec=1min",
-        "OnUnitInactiveSec=5min",
+        "ExecStart=/usr/bin/env node @REPO_DIR@/scripts/coord-backlog-drainer.mts --daemon",
         "",
         "[Install]",
-        "WantedBy=timers.target"
-      ]
+        "WantedBy=default.target"
+      ],
+      "timer": null
     },
     {
       "name": "kovo-c103-recall-fuzzer",

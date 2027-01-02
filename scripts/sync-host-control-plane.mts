@@ -5,16 +5,20 @@
  *
  *   - `landingSubscribers` -> `<state>/main-landing-hooks.json` (scripts/lib/main-landing-bus.mts). A managed
  *     subscriber is enabled only while its target script exists in `--repo-dir` (a rollout never writes a broken
- *     hook); a missing one is written `enabled: false`. Operator-added subscribers (ids the manifest does not manage)
+ *     hook); a missing one is written `enabled: false`. `script` is a repo script (run with `node`) or an absolute
+ *     system executable such as `/usr/bin/touch` (run directly, checked on this host). Operator-added subscribers (ids the manifest does not manage)
  *     are preserved verbatim. An unreadable hooks file is never clobbered: the run refuses. Atomic tmp + rename, 0600.
  *   - `guardianUnits` -> `<systemd-dir>/<name>.{service,timer}`. The manifest's unit list IS the Guardian allowlist:
  *     only those exact file names are ever read, written or passed to `systemctl --user` (never a list / glob / any
  *     other unit, e.g. kovo-cloud). A unit whose script is missing is skipped. Only units whose rendered content
  *     changed (or whose activation is still pending from a failed run) get `daemon-reload` + `enable --now <name>.timer`.
+ *     A unit with `"timer": null` is a standing daemon: systemd keeps its service running (`Type=simple`,
+ *     `Restart=always`), `enable --now` targets `<name>.service`, and a `<name>.timer` left by an older manifest is
+ *     disabled and removed.
  *   - Stale ExecStart overrides: a `<systemd-dir>/<name>.service.d/*.conf` drop-in of a managed unit that sets
  *     `ExecStart=` silently replaces the manifest's command line (e.g. a legacy `cap.conf` pinning the drainer to
  *     `--max-wip 2` after C89 removed the code cap). The manifest owns ExecStart, so such a drop-in is drift: it is
- *     removed, and the unit gets `daemon-reload` + `enable --now <name>.timer` + `try-restart <name>.service` (the
+ *     removed, and the unit gets `daemon-reload` + `enable --now` (as above) + `try-restart <name>.service` (the
  *     running daemon drops the stale command line). Other drop-ins (Environment=, limits, ...) are kept verbatim.
  *
  *   - cgroup firewall: `opsSlice` -> `<systemd-dir>/<name>.slice`, the one CPU / memory / zero-swap ceiling every
@@ -25,7 +29,7 @@
  *     `daemon-reload` only (cgroup attributes re-apply on reload); a protected unit is never restarted.
  *
  * Templates use `@REPO_DIR@` (rendered as `%h/<path>` under the home dir in units, absolute in hooks) and systemd's
- * `%h`; the manifest never holds a host home path. A failed activation is kept in
+ * `%h`; subscriber args also take `@STATE_DIR@` (this run's `--state-dir`, absolute). The manifest never holds a host home path. A failed activation is kept in
  * `<state>/host-control-plane-pending.json` and retried on the next run, so a content-unchanged rerun cannot skip it.
  *
  *   node scripts/sync-host-control-plane.mts [--dry-run] [--check] [--json] [--repo-dir <path>]
@@ -34,7 +38,7 @@
  * `--repo-dir` defaults to the primary checkout of this script's tree (never an ephemeral worktree). `--check` plans
  * only and exits 1 on drift. Exit: 0 in sync / applied, 1 drift (--check) / refused / apply failure, 2 usage / manifest.
  */
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { accessSync, constants, existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { isDeepStrictEqual, parseArgs } from 'node:util'
@@ -47,17 +51,21 @@ import { parseMainLandingSubscriber, type MainLandingMatch } from './lib/main-la
 const HOST_CONTROL_PLANE_SCHEMA = 'kovo.host-control-plane/v1'
 const MANIFEST_REL = 'scripts/host-control-plane.json'
 const REPO_DIR_TOKEN = '@REPO_DIR@'
+const STATE_DIR_TOKEN = '@STATE_DIR@'
 const UNIT_NAME_RE = /^kovo-[a-z0-9]+(?:-[a-z0-9]+)*$/
 const SLICE_NAME_RE = /^kovo-[a-z0-9]+(?:-[a-z0-9]+)*\.slice$/
 const PROTECTED_UNIT_RE = /^kovo-[a-z0-9]+(?:-[a-z0-9]+)*\.service$/
 const DROP_IN_RE = /^[0-9]{2}-[a-z0-9]+(?:-[a-z0-9]+)*\.conf$/
 const SCRIPT_RE = /^scripts\/[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*\.(?:mts|mjs|ts)$/
+/** An absolute executable in a system bin directory (never a home, tmp or `..` path). */
+const SYSTEM_EXECUTABLE_RE = /^\/(?:usr\/(?:local\/)?)?s?bin\/[A-Za-z0-9_][A-Za-z0-9._+-]*$/
 const USAGE =
   'usage: node scripts/sync-host-control-plane.mts [--dry-run] [--check] [--json] [--repo-dir <path>]\n' +
   '                                                [--state-dir <path>] [--systemd-dir <path>]\n'
 
 export interface ManagedSubscriber {
   readonly id: string
+  /** Repo-relative script run with `node`, or an absolute system executable run directly. */
   readonly script: string
   readonly args: readonly string[]
   readonly match: MainLandingMatch
@@ -68,7 +76,8 @@ export interface GuardianUnit {
   readonly name: string
   readonly script: string
   readonly service: readonly string[]
-  readonly timer: readonly string[]
+  /** null: a standing daemon that systemd keeps running, with no `.timer` file. */
+  readonly timer: readonly string[] | null
 }
 
 /** The cgroup slice every guardian service runs in: one combined CPU / memory / zero-swap ceiling. */
@@ -114,18 +123,27 @@ function decodeScript(v: unknown, at: string): string {
   return v
 }
 
+const isSystemExecutable = (script: string): boolean => SYSTEM_EXECUTABLE_RE.test(script)
+
+/** argv of a subscriber: a system executable runs directly, a repo script through `node` from `repoDir`. */
+const subscriberCommand = (script: string, args: readonly string[], repoDir: string) =>
+  isSystemExecutable(script) ? [script, ...args] : ['node', join(repoDir, script), ...args]
+
 function decodeSubscriber(v: unknown, i: number): ManagedSubscriber {
   const at = `landingSubscribers[${i}]`
   if (!isRecord(v)) throw new TypeError(`${at}: not an object`)
   closedKeys(v, ['id', 'script', 'args', 'match', 'cooldownSec'], at)
-  const script = decodeScript(v.script, at)
+  const script =
+    typeof v.script === 'string' && isSystemExecutable(v.script)
+      ? v.script
+      : decodeScript(v.script, at)
   if (!isStringList(v.args)) throw new TypeError(`${at}: args must be an array of strings`)
   // The bus's own closed-schema decoder is the single subscriber schema.
   const bus = parseMainLandingSubscriber({
     id: v.id,
     enabled: true,
     match: v.match,
-    command: ['node', script, ...v.args],
+    command: subscriberCommand(script, v.args, REPO_DIR_TOKEN),
     cooldownSec: v.cooldownSec,
   })
   if (bus.kind === 'invalid') throw new TypeError(`${at}: ${bus.detail}`)
@@ -188,8 +206,9 @@ function decodeUnit(v: unknown, i: number, opsSlice: string): GuardianUnit {
   if (typeof v.name !== 'string' || !UNIT_NAME_RE.test(v.name))
     throw new TypeError(`${at}: name must match ${UNIT_NAME_RE.source}`)
   const script = decodeScript(v.script, at)
-  if (!isStringList(v.service) || !isStringList(v.timer))
-    throw new TypeError(`${v.name}: service and timer must be arrays of lines`)
+  const { timer } = v
+  if (!isStringList(v.service) || !(timer === null || isStringList(timer)))
+    throw new TypeError(`${v.name}: service must be an array of lines, timer one or null`)
   const entry = `${REPO_DIR_TOKEN}/${script}`
   if (!v.service.some(l => l.startsWith('ExecStart=') && l.split(' ').includes(entry)))
     throw new TypeError(`${v.name}: service ExecStart must run ${entry}`)
@@ -201,12 +220,23 @@ function decodeUnit(v: unknown, i: number, opsSlice: string): GuardianUnit {
     throw new TypeError(`${v.name}: service must set one positive Nice=`)
   if (directive(v.service, 'OOMPolicy').join('\n') !== 'kill')
     throw new TypeError(`${v.name}: service must set OOMPolicy=kill exactly once`)
+  // Without a timer nothing else starts the service: systemd must start it at login and bring it back.
+  if (timer === null)
+    for (const [key, want] of [
+      ['Type', 'simple'],
+      ['Restart', 'always'],
+      ['WantedBy', 'default.target'],
+    ] as const)
+      if (directive(v.service, key).join('\n') !== want)
+        throw new TypeError(
+          `${v.name}: a service without a timer must set ${key}=${want} exactly once`,
+        )
   // A timer may only ever start its own service: `Unit=` pointing anywhere else would activate a foreign unit.
-  for (const line of v.timer) {
+  for (const line of timer ?? []) {
     if (line.startsWith('Unit=') && line !== `Unit=${v.name}.service`)
       throw new TypeError(`${v.name}: timer ${line} names a unit outside the allowlist`)
   }
-  return { name: v.name, script, service: v.service, timer: v.timer }
+  return { name: v.name, script, service: v.service, timer }
 }
 
 /** Closed-schema decode of the manifest; duplicate ids / unit names are refused. */
@@ -284,8 +314,9 @@ export interface UnitDropIn {
 export interface HostControlPlaneState {
   readonly repoDir: string
   readonly homeDir: string
+  readonly stateDir: string
   readonly hooks: HooksFileState
-  /** Repo-relative scripts that exist as files under repoDir. */
+  /** Manifest scripts found: repo-relative ones as files under repoDir, system executables as executable files. */
   readonly scriptsPresent: ReadonlySet<string>
   /** Observed unit files, keyed by unit name; every key must be on the allowlist. */
   readonly units: ReadonlyMap<string, UnitFiles>
@@ -309,6 +340,12 @@ export interface UnitFileWrite {
   readonly content: string
 }
 
+/** A unit to `enable --now`, through its timer, or its service when it is a standing daemon. */
+export interface UnitActivation {
+  readonly name: string
+  readonly enable: `${string}.timer` | `${string}.service`
+}
+
 export type HostControlPlanePlan =
   | { readonly kind: 'refused'; readonly reasons: readonly string[] }
   | {
@@ -320,8 +357,10 @@ export type HostControlPlanePlan =
       readonly preserved: readonly string[]
       readonly units: readonly UnitDecision[]
       readonly unitWrites: readonly UnitFileWrite[]
-      /** Units that get `daemon-reload` + `enable --now <name>.timer` (changed, or pending from a failed run). */
-      readonly activate: readonly string[]
+      /** Units that get `daemon-reload` + `enable --now <enable>` (changed, or pending from a failed run). */
+      readonly activate: readonly UnitActivation[]
+      /** Standing units whose old `<name>.timer` is still installed: `disable --now`, then the file is removed. */
+      readonly retireTimers: readonly string[]
       /** cgroup files (slice / protected drop-in) that changed or are pending: `daemon-reload` only, no restart. */
       readonly reloadOnly: readonly string[]
       /** `<name>.service.d/<file>` drop-ins overriding the manifest's ExecStart: removed before activation. */
@@ -392,8 +431,8 @@ export function planHostControlPlaneSync(
       id: s.id,
       enabled,
       match: s.match,
-      command: ['node', join(state.repoDir, s.script), ...s.args].map(a =>
-        a.replaceAll(REPO_DIR_TOKEN, state.repoDir),
+      command: subscriberCommand(s.script, s.args, state.repoDir).map(a =>
+        a.replaceAll(REPO_DIR_TOKEN, state.repoDir).replaceAll(STATE_DIR_TOKEN, state.stateDir),
       ),
       cwd: state.repoDir,
       cooldownSec: s.cooldownSec,
@@ -423,7 +462,8 @@ export function planHostControlPlaneSync(
   const repo = unitRepoDir(state.repoDir, state.homeDir)
   const units: UnitDecision[] = []
   const unitWrites: UnitFileWrite[] = []
-  const activate: string[] = []
+  const activate: UnitActivation[] = []
+  const retireTimers: string[] = []
   const dropInRemovals: string[] = []
   const restart: string[] = []
   for (const unit of manifest.guardianUnits) {
@@ -432,11 +472,13 @@ export function planHostControlPlaneSync(
       continue
     }
     const have = state.units.get(unit.name) ?? { service: null, timer: null }
-    const want = { service: renderLines(unit.service, repo), timer: renderLines(unit.timer, repo) }
+    const want = { service: renderLines(unit.service, repo), timer: unit.timer === null ? null : renderLines(unit.timer, repo) }
     let changed = false
     for (const file of ['service', 'timer'] as const) {
-      if (have[file] === want[file]) continue
-      unitWrites.push({ fileName: `${unit.name}.${file}`, content: want[file] })
+      const content = want[file]
+      if (have[file] === content) continue
+      if (content === null) retireTimers.push(unit.name)
+      else unitWrites.push({ fileName: `${unit.name}.${file}`, content })
       changed = true
     }
     const stale = (state.dropIns.get(unit.name) ?? []).filter(d => overridesExecStart(d.content))
@@ -445,7 +487,11 @@ export function planHostControlPlaneSync(
     const serviceChanged = have.service !== null && have.service !== want.service
     if (stale.length > 0 || serviceChanged || pendingRestarts.includes(unit.name))
       restart.push(unit.name)
-    if (changed || stale.length > 0 || pending.includes(unit.name)) activate.push(unit.name)
+    if (changed || stale.length > 0 || pending.includes(unit.name))
+      activate.push({
+        name: unit.name,
+        enable: unit.timer === null ? `${unit.name}.service` : `${unit.name}.timer`,
+      })
     const kind = stale.length > 0 ? 'stale_exec_override' : changed ? 'changed' : 'unchanged'
     units.push({ name: unit.name, kind })
   }
@@ -465,6 +511,7 @@ export function planHostControlPlaneSync(
     units,
     unitWrites,
     activate,
+    retireTimers,
     reloadOnly,
     dropInRemovals,
     restart,
@@ -517,18 +564,25 @@ function readDropIns(systemdDir: string, name: string): readonly UnitDropIn[] {
     .map(fileName => ({ fileName, content: readFileSync(join(dir, fileName), 'utf8') }))
 }
 
+function isPresent(repoDir: string, script: string): boolean {
+  const abs = resolve(repoDir, script)
+  if (!existsSync(abs) || !statSync(abs).isFile()) return false
+  if (!isSystemExecutable(script)) return true
+  try {
+    accessSync(abs, constants.X_OK)
+    return true
+  } catch {
+    return false // Not executable here: reported as `disabled_script_missing`.
+  }
+}
+
 /** Reads only the manifest's own paths: allowlisted unit files by exact name + their own drop-in dirs. */
 function readHostControlPlaneState(
   manifest: HostControlPlaneManifest,
   paths: HostPaths,
 ): HostControlPlaneState {
   const scripts = [...manifest.landingSubscribers, ...manifest.guardianUnits].map(e => e.script)
-  const scriptsPresent = new Set(
-    scripts.filter(s => {
-      const abs = join(paths.repoDir, s)
-      return existsSync(abs) && statSync(abs).isFile()
-    }),
-  )
+  const scriptsPresent = new Set(scripts.filter(s => isPresent(paths.repoDir, s)))
   const units = new Map<string, UnitFiles>(
     manifest.guardianUnits.map(u => [
       u.name,
@@ -549,6 +603,7 @@ function readHostControlPlaneState(
   return {
     repoDir: paths.repoDir,
     homeDir: homedir(),
+    stateDir: paths.stateDir,
     cgroupFiles,
     hooks: readHooks(join(paths.stateDir, HOOKS_FILE)),
     scriptsPresent,
@@ -588,7 +643,8 @@ function summary(p: Extract<HostControlPlanePlan, { kind: 'planned' }>) {
     preserved: p.preserved,
     units: p.units,
     unitWrites: p.unitWrites.map(w => w.fileName),
-    activate: p.activate,
+    activate: p.activate.map(u => u.name),
+    retireTimers: p.retireTimers,
     reloadOnly: p.reloadOnly,
     dropInRemovals: p.dropInRemovals,
     restart: p.restart,
@@ -682,6 +738,7 @@ function reconcile(
       .filter(s => s.kind !== 'enabled')
       .map(s => `  subscriber ${s.id}: ${s.kind}`),
     ...plan.units.filter(u => u.kind !== 'unchanged').map(u => `  unit ${u.name}: ${u.kind}`),
+    ...plan.retireTimers.map(name => `  timer ${name}.timer: remove (standing service)`),
     ...plan.dropInRemovals.map(
       rel => `  drop-in ${rel}: remove (overrides the manifest ExecStart)`,
     ),
