@@ -492,22 +492,23 @@ async function stageRepoCheckout(
 
   // 4. Stream `git ls-tree -r -t -l -z HEAD` to enforce uncompressed blob bytes, file/inode cap,
   //    and max directory depth BEFORE writing any working-tree file to disk.
-  const treeSummary: BoundedTreeSummary = commitSha !== null
-    ? await inspectGitTreeBeforeCheckout({
-        stagingDir,
-        fullName,
-        gitEnv,
-        secrets,
-        maxRepoDiskBytes,
-        maxProjectDiskBytes,
-        existingProjectBytes: existingOtherBytesPre,
-        baseGitBytes,
-        maxRepoFiles,
-        maxRepoDepth,
-        ...(signal !== undefined ? { signal } : {}),
-        timeoutMs: cloneTimeoutMs,
-      })
-    : { blobBytes: 0, fileCount: 0, inodeCount: 0, maxDepth: 0, blobs: [] }
+  const treeSummary: BoundedTreeSummary =
+    commitSha !== null
+      ? await inspectGitTreeBeforeCheckout({
+          stagingDir,
+          fullName,
+          gitEnv,
+          secrets,
+          maxRepoDiskBytes,
+          maxProjectDiskBytes,
+          existingProjectBytes: existingOtherBytesPre,
+          baseGitBytes,
+          maxRepoFiles,
+          maxRepoDepth,
+          ...(signal !== undefined ? { signal } : {}),
+          timeoutMs: cloneTimeoutMs,
+        })
+      : { blobBytes: 0, fileCount: 0, inodeCount: 0, maxDepth: 0, blobs: [] }
 
   ctx.options.onBeforeCheckout?.({
     stagingDir,

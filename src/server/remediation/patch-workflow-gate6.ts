@@ -272,7 +272,9 @@ function resolveGate6Baseline(trial: Gate6Trial): SynthesizedBaselineCaller | nu
   const { lr } = trial
   return patchWorkflowHost().synthesizeGate6BaselineCaller({
     ...(lr.baselineCaller !== undefined ? { explicitBaselineCaller: lr.baselineCaller } : {}),
-    ...(lr.baselineExpectStatus !== undefined ? { explicitExpectStatus: lr.baselineExpectStatus } : {}),
+    ...(lr.baselineExpectStatus !== undefined
+      ? { explicitExpectStatus: lr.baselineExpectStatus }
+      : {}),
     replaySpec: lr.replaySpec,
     grant: lr.grant,
   })

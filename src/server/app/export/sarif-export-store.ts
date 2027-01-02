@@ -16,7 +16,13 @@ import type {
   SarifPatchInput,
 } from './sarif-export-types.ts'
 
-const sarifCodeLocation = ({ repo, file, startLine, endLine, label }: CodeLocation): SarifCodeLocation => ({
+const sarifCodeLocation = ({
+  repo,
+  file,
+  startLine,
+  endLine,
+  label,
+}: CodeLocation): SarifCodeLocation => ({
   repo,
   file,
   startLine,
@@ -80,8 +86,7 @@ export function hydrateFindingsForSarif(
       supersededByFindingId: f.supersededByFindingId ?? row?.supersededByFindingId ?? null,
       counterevidence: f.counterevidence ?? row?.counterevidence ?? null,
       confidenceRationale: f.confidenceRationale ?? row?.confidenceRationale ?? null,
-      severityChangeConditions:
-        f.severityChangeConditions ?? row?.severityChangeConditions ?? null,
+      severityChangeConditions: f.severityChangeConditions ?? row?.severityChangeConditions ?? null,
       codeLocations: (f.codeLocations ?? row?.codeLocations)?.map(sarifCodeLocation) ?? null,
       method: specRow?.proofReceipt?.receipt?.target?.method ?? null,
       param: specRow?.proofReceipt?.receipt?.target?.param ?? null,

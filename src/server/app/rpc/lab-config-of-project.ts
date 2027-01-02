@@ -1,5 +1,8 @@
 /** The lab settings of a project as the lab runner takes them: a setting that is not set is left out. */
-import type { LabConfig as ProjectLabConfig, LabServiceConfig } from '../../../domain/project-inputs.ts'
+import type {
+  LabConfig as ProjectLabConfig,
+  LabServiceConfig,
+} from '../../../domain/project-inputs.ts'
 import type { LabConfig, LabServiceSpec } from '../../lab-runner.ts'
 
 function labServiceOfProject({

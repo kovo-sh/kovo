@@ -33,7 +33,9 @@ export function createReportEvidenceRegistry(ctx: ReportExportContext): ReportEv
     const key = 'ev:' + origin + ':' + id
     const existing = attachments.get(key)
     if (existing)
-      return sourceOnly && (existing.kind === null || !isReportSource(existing.kind)) ? undefined : existing
+      return sourceOnly && (existing.kind === null || !isReportSource(existing.kind))
+        ? undefined
+        : existing
     const originAllowed = approved.has(origin) || origin === STATIC_ANALYSIS_ORIGIN
     const record = (() => {
       if (!originAllowed || !evidenceId.safeParse(id).success) return

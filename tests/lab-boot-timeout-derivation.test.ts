@@ -115,8 +115,19 @@ test('every lab setting of a project reaches the lab runner, and one that is not
   }
   const set = {
     ...{ enabled: true, repo: 'acme/api', startCommand: 'node .', dockerfile: 'Dockerfile' },
-    ...{ dockerComposeFile: 'compose.yml', healthPath: '/health', internalPort: 8080, image: 'node:24' },
-    ...{ env: { MODE: 'a' }, buildTimeoutMs: 1_000, healthTimeoutMs: 2_000, memoryLimit: '2g', cpus: '1' },
+    ...{
+      dockerComposeFile: 'compose.yml',
+      healthPath: '/health',
+      internalPort: 8080,
+      image: 'node:24',
+    },
+    ...{
+      env: { MODE: 'a' },
+      buildTimeoutMs: 1_000,
+      healthTimeoutMs: 2_000,
+      memoryLimit: '2g',
+      cpus: '1',
+    },
     ...{ pidsLimit: 128, services: [service, { name: 'cache' }], seedRecipe: 'seed-recipe.json' },
     ...{ iastEnabled: false, iastRuntime: 'node' },
   }

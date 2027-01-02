@@ -55,8 +55,9 @@ const isSafeBaselinePath = (p: unknown): p is string => {
   return !path.split('/').some(seg => seg === '..' || seg === '.')
 }
 
-const requestKey = (r: Pick<ReplayStep['request'], 'method' | 'pathAndQuery' | 'persona'>): string =>
-  JSON.stringify([r.method.toUpperCase(), r.pathAndQuery, r.persona?.trim() ?? ''])
+const requestKey = (
+  r: Pick<ReplayStep['request'], 'method' | 'pathAndQuery' | 'persona'>,
+): string => JSON.stringify([r.method.toUpperCase(), r.pathAndQuery, r.persona?.trim() ?? ''])
 
 /**
  * Control-arm custody: a baseline candidate must never replay a request (method, path, persona) the spec
