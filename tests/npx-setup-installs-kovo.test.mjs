@@ -911,12 +911,18 @@ esac
       const server = await serverIn(t, home, NEWER)
       const cli = join(home, '.kovo', 'cli')
       writeFileSync(join(cli, 'package.json'), '{"name":"@kovo-sh/cli","ver')
-      if (ref !== null) writeFileSync(join(cli, 'install.json'), JSON.stringify({ ref, commit: COMMIT }))
+      if (ref !== null)
+        writeFileSync(join(cli, 'install.json'), JSON.stringify({ ref, commit: COMMIT }))
       const before = snapshot(cli)
       for (const args of [UPGRADE, SETUP]) {
-        const { status, data, remediation } = envelope(await npxAgain(t, home, RELEASE, args, server.env))
+        const { status, data, remediation } = envelope(
+          await npxAgain(t, home, RELEASE, args, server.env),
+        )
         assert.equal(status, 'error')
-        assert.match(data.message, /is damaged: its package\.json cannot be read\. Nothing was changed\./)
+        assert.match(
+          data.message,
+          /is damaged: its package\.json cannot be read\. Nothing was changed\./,
+        )
         assert.match(remediation[0].command, ref === null ? /install\.sh/ : /some-branch/)
       }
       assert.deepEqual([snapshot(cli), server.serverVersion()], [before, NEWER])
