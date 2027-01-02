@@ -11,6 +11,7 @@ import type { Finding } from '../../../domain.ts'
 import { findingSeverityOrder, findingStatusOrder } from '../../../report-summary.ts'
 import type { CvssV31Components } from '../../../shared/cvss-v31.ts'
 import { assertNever } from '../../../shared/run-status.ts'
+import { storedFindingIdOf, type StoredFindingId } from '../ids/finding-id.ts'
 import { chainFindingSubject } from './composite-chain-dedup-root-violation.ts'
 import {
   compositeChainRichnessScore,
@@ -20,12 +21,9 @@ import { DEFAULT_ORIGIN_POLICY, type OriginPolicy } from './origin-policy.ts'
 import { compareImpactDepth, rootViolationQuotientMatches } from './root-violation-edge.ts'
 
 type Brand<T extends string> = string & { readonly __brand: T }
-/** Canonical persisted `findings.id` a chain merge writes onto (minted only by `findingIdOf`). */
-export type FindingId = Brand<'FindingId'>
 /** One revision of a finding's assessment, keyed by the replay spec that produced it (minted only by `revisionIdOf`). */
 export type RevisionId = Brand<'RevisionId'>
 
-const findingIdOf = (finding: Pick<Finding, 'id'>): FindingId => finding.id as FindingId
 const revisionIdOf = (finding: Pick<Finding, 'replaySpecId'>): RevisionId | null =>
   finding.replaySpecId ? (finding.replaySpecId as RevisionId) : null
 
@@ -64,20 +62,20 @@ export type PromotionBasis = 'status_rank' | 'composite_richness' | 'root_violat
 export type FindingChainPromotion =
   | {
       readonly kind: 'unchanged'
-      readonly findingId: FindingId
+      readonly findingId: StoredFindingId
       readonly basis: PromotionBasis
       readonly snapshot: FindingAssessmentSnapshot
     }
   | {
       readonly kind: 'revised'
-      readonly findingId: FindingId
+      readonly findingId: StoredFindingId
       readonly revisionId: RevisionId | null
       readonly basis: 'status_rank' | 'composite_richness'
       readonly snapshot: FindingAssessmentSnapshot
     }
   | {
       readonly kind: 'superseded'
-      readonly findingId: FindingId
+      readonly findingId: StoredFindingId
       readonly revisionId: RevisionId | null
       readonly supersededRevisionId: RevisionId | null
       readonly basis: 'root_violation_impact'
@@ -154,7 +152,7 @@ export function resolveFindingChainPromotion(
   incoming: Finding,
   policy: OriginPolicy = DEFAULT_ORIGIN_POLICY,
 ): FindingChainPromotion {
-  const findingId = findingIdOf(existing)
+  const findingId = storedFindingIdOf(existing)
   if (existing.status !== 'confirmed' || incoming.status !== 'confirmed') {
     const existingRank = findingStatusOrder[existing.status]
     const incomingRank = findingStatusOrder[incoming.status]

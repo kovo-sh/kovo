@@ -4,6 +4,7 @@
  *   - true positive: a standing row exports on every surface; a board lead has no backing row to lose;
  *   - clean twin: a lead a later close retracted, or a Tier 1 finding superseded, takes its reviewed row with it.
  */
+import { storedFindingIdOf } from '../src/server/core/ids/finding-id.ts'
 import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
@@ -105,7 +106,7 @@ async function harness(t: TestContext) {
       runId,
       ORIGIN,
       `GET ${path}`,
-      findingId,
+      storedFindingIdOf({ id: findingId }),
       () => true,
     )
   /** The operations each user-facing surface shows, asserted equal across `leads.json`, the RPC and the counts. */
@@ -210,7 +211,7 @@ test('Tier 3: a row an older build reviewed from an unproved explore lead still 
     runId,
     ORIGIN,
     'GET /proved',
-    'finding-1',
+    storedFindingIdOf({ id: 'finding-1' }),
     () => true,
   )
   assert.equal(storage.reconcileRunLeads(runId, [inputOf('/kept')]).retracted, 1)

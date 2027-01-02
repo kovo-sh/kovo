@@ -163,7 +163,7 @@ async function sendArms(
 const anonArmOf = (
   { core, state, hop, decoded, onCounter }: Spine,
   mode: PreProbeAnonMode,
-): CausalArm => preProbeAnonArm(core, state, hop, decoded.operationKey, mode, onCounter)
+): readonly CausalArm[] => preProbeAnonArm(core, state, hop, decoded.operationKey, mode, onCounter)
 
 async function runTenancyWriteSpine(spine: Spine, mode: TenancyWriteMode): Promise<void> {
   const { core, state, hop, decoded, lanes, onCounter } = spine
@@ -181,7 +181,7 @@ async function runTenancyWriteSpine(spine: Spine, mode: TenancyWriteMode): Promi
     await sendArms(spine, set.beforeControls, lanes.round)
   }
   const anon = preProbeAnonModeOf(spine, mode, set)
-  if (anon !== null) await sendArms(spine, [anonArmOf(spine, anon)], lanes.hop)
+  if (anon !== null) await sendArms(spine, anonArmOf(spine, anon), lanes.hop)
   if (set !== null) await sendArms(spine, set.afterAnon, lanes.round)
 }
 
@@ -307,7 +307,7 @@ async function runRbacSpine(spine: Spine): Promise<void> {
   // `POST` whose round holds a disposable-twin privileged control (`prove-rbac-twin-arms.ts`).
   if (decoded.transport === 'next-action') return
   const anon = () => anonArmOf(spine, 'delete_anon_control')
-  const arms = isDelete ? [anon()] : rbacTwinProbeArms(state, hop, decoded, anon)
+  const arms = isDelete ? anon() : rbacTwinProbeArms(state, hop, decoded, anon)
   await sendArms(spine, arms, lanes.hop)
 }
 /** An owner object held by a typed custody premise: a `victimCanary` mint, an adopted-value binding or a grant seed. */

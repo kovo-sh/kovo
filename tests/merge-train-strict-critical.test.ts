@@ -235,7 +235,6 @@ describe('an overdue P0 fix leads the next head batch (P0-FIX-ORDER a)', () => {
     readonly nonKernel: boolean
     readonly p0s?: readonly string[]
     readonly priority?: string
-    readonly gateLane?: 'full' | 'scoped'
   }
 
   /** The real queue over a temp state dir, clock at NOW: `p0` files an open P0, `add` enqueues a branch. */
@@ -270,7 +269,6 @@ describe('an overdue P0 fix leads the next head batch (P0-FIX-ORDER a)', () => {
               nonKernel: f.nonKernel,
               claimedP0s: f.p0s ?? [],
               priority: f.priority ?? 'high',
-              gateLane: f.gateLane ?? null,
               ...(f.priority === 'critical' ? { criticalReason: 'merge-infra' } : {}),
               ...(mainSha ? { mainSha } : {}),
             },
@@ -298,41 +296,39 @@ describe('an overdue P0 fix leads the next head batch (P0-FIX-ORDER a)', () => {
   const REST: Facts = { nonKernel: true }
   const KERNEL: Facts = { nonKernel: false }
 
-  test('an overdue kernel fix beats the rest head, with riders of its own class; the claim line says so', t => {
+  test('an overdue kernel fix leads older branches of either kind; the claim line says so', t => {
     const f = train(t)
     f.p0(OPEN_ID, 61)
     f.add('agents/rest1', 1, 50, REST)
     f.add('agents/k-older', 2, 40, KERNEL)
     f.add('agents/k-fix', 3, 10, { ...KERNEL, p0s: [OPEN_ID] })
     const head = f.claim()
-    assert.deepEqual(head.branches, ['agents/k-fix', 'agents/k-older'])
+    assert.deepEqual(head.branches, ['agents/k-fix', 'agents/rest1', 'agents/k-older'])
     assert.deepEqual(
       head.claims.map(c => c.drumLead),
-      [true, false],
+      [true, false, false],
       'a red gate ejects the riders first',
     )
     assert.match(
       head.log,
-      new RegExp(`lead=overdue_p0 p0=${OPEN_ID} p0_age_min=61 lane=high n=2 \\(\\+1 high\\)`),
+      new RegExp(`lead=overdue_p0 p0=${OPEN_ID} p0_age_min=61 lane=high n=3 \\(\\+2 high\\)`),
     )
-    assert.deepEqual(f.claim().branches, ['agents/rest1'])
   })
 
-  test('a P0 at the target or younger leaves the usual order; an overdue one leads a stacked candidate too', t => {
+  test('a P0 at the target or younger leaves the usual order; an overdue one leads', t => {
     const f = train(t)
     f.p0(OPEN_ID, POST_MERGE_P0_RESOLVE_TARGET_MS / MIN)
     f.add('agents/rest1', 1, 50, REST)
     f.add('agents/k-fix', 3, 10, { ...KERNEL, p0s: [OPEN_ID] })
     const head = f.claim()
-    assert.deepEqual(head.branches, ['agents/rest1'])
+    assert.deepEqual(head.branches, ['agents/rest1', 'agents/k-fix'])
     assert.doesNotMatch(head.log, /overdue_p0/i)
 
     const s = train(t)
     s.p0(OPEN_ID, 61)
     s.add('agents/rest1', 1, 50, REST)
     s.add('agents/k-fix', 3, 10, { ...KERNEL, p0s: [OPEN_ID] })
-    const stacked = s.claim({ role: { kind: 'stacked', on: 'kernel' } })
-    assert.deepEqual(stacked.branches, ['agents/k-fix'])
+    assert.deepEqual(s.claim().branches, ['agents/k-fix', 'agents/rest1'])
   })
 
   test('a waiting critical ticket still goes first', t => {
@@ -345,20 +341,18 @@ describe('an overdue P0 fix leads the next head batch (P0-FIX-ORDER a)', () => {
     assert.doesNotMatch(head.log, /overdue_p0/i)
   })
 
-  test('overdue fixes of both classes: the oldest P0 sets the class and gate lane, the other class is next', t => {
+  test('overdue fixes of either kind lead one batch, oldest P0 first, then the usual order', t => {
     const f = train(t)
     f.p0('pmr-000000000090', 90)
     f.p0('pmr-000000000140', 140)
     f.p0('pmr-000000000120', 120)
-    f.add('agents/rest1', 1, 59, { ...REST, gateLane: 'full' })
-    f.add('agents/rest-scoped', 2, 58, { ...REST, gateLane: 'scoped' })
+    f.add('agents/rest1', 1, 59, REST)
+    f.add('agents/rest2', 2, 58, REST)
     f.add('agents/k-fix', 3, 40, { ...KERNEL, p0s: ['pmr-000000000120'] })
-    f.add('agents/r-fix90', 4, 30, { ...REST, p0s: ['pmr-000000000090'], gateLane: 'full' })
-    f.add('agents/r-fix140', 5, 20, { ...REST, p0s: ['pmr-000000000140'], gateLane: 'full' })
-    // Oldest P0 first, then the usual order; the scoped ticket never splits the lead's FULL batch.
-    assert.deepEqual(f.claim().branches, ['agents/r-fix140', 'agents/r-fix90', 'agents/rest1'])
-    assert.deepEqual(f.claim().branches, ['agents/k-fix'])
-    assert.deepEqual(f.claim().branches, ['agents/rest-scoped'])
+    f.add('agents/r-fix90', 4, 30, { ...REST, p0s: ['pmr-000000000090'] })
+    f.add('agents/r-fix140', 5, 20, { ...REST, p0s: ['pmr-000000000140'] })
+    const fixes = ['agents/r-fix140', 'agents/k-fix', 'agents/r-fix90']
+    assert.deepEqual(f.claim().branches, [...fixes, 'agents/rest1', 'agents/rest2'])
   })
 
   test('a head that failed its gate loses the lead until its sha changes', t => {
@@ -367,21 +361,21 @@ describe('an overdue P0 fix leads the next head batch (P0-FIX-ORDER a)', () => {
     f.p0(OPEN_ID, 100)
     f.add('agents/k-fix', 1, 50, fix)
     f.settle(f.claim().claims, 'GATE_FAILED')
-    // Main moved: the same head re-arms as before, but the rest head leads again.
+    // Main moved: the same head re-arms as before, but the oldest ticket leads again.
     assert.equal(f.add('agents/k-fix', 1, 30, fix, 'd'.repeat(40)).enqueued, true)
-    f.add('agents/rest1', 2, 20, REST)
-    const again = f.claim()
+    f.add('agents/rest1', 2, 35, REST)
+    const again = f.claim({ max: 1 })
     assert.deepEqual(again.branches, ['agents/rest1'])
     f.settle(again.claims, 'MERGED')
     // The same commit under another branch name is the same failed head; a new head leads again.
     f.add('agents/k-renamed', 1, 15, fix)
-    f.add('agents/rest2', 3, 14, REST)
-    const renamed = f.claim()
+    f.add('agents/rest2', 3, 16, REST)
+    const renamed = f.claim({ max: 1 })
     assert.deepEqual(renamed.branches, ['agents/rest2'])
     f.settle(renamed.claims, 'MERGED')
     f.add('agents/k-renamed', 4, 12, fix)
     f.add('agents/rest3', 5, 13, REST)
-    assert.deepEqual(f.claim().branches, ['agents/k-renamed'])
+    assert.deepEqual(f.claim({ max: 1 }).branches, ['agents/k-renamed'])
   })
 
   test('a batch put back without a verdict of its own keeps the lead', t => {
@@ -389,8 +383,11 @@ describe('an overdue P0 fix leads the next head batch (P0-FIX-ORDER a)', () => {
     f.p0(OPEN_ID, 100)
     f.add('agents/rest1', 2, 55, REST)
     f.add('agents/k-fix', 1, 50, { ...KERNEL, p0s: [OPEN_ID] })
-    f.settle(f.claim().claims, 'BASE_MOVED')
-    assert.deepEqual(f.claim().branches, ['agents/k-fix'])
+    const led = ['agents/k-fix', 'agents/rest1']
+    const first = f.claim()
+    assert.deepEqual(first.branches, led)
+    f.settle(first.claims, 'BASE_MOVED')
+    assert.deepEqual(f.claim().branches, led)
   })
 
   test('a deferred or closed P0 never leads', t => {
@@ -403,20 +400,20 @@ describe('an overdue P0 fix leads the next head batch (P0-FIX-ORDER a)', () => {
       { kind: 'close', id: closed, by: 'b'.repeat(40), verdict: { kind: 'fix' }, ts },
       { kind: 'p0_deferred', id: deferred, ticket: 'T-1', reason: 'r', ts },
     ])
-    f.add('agents/rest1', 1, 10, REST)
+    f.add('agents/rest1', 1, 55, REST)
     f.add('agents/k-fix', 2, 50, { ...KERNEL, p0s: [closed, deferred] })
-    assert.deepEqual(f.claim().branches, ['agents/rest1'])
+    assert.deepEqual(f.claim().branches, ['agents/rest1', 'agents/k-fix'])
   })
 
   test('an unreadable ledger keeps the usual order with one log line', t => {
     const f = train(t)
     f.p0(OPEN_ID, 100)
-    f.add('agents/rest1', 1, 10, REST)
+    f.add('agents/rest1', 1, 55, REST)
     f.add('agents/k-fix', 2, 50, { ...KERNEL, p0s: [OPEN_ID] })
     rmSync(ledger.ledgerPath(f.dir))
     mkdirSync(ledger.ledgerPath(f.dir)) // reading it throws EISDIR
     const head = f.claim()
-    assert.deepEqual(head.branches, ['agents/rest1'])
+    assert.deepEqual(head.branches, ['agents/rest1', 'agents/k-fix'])
     assert.equal(head.log.match(/OVERDUE_P0_UNREADABLE /g)?.length, 1)
   })
 
@@ -427,8 +424,12 @@ describe('an overdue P0 fix leads the next head batch (P0-FIX-ORDER a)', () => {
     f.add('agents/k2', 2, 40, KERNEL)
     assert.equal(f.fits(), true)
     f.add('agents/rest1', 3, 30, REST)
-    assert.equal(f.fits(), false, 'the overdue kernel batch leaves the rest ticket behind')
-    assert.deepEqual(f.claim().branches, ['agents/k-fix', 'agents/k2'])
+    assert.equal(f.fits(), true, 'kernel and other tickets share one batch')
+    for (let i = 4; i <= 9; i++) f.add(`agents/late${i}`, i, 20 - i, REST)
+    assert.equal(f.fits(), false, 'nine tickets, a batch takes eight')
+    const head = f.claim().branches
+    assert.deepEqual(head.slice(0, 3), ['agents/k-fix', 'agents/k2', 'agents/rest1'])
+    assert.equal(head.length, 8)
     assert.equal(f.fits(), true)
   })
 })

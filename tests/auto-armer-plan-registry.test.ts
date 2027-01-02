@@ -142,8 +142,9 @@ test('RBAC twin broker sends the twin disposal read, then the anon control', () 
     ...{ origin, method: 'POST', path: resolvedUrl.pathname, query: {}, headers: {} },
     body: undefined,
   })
-  const anon = () =>
-    ({ code: 'delete_anon_control', placement: 'pre_probe', persona: 'anonymous' }) as never
+  const anon = () => [
+    { code: 'delete_anon_control', placement: 'pre_probe', persona: 'anonymous' } as never,
+  ]
   const live = rbacTwinProbeArms(state, { method: 'POST', resolvedUrl }, decoded, anon)
   assert.deepEqual(
     live.map(a => a.code),

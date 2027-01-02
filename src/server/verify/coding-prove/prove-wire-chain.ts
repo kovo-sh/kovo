@@ -67,7 +67,7 @@ import {
   type ChainHandoff,
   type WireChain,
 } from './prove-chain-types.ts'
-import { replayRequestOf, type HandleSwap } from './prove-control-replay.ts'
+import { type HandleSwap, replayFailureError, swappedRequestOf } from './prove-control-replay.ts'
 import { personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
 import {
   dispatchPreparedExchange,
@@ -381,10 +381,11 @@ async function askAsVisitor(
 ): Promise<string | null> {
   const sent = real.map(([was]) => was)
   const asVisitor = { ...terminal, rawRequestHeaders: visitorHeadersOf(core, terminal, sent) }
-  const request = { ...replayRequestOf(asVisitor, valueSwaps(real)), role: CHAIN_VISITOR_ROLE }
-  const visitor = await withHostSendFailure(async () =>
-    unwrapOrThrow(await sendAnonControl(core, state, request, 'absent'), noAnswerError),
-  )
+  const visitor = await withHostSendFailure(async () => {
+    const swapped = unwrapOrThrow(swappedRequestOf(asVisitor, valueSwaps(real)), replayFailureError)
+    const request = { ...swapped, role: CHAIN_VISITOR_ROLE }
+    return unwrapOrThrow(await sendAnonControl(core, state, request, 'absent'), noAnswerError)
+  })
   if (visitor.kind === 'failed') return visitor.code
   return isSettledStatus(visitor.value.status) ? null : `HTTP ${visitor.value.status}`
 }
@@ -398,13 +399,16 @@ async function ablateHandoffs(
   const producers = new Set(handoffs.map(h => h.producer))
   if (producers.size + 1 > MAX_CHAIN_HOPS)
     return { kind: 'refused', code: 'chain_hop_ceiling', detail: `${producers.size} producers` }
+  // A body that cannot carry the swap is not sent: `withHostSendFailure` refuses the chain.
+  const swapped = (of: RecordedProveExchange, swaps: readonly HandleSwap[]) =>
+    unwrapOrThrow(swappedRequestOf(of, valueSwaps(swaps)), replayFailureError)
   const ask = async (
     of: RecordedProveExchange,
     swaps: readonly HandleSwap[],
     role: string,
     pins: Partial<PreparedExchange> = {},
   ): Promise<RecordedProveExchange> => {
-    const request = { ...replayRequestOf(of, valueSwaps(swaps)), role }
+    const request = { ...swapped(of, swaps), role }
     const prepared = await prepareExchange(core, state, of.actorPersona, request, false)
     // A refused ask is the answer: it never signs the sender in again.
     return dispatchPreparedExchange(core, state, { ...prepared, disableAutoReauth: true, ...pins })
@@ -435,8 +439,8 @@ async function ablateHandoffs(
     const decoy = synthesizeChainDecoy(now.value)
     return decoy === null ? [] : [[was, decoy]]
   })
-  const swapped = replayRequestOf(terminal, valueSwaps(decoys))
-  const spelled = JSON.stringify([swapped.url, swapped.headers, swapped.body])
+  const { url, headers, body } = swapped(terminal, decoys)
+  const spelled = JSON.stringify([url, headers, body])
   const isLeft = live.some(
     ({ was }) => spelled.includes(was) || spelled.includes(encodeURIComponent(was)),
   )

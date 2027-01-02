@@ -5,6 +5,7 @@
  * The last test drives the real run session: sink -> ledger -> store -> `startPostLoopReview`, over a run that left board
  * posts alone: nothing is argued, and no reviewer is bound.
  */
+import { storedFindingIdOf } from '../src/server/core/ids/finding-id.ts'
 import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
@@ -171,7 +172,7 @@ test('a live run that left board posts alone skips the review, whatever it settl
     runId,
     ORIGIN,
     'GET /api/files/:id',
-    ref.findingId,
+    storedFindingIdOf({ id: ref.findingId }),
     () => true,
   )
   // An earlier close corroborated this access-control lead (SYNTHETIC verdict).

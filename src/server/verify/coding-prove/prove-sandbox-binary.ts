@@ -17,6 +17,8 @@ import {
   SANDBOX_SUBTLE_MAX_INPUT_BYTES,
   SANDBOX_SUBTLE_MAX_PBKDF2_ITERATIONS,
 } from '../../run-safety-budgets.ts'
+import { flatMapResult, type Result, unwrapOrThrow } from '../../core/fx/result.ts'
+import type { BodyNotBuilt } from './prove-http-body.ts'
 import {
   archiveEntriesOf,
   buildTarArchive,
@@ -491,6 +493,13 @@ const REALM_BINARY = new Script(REALM_BINARY_SOURCE, {
   filename: 'kovo-sandbox-binary.js',
 })
 
+/** What `archive.zip` / `archive.tar` hand the script: the bytes, or a catchable `TypeError` with its reason code. */
+const archiveOrThrow = (built: Result<Buffer, BodyNotBuilt>): Buffer =>
+  unwrapOrThrow(built, ({ message, reasonCode }) =>
+    // The name is part of what a script (and a round's hint) reads.
+    Object.assign(new TypeError(message), { name: 'ProveHttpBodyError', reasonCode }),
+  )
+
 /**
  * Evaluate the binary globals in `sandbox` (after the realm toolkit) and return them for installation. The bridge
  * is the only host surface the realm classes reach; every value it returns crosses `membrane.toRealm`.
@@ -526,8 +535,12 @@ export function installProveBinaryRealm(
       REALM_BINARY_OF_SHIM.set(shim, { kind: 'form', entries: formEntriesSnapshotOf(entries) })
     }),
     subtle: realmSubtleBridge(guard),
-    zip: guard((entries: unknown) => buildZipArchive(archiveEntriesOf(entries, ZIP_LAYOUT))),
-    tar: guard((entries: unknown) => buildTarArchive(archiveEntriesOf(entries, TAR_LAYOUT))),
+    zip: guard((entries: unknown) =>
+      archiveOrThrow(flatMapResult(archiveEntriesOf(entries, ZIP_LAYOUT), buildZipArchive)),
+    ),
+    tar: guard((entries: unknown) =>
+      archiveOrThrow(flatMapResult(archiveEntriesOf(entries, TAR_LAYOUT), buildTarArchive)),
+    ),
   })
   return globals
 }

@@ -43,7 +43,8 @@ function dynamicCallee(c: ts.Expression): DynamicSite['callee'] | undefined {
   return ts.isMetaProperty(c.expression) ? 'import.meta.resolve' : undefined
 }
 
-function analyzeFile(folder: SpecifierFolder, file: string): FileEdges {
+/** `resolveUrlAndBarrelEdges` of one file, over the tree that `folder` reads. */
+export function analyzeFile(folder: SpecifierFolder, file: string): FileEdges {
   const sf = folder.source(file)
   if (!sf) throw new Error(`test-impact-url-barrel: cannot read ${file}`)
   const dynamicSites: DynamicSite[] = []

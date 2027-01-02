@@ -126,12 +126,13 @@ async function pipeline(
   headOk: boolean,
   waiting: readonly string[] = WAITING,
   phases: HeadPhases = UNTIL_STACKED,
+  facts: Readonly<Record<string, object>> = {},
 ) {
   const { dir, file, env } = queueOf(
     t,
     [
       { branch: 'agents/u', preEnqueue: UNVERIFIED },
-      ...waiting.map(branch => ({ branch, preEnqueue: VERIFIED })),
+      ...waiting.map(branch => ({ branch, preEnqueue: VERIFIED, ...facts[branch] })),
     ],
     { batchBand: { min: SIZE, max: SIZE } },
   )
@@ -226,9 +227,18 @@ test('(1) an unverified lead claims solo and a verified batch claims stacked on 
     r.logs.some(l => /^SPECULATIVE gate=2 on=tip-agents\/u tip=/.test(l)),
     r.logs.join('\n'),
   )
-  assert.ok(r.queueLines.some(l => /claimed agents\/v1@.* stacked_on=rest/.test(l)))
+  assert.ok(r.queueLines.some(l => /claimed agents\/v1@/.test(l)))
   assert.ok(!r.queueLines.some(l => l.includes('unverified_in_flight')), 'no whole-train hold')
   assert.deepEqual(r.heads, [['agents/u'], ['agents/v1', 'agents/v2', 'agents/v3'], ['agents/v4']])
+  for (const b of ['agents/u', ...WAITING]) assert.equal(entry(r.file, b).state, 'landed', b)
+})
+
+test('kernel and full-suite branches stack in one group with the others, oldest first', async t => {
+  const r = await pipeline(t, true, WAITING, UNTIL_STACKED, {
+    'agents/v2': { nonKernel: false, gateLane: 'full' },
+    'agents/v3': { gateLane: 'scoped' },
+  })
+  assert.deepEqual(r.specGates[0], ['agents/v1', 'agents/v2', 'agents/v3'])
   for (const b of ['agents/u', ...WAITING]) assert.equal(entry(r.file, b).state, 'landed', b)
 })
 
@@ -287,28 +297,33 @@ for (const waiting of [WAITING.slice(0, 1), WAITING.slice(0, SIZE)])
 
 const LATE = { branch: 'agents/late', preEnqueue: VERIFIED }
 
-for (const [what, late, gated] of [
-  ['one more than the batch takes', LATE, WAITING.slice(0, SIZE)],
-  // The candidate behind a non-kernel head is the kernel class (REST-BEFORE-KERNEL-HEAD).
-  [
-    'a kernel ticket, which no non-kernel batch takes,',
-    { ...LATE, nonKernel: false },
-    [LATE.branch],
-  ],
-] as const)
-  test(`${what} ends the wait: a batch gates beside the running head`, async t => {
-    const waiting = WAITING.slice(0, SIZE)
-    const r = await pipeline(t, true, waiting, {
-      gating: async s => {
-        await until(() => s.logs.includes(DEFERRED))
-        arrive(s.file, late)
-        await until(() => s.specGates.length > 0)
-      },
-      landing: async () => {},
-    })
-    assert.deepEqual(r.specGates[0], gated)
-    for (const b of [...waiting, LATE.branch]) assert.equal(entry(r.file, b).state, 'landed', b)
+test('one more than the batch takes ends the wait: a batch gates beside the running head', async t => {
+  const waiting = WAITING.slice(0, SIZE)
+  const r = await pipeline(t, true, waiting, {
+    gating: async s => {
+      await until(() => s.logs.includes(DEFERRED))
+      arrive(s.file, LATE)
+      await until(() => s.specGates.length > 0)
+    },
+    landing: async () => {},
   })
+  assert.deepEqual(r.specGates[0], waiting)
+  for (const b of [...waiting, LATE.branch]) assert.equal(entry(r.file, b).state, 'landed', b)
+})
+
+test('a kernel branch that still fits the next batch waits with the others and gates in it', async t => {
+  const waiting = WAITING.slice(0, SIZE - 1)
+  const r = await pipeline(t, true, waiting, {
+    gating: async s => {
+      await until(() => s.logs.includes(DEFERRED))
+      arrive(s.file, { ...LATE, nonKernel: false })
+      await delay(20)
+      assert.deepEqual(s.specGates, [])
+    },
+    landing: s => until(() => s.specGates.length > 0),
+  })
+  assert.deepEqual(r.specGates, [[...waiting, LATE.branch]])
+})
 
 test('a lone critical branch never waits: it gates beside the running head', async t => {
   const r = await pipeline(t, true, [], {

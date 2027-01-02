@@ -211,7 +211,7 @@ export async function sendChainOwnBaseline(
   const due = baselineDueOf(core, chain)
   if (due === null) return { kind: 'complete' }
   const { terminal, ownUrl } = due
-  const request = { ...replayRequestOf(terminal, []), role: CHAIN_OWN_BASELINE_ROLE }
+  const request = { ...replayRequestOf(terminal), role: CHAIN_OWN_BASELINE_ROLE }
   const sent = await withHostSendFailure(async () => {
     for (const url of [ownUrl, ownUrl, request.url]) {
       const prepared = await prepareExchange(

@@ -260,14 +260,15 @@ export function runReviewPass(
       ? deltaSessionAttempt(job.branch, before, reviewed, scope.eligibility)
       : null
   const gates = kernelGatesFailure(job, passDeps, delta && reviewerSessionJson(delta))
+  // First: a red gate may be about the commit that landed meanwhile.
+  if (head() !== reviewed) return failed('branch moved during the review gates')
+  // Whatever the gates say, a silent session fails here: a failed session (no rejection, nothing recorded, no escalation),
+  // which a retry reviews again. They can pass on an earlier review's trailer and pin.
+  if (unjudged) return failed(gates ? `${unjudged}; ${gates}` : unjudged)
   // Only the delta-chain range gate escalates.
   if (gates?.includes('--delta-session'))
     return { detail: gates, rejection: null, escalate: `delta chain gate red: ${gates}` }
   if (gates) return failed(gates)
-  if (head() !== reviewed) return failed('branch moved during the review gates')
-  // The gates also pass on an earlier review's trailer and pin, so a silent session fails here: a failed session (no
-  // rejection, nothing recorded), which a retry reviews again.
-  if (unjudged) return failed(unjudged)
   // Host custody: the landing gate's reviewer/worker split anchors on this range, never on commit trailers.
   recordReviewerSession(env, delta ?? { branch: job.branch, from: before, to: reviewed }, say)
   const range = `${before ?? '?'}..${reviewed}`

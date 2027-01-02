@@ -1305,46 +1305,32 @@ run_kernel_review() {
   return "$rc"
 }
 
-# Docker boundary fidelity lane (<8s, $0 LLM): a merged diff touching the host <-> worker-container boundary runs
+# Docker boundary fidelity lane (<8s, $0 LLM): a merged diff about the host <-> worker-container boundary suite runs
 # tests/docker-boundary-fidelity.test.ts from the merged tree against the real kovo-worker:v4 image (umask-0077
 # multi-UID /kovo-shared + /kovo-scratch, toolchain parity, abort orphan reaping, reviewer container reuse, Chromium
 # seccomp). A host without Docker (the merge train's) runs it on a pool node, on an image of the merged worker/ tree:
 # never a skip. A Docker host with no such image only logs a notice (CI docker-smoke runs the suite fail-closed).
 DOCKER_FIDELITY_TEST="tests/docker-boundary-fidelity.test.ts"
 DOCKER_FIDELITY_IMAGE="kovo-worker:v4"
-DOCKER_FIDELITY_PATHS_RE='^(Dockerfile[^/]*|docker-compose[^/]*\.yml|worker/.+|src/server/runtime/.+|(.+/)?chromium-seccomp\.json'
-DOCKER_FIDELITY_PATHS_RE+='|packages/cli/assets/docker-compose\.yml|src/server/discovery/repo-topology\.ts'
-DOCKER_FIDELITY_PATHS_RE+='|src/server/core/scratch/shared-plane-files\.ts|src/server/verify/coding-prove/prove-shared-plane\.ts'
-DOCKER_FIDELITY_PATHS_RE+='|src/server/orchestration/judged-attorney-(sandbox|shell)\.ts|src/server/engine/worker-shell-pool\.ts'
-DOCKER_FIDELITY_PATHS_RE+="|src/server/engine/coding-swarm/(run-artifacts|spill-output|seam-surface)\.ts|${DOCKER_FIDELITY_TEST//./\\.})$"
 # The real-engine fork suites are the ones whose header carries this tag with every image they start. A suite
 # never pulls: a host without one of its images gives no verdict instead of a failure. One that boots real guests also
 # carries the KVM tag: its guest cases skip, and so pass, on a host that is not told to require KVM. One that drives the
 # host's own rootless Podman carries the Podman tag: a host without it gives no verdict.
-WARM_FORK_SUITE_TAG=' * @landing-docker-images '
-# Where a tagged suite may be, as git pathspecs; the same as `SUITE_FILES` of lib/mac-docker-suites.mts.
-WARM_FORK_SUITE_FILES=('tests/*.test.ts' 'tests/*.test.mjs')
 WARM_FORK_KVM_TAG_RE='^ \* @landing-requires-kvm$'
 WARM_FORK_PODMAN_TAG_RE='^ \* @landing-requires-podman$'
-WARM_FORK_DOCKER_PATHS_RE='^(src/server/lab-runner\.ts|src/server/runtime/lab/(vm/.+|sandbox-rule-(vm|image-stage)|lab-fork-(shared-mounts'
-WARM_FORK_DOCKER_PATHS_RE+='|launch-pipeline|cloned-server[^/]*|pg-server|mysql-server|coordinator|snapshot[^/]*))\.ts'
-WARM_FORK_DOCKER_PATHS_RE+='|packages/cli/src/runtime/(qmp|vm-(artifacts|manifests|download|archive))\.mjs'
-WARM_FORK_DOCKER_PATHS_RE+='|tests/helpers/(fork-real-db-lab|vm-host-artifacts)\.ts)$'
 # Container reuse: a wipe that refuses every container only shows up in a real one.
 CONTAINER_POOL_TEST="tests/attorney-sandbox-wipe-docker.test.ts"
-CONTAINER_POOL_PATHS_RE='^(src/server/orchestration/judged-attorney-sandbox\.ts|src/server/engine/worker-shell-pool\.ts'
-CONTAINER_POOL_PATHS_RE+="|src/server/engine/coding-swarm/seam-workspace\.ts|${CONTAINER_POOL_TEST//./\\.})$"
 
 # run_docker_fidelity <dir> <base_sha> <tip_sha> <landing|pre-queue>: 0 on PASS / no boundary diff, 75 (declared infra fault,
 # no verdict) on a host fault (git diff, node pin helper, cd, no pool node), else the suite's exit code (a boundary diff with no suite
 # in the merged tree fails closed).
-# A lab fork or VM snapshot diff (WARM_FORK_DOCKER_PATHS_RE, or a tagged suite itself) first runs the tagged suites,
+# lib/docker-suite-pick.mts says which suites the diff runs, and why. The tagged ones go first,
 # whatever the state of the kovo-worker image, on pool nodes when this host lacks what one needs: a Docker daemon, an
 # image, KVM or Podman (lib/merge-docker-suite.mts; no node is 75, never a skip), and their failure returns before the boundary
 # suite.
 # A suite that failed on a pool node ran on a second one before its exit gets here, so a 1 stands. One that ran out of its
 # own time on both fails the diff that adds or changes it, and is no verdict (75) on any other diff.
-# A container-pool diff (CONTAINER_POOL_PATHS_RE) then runs CONTAINER_POOL_TEST the same way, on a pool node too when
+# The suite of container-pool reuse then runs the same way, on a pool node too when
 # this host's kovo-worker image is missing or stale.
 # The tagged suites run side by side, and the first one the tree under test fails (exit 1, a repeated timeout of its own
 # included) settles them all: the others are stopped, on their nodes too, and none starts again on a second node. A suite
@@ -1365,7 +1351,7 @@ CONTAINER_POOL_PATHS_RE+="|src/server/engine/coding-swarm/seam-workspace\.ts|${C
 # a suite that was stopped is not among them.
 # merge-batch-landing.mts evals this text up to the first column-0 `}`: keep helpers nested (indented) in here.
 run_docker_fidelity() {
-  local dir="$1" base_sha="$2" tip_sha="$3" lane="${4:-}" rc=0 only_named=1 files touched wf_touched pool_touched
+  local dir="$1" base_sha="$2" tip_sha="$3" lane="${4:-}" rc=0 only_named=1 files
   # Shared by the pool picks of all suites of this check (lib/pool-events.mjs `jobId`).
   local lane_job="j-$$-${RANDOM}${RANDOM}"
   DOCKER_FAILED_SUITES=()
@@ -1373,7 +1359,7 @@ run_docker_fidelity() {
   DOCKER_GAVE_WAY=0
   # shellcheck disable=SC2034 # read by lib/merge-batch-landing.mts
   DOCKER_LANE_WHOLE=0
-  if ! files="$(git -C "$dir" diff --name-only "$base_sha" "$tip_sha")"; then
+  if ! files="$(git -C "$dir" diff --no-renames --name-only "$base_sha" "$tip_sha")"; then
     echo "merge-stream: docker boundary fidelity cannot diff ${base_sha:0:8}..${tip_sha:0:8}; no verdict (infra fault)" >&2
     return 75
   fi
@@ -1628,62 +1614,44 @@ run_docker_fidelity() {
     (( rc != 0 )) || rc="$lane_rc"
     (( lane_rc == 0 || (lane_rc == 1 && only_named == 1) ))
   }
-  # A diff to a tagged suite runs it as well, whatever else it touches.
-  local tests="" test_files=() tagged="" tag_rc=0
-  tests="$(git -C "$dir" diff --name-only "$base_sha" "$tip_sha" -- "${WARM_FORK_SUITE_FILES[@]}")" || tag_rc=2
-  if [[ -n "$tests" ]]; then
-    mapfile -t test_files <<<"$tests"
-    tagged="$(git -C "$dir" grep -l -G -e "^${WARM_FORK_SUITE_TAG/\*/[*]}" "$base_sha" "$tip_sha" -- "${test_files[@]}")" || tag_rc=$?
-  fi
-  if (( tag_rc > 1 )); then
-    echo "merge-stream: cannot read the tags of the changed tests; no verdict (infra fault)" >&2
+  # Per group: its suites, and the changed paths that start them.
+  local picked pick_rc=0 group suite images why
+  local -A group_suites=() group_why=()
+  picked="$(node "${SCRIPT_DIR:-}/lib/docker-suite-pick.mts" --repo "$dir" --boundary "$DOCKER_FIDELITY_TEST" \
+    --pool "$CONTAINER_POOL_TEST" --base "$base_sha" --tip "$tip_sha" <<<"$files")" || pick_rc=$?
+  (( pick_rc != 3 )) || return 1 # NO_TAGGED_SUITE_EXIT
+  if (( pick_rc != 0 )); then
+    echo "merge-stream: cannot tell which Docker suites this diff runs; no verdict (infra fault)" >&2
     return 75
   fi
-  wf_touched="$({ printf '%s\n' "$files" | grep -E "$WARM_FORK_DOCKER_PATHS_RE"; printf '%s\n' "$tagged"; } |
-    awk '{ sub(/^[0-9a-f]+:/, "") } $0 != "" && !seen[$0]++' | paste -sd, - || true)"
-  # `|| true`: no boundary match (grep exit 1) / early `head` close must not trip the caller's pipefail.
-  touched="$(printf '%s\n' "$files" | grep -E "$DOCKER_FIDELITY_PATHS_RE" | head -n 3 | paste -sd, - || true)"
-  pool_touched="$(printf '%s\n' "$files" | grep -E "$CONTAINER_POOL_PATHS_RE" | paste -sd, - || true)"
-  [[ -n "$wf_touched$pool_touched$touched" ]] || return 0
+  [[ -n "$picked" ]] || return 0
+  while IFS=$'\t' read -r group suite images why; do
+    suite_images["$suite"]="$images"
+    group_suites["$group"]+="${suite} "
+    group_why["$group"]+="${why//,/$'\n'}"$'\n'
+  done <<<"$picked"
+  for group in "${!group_why[@]}"; do
+    group_why["$group"]="$(awk '$0 != "" && !seen[$0]++' <<<"${group_why[$group]}" | paste -sd, -)"
+  done
   ! landing_stands || { DOCKER_GAVE_WAY=1; echo "merge-stream: ${gives_way}" >&2; return 75; }
   # A caller with no worktree of the tip defines this hook to make one and point `dir` at it, now that a suite needs it.
   ! declare -F docker_lane_checkout >/dev/null || docker_lane_checkout || return 75
   if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then has_docker=1; fi
-  if [[ -n "$wf_touched" ]]; then
-    echo "== merge-stream: warm-fork docker resets (${wf_touched})" >&2
-    local rev hits hit suite images i suites=()
-    # The base's suites too: a diff that deletes or untags one still answers for it.
-    for rev in "$base_sha" "$tip_sha"; do
-      i=0
-      hits="$(git -C "$dir" grep -G -e "^${WARM_FORK_SUITE_TAG/\*/[*]}" "$rev" -- "${WARM_FORK_SUITE_FILES[@]}")" || i=$?
-      if (( i > 1 )); then
-        echo "merge-stream: cannot list the warm-fork docker suites at ${rev:0:8}; no verdict (infra fault)" >&2
-        return 75
-      fi
-      while IFS= read -r hit; do
-        [[ -n "$hit" ]] || continue
-        hit="${hit#"$rev":}"
-        suite="${hit%%:*}"
-        images="${hit#*"$WARM_FORK_SUITE_TAG"}"
-        [[ -n "${suite_images[$suite]:-}" ]] || suites+=("$suite")
-        suite_images["$suite"]="$images"
-      done <<<"$hits"
-    done
-    if (( ${#suites[@]} == 0 )); then
-      echo "merge-stream: no test carries '${WARM_FORK_SUITE_TAG# \* }'; failing closed" >&2
-      return 1
-    fi
+  local suites=()
+  if [[ -n "${group_suites[tagged]:-}" ]]; then
+    echo "== merge-stream: warm-fork docker resets (${group_why[tagged]})" >&2
+    read -ra suites <<<"${group_suites[tagged]}"
     run_lane "warm-fork docker resets" "${suites[@]}" || return "$rc"
   fi
-  if [[ -n "$pool_touched" ]]; then
-    echo "== merge-stream: container pool reuse (${pool_touched})" >&2
-    suite_images["$CONTAINER_POOL_TEST"]=kovo-worker:tree
-    run_lane "container pool reuse" "$CONTAINER_POOL_TEST" || return "$rc"
+  if [[ -n "${group_suites[pool]:-}" ]]; then
+    echo "== merge-stream: container pool reuse (${group_why[pool]})" >&2
+    read -ra suites <<<"${group_suites[pool]}"
+    run_lane "container pool reuse" "${suites[@]}" || return "$rc"
   fi
+  local touched="${group_why[boundary]:-}"
   [[ -n "$touched" ]] || { DOCKER_LANE_WHOLE=1; return "$rc"; }
   if (( has_docker == 0 )); then
     echo "== merge-stream: docker boundary fidelity (${touched}) on a pool node" >&2
-    suite_images["$DOCKER_FIDELITY_TEST"]=kovo-worker:tree
     run_lane "docker boundary fidelity" "$DOCKER_FIDELITY_TEST" || return "$rc"
     DOCKER_LANE_WHOLE=1
     return "$rc"

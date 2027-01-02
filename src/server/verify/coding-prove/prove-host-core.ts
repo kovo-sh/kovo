@@ -139,8 +139,6 @@ export interface CodingProvePersonaInfo {
    * (`{}` = the grant attests none). The only broker-injected persona headers an anonymous / lower-tier replay may carry.
    */
   readonly routingHeaders: Readonly<Record<string, PersonaRoutingAttestation>>
-  /** A vault pool user (`kovo.users.disposableUser`, `prove-disposable-pool.ts`); absent = a `shared` persona. */
-  readonly lifecycle?: 'round_owned_disposable'
   /**
    * The grant's custody policy (`personaCustodyOf`); absent = `shared_any` (the vault's v1 / sidecar-less default, as
    * `bootPersonasOf` reads it). Explore rounds send only as the recon lane it admits (`sendablePersonasOf`).
@@ -322,7 +320,7 @@ export interface ProveHostCore {
   readonly bindWireValue: (value: string) => WireBindingHmac
   /** The run's round session and `persona_login` generation ordinals: fresh on every call, never reused. */
   readonly runLedger: RunLedger
-  /** Run-scoped `kovo.users.disposable()` pool (lease ordinals + retired leases) and the vault pool user slots. */
+  /** Run-scoped `kovo.users.disposable()` pool: lease ordinals and retired leases. */
   readonly disposablePool: DisposableRunPool
   readonly wire: {
     readonly endSession: ProveSessionEnd
@@ -398,7 +396,7 @@ export function buildProveHostCore(opts: CodingProveHostOptions): ProveHostCore 
     credentialVault: opts.credentialVault,
     bindWireValue: value => wireCustody.bind(opts.runId, value),
     runLedger: new RunLedger(),
-    disposablePool: openDisposableRunPool(opts.runId, opts.personas),
+    disposablePool: openDisposableRunPool(),
   }
 }
 
@@ -550,19 +548,17 @@ export function sandboxPersonaViews(
   personas: Iterable<CodingProvePersonaInfo>,
   custody: ExploreRoundCustody['custody'],
 ): readonly SandboxPersonaView[] {
-  // A vault pool user is never a roster entry: its round alone sees it, as `kovo.users.disposableUser`.
   const all = [...personas]
   const explores = exploreSendsAs(all, custody)
-  const nonPool = all.filter(p => p.lifecycle !== 'round_owned_disposable')
   // Membership from the run's ONE credentialed roster (`rosterPersonasOf`) plus any unauthenticated entry the run
   // configured itself; the configured order is kept (`kovo.personas[0..1]` stay the configured pair).
   const roster = new Set(
     rosterPersonasOf(
       undefined,
-      nonPool.map(p => p.id),
+      all.map(p => p.id),
     ),
   )
-  const configured = nonPool
+  const configured = all
     .filter(p => roster.has(p.id) || canonicalPersonaId(p.id) === ANONYMOUS_PERSONA)
     .map(p => sandboxPersonaViewOf(p, explores(p.id), all))
   if (configured.some(p => p.id === ANONYMOUS_PERSONA)) return configured
@@ -592,7 +588,7 @@ export function dispatchPersonaOf(
   persona: string,
   plane: PersonaSendPlane,
 ): string {
-  // The round's own sendable view: no foreign round's sign-in, no vault pool user another round holds, and in an
+  // The round's own sendable view: no foreign round's sign-in, and in an
   // explore round on the shared target only the recon lane (a reserved `prove_lane` account stays out of it).
   const sendable = sendablePersonasOf(core, round, plane)
   const visible = (id: string) => sendable.some(p => p.id === id)

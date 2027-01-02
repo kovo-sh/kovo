@@ -30,6 +30,7 @@
  * `browser_exec` builder adopts one only on a kernel confirmation (`projector/stored-sink-adopt.ts`). Telemetry and
  * notes never carry nonce or marker plaintext.
  */
+import { isErr, mapResult, type Result } from '../../../core/fx/result.ts'
 import { CREDENTIAL_HEADERS } from '../../../core/http/credential-headers.ts'
 import { WS_EXCHANGE_METHOD } from '../../../core/http/request-method.ts'
 import { assertNever } from '../../../run-status.ts'
@@ -58,7 +59,8 @@ import type {
   RoundState,
 } from '../prove-round-state.ts'
 import { recordProveNote, type ProveHttpRequest } from '../prove-sandbox-api.ts'
-import { replayProveWireBody } from '../prove-recorded-wire-body.ts'
+import type { BodyNotBuilt } from '../prove-http-body.ts'
+import { swapRecordedWireBody } from '../prove-recorded-wire-body.ts'
 import { createdPageUrlOf } from '../prove-stored-created-id-remap.ts'
 import { withHostSendScope } from './host-send-scope.ts'
 import {
@@ -403,9 +405,13 @@ export interface StoredSinkPort {
  * The write replayed as sent by the script with ONLY its sink-nonce handle swapped for a fresh host mint, minus any
  * caller-set credential header (defense in depth: the planner already declines such a write).
  */
-function replantRequest(write: RecordedProveExchange, from: string, to: string): ProveHttpRequest {
+function replantRequest(
+  write: RecordedProveExchange,
+  from: string,
+  to: string,
+): Result<ProveHttpRequest, BodyNotBuilt> {
   const swap = (t: string): string => t.split(from).join(to)
-  return {
+  return mapResult(swapRecordedWireBody(write, swap), wire => ({
     method: write.method,
     url: swap(write.rawRequestUrl),
     headers: Object.fromEntries(
@@ -414,9 +420,9 @@ function replantRequest(write: RecordedProveExchange, from: string, to: string):
         .map(([k, v]) => [k, swap(v)]),
     ),
     body: write.rawRequestBody === undefined ? undefined : swap(write.rawRequestBody),
-    ...replayProveWireBody(write, swap),
+    ...wire,
     role: 'setup',
-  }
+  }))
 }
 
 /** What a step left: its sealed sub-round (`null`: nothing to settle) and whether the app committed its replant. */
@@ -500,7 +506,11 @@ async function armStep(
         })
       const fresh = port.mintNonce(sub)
       const req = replantRequest(write, from.handle, fresh.handle)
-      const sent = await port.dispatch(sub, step.persona, req)
+      if (isErr(req)) {
+        port.onCounter(`${STORED_SINK_COUNTER}.replant_body_not_built`)
+        return NOTHING_ARMED
+      }
+      const sent = await port.dispatch(sub, step.persona, req.value)
       const committed = plantingWriteCommitOf(sent) !== null
       const visited = committed ? await settleAsVisitor(sub, write, sent, port) : null
       return visited === null

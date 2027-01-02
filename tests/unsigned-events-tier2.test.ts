@@ -371,6 +371,16 @@ describe('what is no change made by an anonymous write', () => {
     }
   })
 
+  test('a 403 that turned into a cut answer, or into a typed refusal on a 200, unlocked nothing', async t => {
+    const { snapshot } = await receive(t, { lab: 'billing/a', event: 'unlock' })
+    const after = snapshot.claims.after!
+    const body = { error: { code: 'FORBIDDEN', message: 'members only' } }
+    const refused = { responseBody: JSON.stringify(body), responseJson: body }
+    assertNoLead(change(snapshot, after, refused), 'only a refusal')
+    const cut = { responseHeaders: { 'x-kovo-truncated': '1' } }
+    assertNoLead(change(snapshot, after, cut), 'a cut answer')
+  })
+
   test('another write, an unsteady read or an unnamed record explains a flip', async t => {
     for (const kind of ['unlock', 'delete'] as const) {
       const { snapshot } = await receive(t, {
