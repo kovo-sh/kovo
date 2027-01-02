@@ -70,6 +70,7 @@ import { jsonViewOf, measuredDriftOf, scalarsWithinCeiling } from './settled-vie
 import { sentIdTieOf, type ObjectTie } from './wire-prior-run.ts'
 import { factScopeOf } from './verdict-facts-shared.ts'
 import {
+  allStateLeavesOf,
   claimReferencedIds,
   decodedRequestOf,
   graphqlDocumentsOf,
@@ -85,9 +86,9 @@ import {
   probeReachOf,
   requestTextOf,
   responseLeavesOf,
+  servedReadingOf,
   stateLeavesOf,
   statusMayHaveLanded,
-  type StateReading,
 } from './wire-facts.ts'
 
 /**
@@ -556,16 +557,6 @@ export function servedStateOf(before: KisFact): readonly string[] {
   }
 }
 
-/** What an answer that served something shows; `null`: the read was refused, or its record is gone. */
-const servedReadingOf = (f: KisFact): StateReading | null =>
-  outcomeIsOk(foldStatus(f.status)) ? stateLeavesOf(f) : null
-
-/** The leaves of every one of `reads`; `null`: one of them shows no state, so together they show no change. */
-function allLeavesOf(reads: readonly KisFact[]): readonly (readonly ScalarLeaf[])[] | null {
-  const views = reads.map(servedReadingOf)
-  return views.every(view => view?.kind === 'state') ? views.map(view => view.leaves) : null
-}
-
 /**
  * The object the probe acted on is gone. One it only named by an id it sent, or whose part alone was read, must have stood
  * still on both sides: every read no write separates from the nearest agrees.
@@ -729,7 +720,8 @@ export function firstDeltaOf(
       const now = servedReadingOf(after)
       if (was.kind !== 'state' || now?.kind !== 'state') return []
       // A value that only changed its place was there before: a new order is the probe's only over quiet reads, below.
-      const written = isNamed && newOrder === null ? writtenLeavesOf(was.leaves, now.leaves, credited) : []
+      const written =
+        isNamed && newOrder === null ? writtenLeavesOf(was.leaves, now.leaves, credited) : []
       if (written.length > 0 || (acted === 'unnamed' && !isHeld)) return written
       // Every read no write separates from the one nearest the probe shows the same state, or the leaf drifts.
       const quietWith = (near: KisFact, all: readonly KisFact[]): readonly KisFact[] =>
@@ -743,7 +735,10 @@ export function firstDeltaOf(
         return shown !== undefined && others.every(f => isDeepStrictEqual(jsonViewOf(f), shown))
       }
       if (newOrder !== null && !(agree(before, earlier) && agree(after, later))) return []
-      const [still, moved] = [allLeavesOf([before, ...earlier]), allLeavesOf([after, ...later])]
+      const [still, moved] = [
+        allStateLeavesOf([before, ...earlier]),
+        allStateLeavesOf([after, ...later]),
+      ]
       return still === null || moved === null ? [] : movedLeavesOf(still, moved)
     }
     const [first, ...rest] = deltaOf()

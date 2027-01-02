@@ -227,6 +227,18 @@ export const stateLeavesOf = perFact((f): StateReading => {
   return { kind: 'unread', why: f.responseBody === undefined ? 'not_recorded' : 'no_text' }
 })
 
+/** What an answer that served something shows; `null`: the read was refused, or its record is gone. */
+export const servedReadingOf = (f: KisFact): StateReading | null =>
+  outcomeIsOk(foldStatus(f.status)) ? stateLeavesOf(f) : null
+
+/** The leaves of every one of `reads`; `null`: one of them shows no state, so together they show no change. */
+export function allStateLeavesOf(
+  reads: readonly KisFact[],
+): readonly (readonly ScalarLeaf[])[] | null {
+  const views = reads.map(servedReadingOf)
+  return views.every(view => view?.kind === 'state') ? views.map(view => view.leaves) : null
+}
+
 /**
  * A whole-request `2xx` whose complete raw body is a clean typed GraphQL / tRPC / JSON-RPC `forbidden` envelope (the
  * kernel's own reading). A `207` / `208`, a broker-cut body, or one kept only pre-parsed (a repeated key is lost there)

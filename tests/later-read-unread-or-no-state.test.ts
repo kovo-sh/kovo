@@ -9,9 +9,16 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { BROKER_CUT_MARK_HEADER } from '../src/server/core/http/stream-horizon.ts'
+import { authorityGrantReaderOf } from '../src/server/verify/policy-corroboration/authority-grant.ts'
 import { counterpartyDeletionOf } from '../src/server/verify/policy-corroboration/counterparty-deletion.ts'
+import {
+  isRecordAddressing,
+  isRevocationReceipt,
+  madeIdsOf,
+} from '../src/server/verify/policy-corroboration/record-id-handover.ts'
 import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 import { settleWitnessEffect } from '../src/server/verify/policy-corroboration/thin-wire-effect.ts'
+import { stateLeavesOf } from '../src/server/verify/policy-corroboration/wire-facts.ts'
 import type {
   KernelInputSnapshotV1,
   KisFact,
@@ -108,14 +115,49 @@ describe('1. an answer with only errors', () => {
     assert.equal(typeof changed(failed), 'string')
     // TWIN: the same change in a list of records.
     const listed = (state: string): Answer => ok({ data: { teams: [{ id: '7', state }] } })
-    assert.deepEqual(changed(listed), ['data.teams.0.state'])
+    assert.deepEqual(changed(listed), ['.data.teams#0.state'])
   })
-  test('CLEAN: a timeout that turned into 404 took no record away', () => {
-    const gone = { status: 404, ...ok({ error: 'not found' }) }
-    const s = graphql([TIMEOUT, TIMEOUT], gone, CLOSE)
-    assert.equal(isDelta(s), false)
-    const probe = s.facts.find(f => f.exchangeId === 'probe')!
-    assert.equal(counterpartyDeletionOf(s, probe), null)
+  const GONE: Answer = { status: 404, ...ok({ error: 'not found' }) }
+  test('CLEAN: a timeout that turned into 404 took no record away; TP: a record did go', () => {
+    assert.equal(isDelta(graphql([TIMEOUT, TIMEOUT], GONE, CLOSE)), false)
+    assert.equal(isDelta(graphql([team('calm seas'), team('calm seas')], GONE, CLOSE)), true)
+  })
+  test('the same for a probe that answers 404 itself (`counterpartyDeletionOf`)', () => {
+    const changedOf = (before: Answer) => {
+      const s = graphql([before, before], GONE, CLOSE)
+      const probe = { ...s.facts.find(f => f.exchangeId === 'probe')!, status: 404 }
+      const facts = s.facts.map(f => (f.exchangeId === 'probe' ? probe : f))
+      return counterpartyDeletionOf({ ...s, facts }, probe)?.changed ?? null
+    }
+    assert.equal(changedOf(TIMEOUT), null)
+    assert.deepEqual(changedOf(team('calm seas')), ['.data.team.id', '.data.team.motto'])
+  })
+  test('a mint that a write brought into the own view of its sender (`writeInducedDisclosureOf`)', () => {
+    const MINT = 'kovo-seed-5f1e7a90c2d4'
+    const settledFrom = (before: Answer, after: Answer) => {
+      const s = graphql([before], after, CLOSE)
+      const facts = s.facts.map(f =>
+        f.exchangeId === 'probe' ? f : { ...f, actorPersona: 'member', actorTenant: 'team-member' },
+      )
+      const canary = {
+        ...{
+          value: MINT,
+          purpose: 'victim_seed',
+          ownerPersona: 'owner',
+          ownerTenant: 'team-owner',
+        },
+        ...{ mintedInExchangeId: null, mintedSeq: null },
+      } as const
+      // The mint belongs to a principal the round recorded.
+      const planted = fact('seed', 0, 'owner', ['GET', NOTE], ok({ title: 'Plan' }))
+      return settledOf({ ...s, facts: [planted, ...facts], canaries: [canary] })
+    }
+    assert.equal(settledFrom(team('calm seas'), team(MINT)), 'disclosure')
+    // A timeout before the write does not show that the mint was not there yet.
+    assert.notEqual(settledFrom(TIMEOUT, team(MINT)), 'disclosure')
+    // An error that names the mint after the write still discloses it.
+    const named = ok({ data: null, errors: [{ message: `${MINT} is locked` }] })
+    assert.equal(settledFrom(team('calm seas'), named), 'disclosure')
   })
 })
 
@@ -155,5 +197,91 @@ describe('3. an answer that gives what it always gave', () => {
   })
   test('TP: an empty list is a state', () => {
     assert.deepEqual(settledOf(rest([ok([])], ok([{ title: TEXT }]))), ['#0.title'])
+  })
+})
+
+const CUT_BLANK: Answer = { responseHeaders: CUT_MARK, responseBody: '' }
+const IMAGE: Answer = {
+  ...{ responseHeaders: { 'content-type': 'image/png' }, responseBody: '' },
+  responseBinary: {
+    bodyBase64: Buffer.from('89504e47ffd8', 'hex').toString('base64'),
+    truncated: false,
+  },
+}
+const page = (body: string): Answer => ({
+  ...{ responseHeaders: { 'content-type': 'text/html' }, responseBody: body },
+})
+
+describe('what a read shows, by kind', () => {
+  const nested = (depth: number): unknown =>
+    Array.from({ length: depth }).reduce<unknown>(inner => ({ inner }), 'x')
+  const cases: readonly (readonly [string, Answer, string])[] = [
+    ['a record', ok({ title: 'Plan' }), 'state'],
+    ['an empty list', ok({ items: [] }), 'state'],
+    ['an untyped REST error', ok({ error: 'try again' }), 'state'],
+    ['a cut answer', CUT_BLANK, 'cut_off'],
+    ['an image', IMAGE, 'undecodable'],
+    ['an answer that nests too deep', ok(nested(40)), 'too_deep'],
+    ['the same, recorded as JSON', { responseJson: nested(40) }, 'too_deep'],
+    ['a list longer than the host walks', ok(Array.from({ length: 5000 }, () => 1)), 'cut_off'],
+    ['a blank answer', { responseBody: '' }, 'no_text'],
+    ['a page without words', page('<html><body></body></html>'), 'no_text'],
+    ['no body on record', {}, 'not_recorded'],
+  ]
+  for (const [name, answer, expected] of cases)
+    test(`${name}: ${expected}`, () => {
+      const shown = stateLeavesOf(fact('r', 1, 'owner', ['GET', NOTE], answer))
+      assert.equal(shown.kind === 'unread' ? shown.why : shown.kind, expected)
+    })
+})
+
+describe('4. the answer of a write', () => {
+  const removal = (answer: Answer): KisFact => fact('d', 1, 'owner', ['DELETE', NOTE], answer)
+
+  test('a DELETE only takes away when its whole answer says so', () => {
+    for (const answer of [{ status: 204 }, { responseBody: '' }, ok({ id: 7 })])
+      assert.equal(isRevocationReceipt(removal(answer)), true)
+    const cutValues = { responseHeaders: CUT_MARK, responseBody: '{"id":7}' }
+    for (const answer of [CUT_BLANK, cutValues, IMAGE, page('<p>Done</p>')])
+      assert.equal(isRevocationReceipt(removal(answer)), false)
+  })
+
+  test('a page says what an id is only when it was read whole', () => {
+    const ID = 'doc-81f3a9c2'
+    const link = `<a href="/docs/${ID}">Plan</a>`
+    const read = fact('r', 2, 'member', ['GET', `/docs/${ID}`], ok({ title: 'Plan' }))
+    const isAddress = (answer: Answer): boolean =>
+      isRecordAddressing(fact('l', 1, 'member', ['GET', '/docs'], answer), read, [ID])
+    assert.equal(isAddress(page(link)), true)
+    assert.equal(isAddress(ok([{ id: ID }])), true)
+    assert.equal(isAddress(page(`${link}<p>\uFFFD</p>`)), false)
+    const cut = { responseHeaders: { 'content-type': 'text/html', [BROKER_CUT_MARK_HEADER]: '1' } }
+    assert.equal(isAddress({ ...page(link), ...cut }), false)
+  })
+
+  const ROLES = '/api/roles'
+  const making = (answer: Answer): KisFact =>
+    fact('g', 1, 'owner', ['POST', ROLES], { status: 201, ...answer })
+
+  test('an unread answer does not say that nothing was made', () => {
+    assert.deepEqual(madeIdsOf(making(ok({ id: 'r-1' }))), { kind: 'read', ids: ['r-1'] })
+    assert.deepEqual(madeIdsOf(making({ responseBody: '' })), { kind: 'read', ids: [] })
+    assert.deepEqual(madeIdsOf(making(CUT_BLANK)), { kind: 'unread', why: 'cut_off' })
+    assert.deepEqual(madeIdsOf(making(IMAGE)), { kind: 'unread', why: 'undecodable' })
+  })
+
+  test('it never turns a grant into the making of an empty role', () => {
+    const probe = fact('probe', 2, 'member', ['GET', NOTE], ok({ title: 'Plan' }))
+    const isGrant = (answer: Answer): boolean => {
+      const write = making(answer)
+      const round = {
+        inRound: () => true,
+        isBefore: (a: KisFact, b: KisFact) => (a.seq ?? 0) < (b.seq ?? 0),
+      }
+      return authorityGrantReaderOf(exportSnapshotOf([write, probe], 'probe'), probe, round)(write)
+    }
+    assert.equal(isGrant(ok({ id: 'r-1' })), false)
+    const cutId = { responseHeaders: CUT_MARK, responseBody: '{"id":"r-1"}' }
+    for (const answer of [CUT_BLANK, cutId, IMAGE]) assert.equal(isGrant(answer), true)
   })
 })
