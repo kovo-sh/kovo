@@ -126,10 +126,7 @@ describe('TP: a write that shares only the namespace id is shown, not dropped', 
       s,
       s.facts.find(f => f.exchangeId === 'p')!,
     )
-    assert.deepEqual(
-      [reach.actor(SCOPED), reach.object(SCOPED), reach.onlyScope(SCOPED)],
-      [false, true, true],
-    )
+    assert.deepEqual([reach.actor(SCOPED), reach.object(SCOPED)], [false, true])
 
     const told: SuspectedGrantFact[] = []
     const onSuspected = (g: SuspectedGrantFact): void => void told.push(g)

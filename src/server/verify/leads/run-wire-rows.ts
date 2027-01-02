@@ -27,6 +27,7 @@ import {
   canonicalRouteKeyOf,
   type LeadOperationKey,
 } from '../../core/url/lead-operation-key.ts'
+import { statusFramesNoContent } from '../../kernel/evidence-view/wire-completeness.ts'
 import { boundedCanonicalJson } from '../../kernel/support/bounded-json-walk.ts'
 import { isObservedOperation } from '../../kernel/support/observed-operation.ts'
 import { isTypedEnvelopeForbidden } from '../../kernel/support/typed-envelope-denial.ts'
@@ -80,12 +81,14 @@ export interface WireTarget {
 }
 
 /**
- * What the recorded wire answered. `unanswered`: a protocol `200` that carries no data for its call (GraphQL
- * `errors[]`); `refused_document`: a clean typed refusal inside a `2xx`, which speaks for the document it answered;
+ * What the recorded wire answered. `served_unread`: a `2xx` Kovo does not have the whole answer of, so its content is
+ * unknown; `unanswered`: a protocol `200` that carries no data for its call (GraphQL `errors[]`); `refused_document`: a
+ * clean typed refusal inside a `2xx`, which speaks for the document it answered;
  * `login`: a redirect to a login / SSO sink; `other`: nothing the lead pipeline reads.
  */
 export type WireReading =
   | 'served'
+  | 'served_unread'
   | 'unanswered'
   | 'refused'
   | 'refused_document'
@@ -263,6 +266,18 @@ function targetOf(
   return { ...base, values: argumentValuesOf(object.key) }
 }
 
+/** A `2xx` whose body Kovo does not have whole. A status that frames no content has no body to cut. */
+const isCutAnswer = ({ status, responseHeaders }: KisFact): boolean =>
+  outcomeIsOk(foldStatus(status)) &&
+  !statusFramesNoContent(status) &&
+  carriesBrokerCutMark(responseHeaders)
+
+/** The headers of a cut answer are whole: a server action's redirect to the sign-in page refuses without a body. */
+function isRefusedByHeaders(f: KisFact): boolean {
+  const { responseBody: _text, responseJson: _json, ...bodiless } = f
+  return authDenialOf(foldOutcome(outcomeExchangeOf(bodiless))).kind === 'denied'
+}
+
 /** A join uses the actual response and the whole recorded request's identity. The outline supplies only root names. */
 function outlinedJoinOf(
   f: KisFact,
@@ -283,11 +298,13 @@ function outlinedJoinOf(
     objectKey: JSON.stringify([target.objectKey, document]),
   }
   let reading = wireReading
-  if (outcomeIsOk(foldStatus(f.status))) {
+  // Nobody saw whether every root was answered, so no reader of a join takes this one for served.
+  if (isCutAnswer(f)) reading = 'served_unread'
+  else if (outcomeIsOk(foldStatus(f.status))) {
     reading = 'unanswered'
     const body = f.responseBody
     const results =
-      typeof body === 'string' && !carriesBrokerCutMark(f.responseHeaders)
+      typeof body === 'string'
         ? graphqlSlotResultsOf(body, decoded.isBatch === true, slots.length)
         : null
     if (results !== null && typeof body === 'string') {
@@ -319,6 +336,8 @@ function outlinedJoinOf(
 }
 
 function readingOf(f: KisFact, { calls }: WireTarget): WireReading {
+  if (isCutAnswer(f))
+    return calls.length > 0 && isRefusedByHeaders(f) ? 'unanswered' : 'served_unread'
   const denial = authDenialOf(foldOutcome(outcomeExchangeOf(f)))
   if (denial.kind === 'denied')
     switch (denial.basis) {
@@ -487,7 +506,7 @@ export type WireRowEvent = 'hydrated' | 'request_unreadable'
 
 /**
  * The run's answered broker rows in record order with their recorded planes, hydrated one at a time. A response body not
- * stored whole, or failing its hash check, rides under the broker cut mark (served, content unknown); an unreadable request
+ * stored whole, or failing its hash check, rides under the broker cut mark (`served_unread`); an unreadable request
  * body is reported and marked, so its exchange stands for the whole path and for any body sent there: neither ever hides an
  * anonymous serve. A recorded exchange
  * never changes, so a row `decoded` holds is handed back at its present position, and nothing of it is hydrated again.

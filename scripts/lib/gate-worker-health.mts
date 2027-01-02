@@ -1,21 +1,13 @@
 /**
- * Gate worker health (TRAIN-RELIABILITY f): drain merge-gate pool hosts whose gate failures pass elsewhere.
+ * Gate worker health: the circuit breaker that keeps a pool host with repeated faults of its own off the gates.
  *
- * Evidence: lib/gate-worker-health-evidence.mts (merge-batch) classifies each batch's per-host gate runs and base
- * re-runs and appends one `gate_run` row per per-host gate run to `<gate state>/gate-worker-health.jsonl`: the files
- * that failed only on that host and passed on another host gating the same commit (`hostSpecific`) vs failed on >= 2
- * hosts (`real`). This module stays dependency-light (no merge-train imports) because pool-scheduler imports it.
- *
- * Health: a host's window is its rows since its last passing probe. It is unhealthy when it produced host-specific
- * failures in >= RECURRENCE_RUNS gate runs (a recurrence, as FLAKY-TESTS RED_CONFIRM_MIN_FAILS) AND the Wilson 95% lower bound of its
- * host-specific failure rate exceeds the Wilson upper bound of the rest of the fleet (clearly above, not noise).
+ * Evidence: lib/gate-worker-health-evidence.mts (merge-batch) appends a `gate_run` row per per-host gate run with files that
+ * failed only on that host and passed on another host gating the same commit (`hostSpecific`; a timeout never counts).
+ * This module stays dependency-light (no merge-train imports) because pool-scheduler imports it.
  *
  * Placement: `drainUnhealthyGateNodes` is the one filter every merge-gate placement applies to its probed node list
  * (pool-scheduler `pick --job merge-gate`, merge-batch headless rescue + fan-out / bisect + base re-run hosts, the
- * sharded gate). Worst host first, an unhealthy headless remote is skipped only while another live headless remote
- * stays placeable: the last healthy remote is never drained. A drained host returns when `--probe` re-runs its last
- * host-specific failing file on it at the current base and the run passes (merge-batch starts the probe detached
- * after a batch that ends with a drained host; one probe at a time via a pid lock).
+ * sharded gate).
  *
  * Circuit breaker (DEVEX-FRICTION-FIX a): `remote-gate` records a `gate_infra` row per host-faulting no-verdict exit
  * (GATE_HOST_INFRA_REASONS) and a `gate_pass` row per passing verdict, for every gate role that runs it (merge-batch,
@@ -30,11 +22,9 @@
  * state-file lock, to what its readers can still count (`compactHealthRows`), so an append never outgrows a read.
  *
  *   node scripts/lib/gate-worker-health.mts --status [--json]
- *   node scripts/lib/gate-worker-health.mts --probe --repo <dir> --sha <base sha>
  *
  * State dir: the merge-train state dir (lib/kovo-state-dir.mts `gate`).
  */
-import { spawn } from 'node:child_process'
 import {
   appendFileSync,
   closeSync,
@@ -47,23 +37,15 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
+import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { gateGitRead } from './gate-git.mts'
 import { resolveKovoStatePath } from './kovo-state-dir.mts'
-import type { BaseRerun } from './merge-batch-main-red.mts'
 import { assertNever } from './merge-infra-verdict.mts'
-import { acquirePidLock, releasePidLock } from './pid-claim.mts'
 import { withStateFileLockSync } from './pool-registry-write.mts'
 
 export const GATE_WORKER_HEALTH_FILE = 'gate-worker-health.jsonl'
-const PROBE_PID_FILE = 'gate-worker-health.probe.pid'
 // kovo-cap: physical:gate_worker_health_ledger_read (bounded ledger read + compaction; truncation is logged)
 export const GATE_HEALTH_LEDGER_READ_BYTES = 4 * 1024 * 1024
-/** Recurrence, not a count cap: host-specific failures in a second gate run (FLAKY-TESTS RED_CONFIRM_MIN_FAILS). */
-const RECURRENCE_RUNS = 2
-/** Two-sided 95% normal quantile (Wilson score interval). */
-const WILSON_Z = 1.96
 
 type Env = Record<string, string | undefined>
 type Say = (line: string) => void
@@ -106,33 +88,15 @@ export type HealthRow =
       readonly hostSpecific: readonly string[]
       readonly real: readonly string[]
     }
-  | {
-      /** The sum of a host's compacted `gate_run` rows since its last passing probe (`compactHealthRows`). */
-      readonly kind: 'gate_run_total'
-      readonly at: string
-      readonly node: string
-      readonly runs: number
-      readonly hostSpecific: number
-      readonly lastFile: string
-    }
-  | {
-      readonly kind: 'probe'
-      readonly at: string
-      readonly node: string
-      readonly file: string
-      readonly pass: boolean
-    }
+
+/** Row kinds of a deleted rule that ledgers on disk still hold: read without a message, counted for nothing. */
+const RETIRED_KINDS: ReadonlySet<unknown> = new Set(['probe', 'gate_run_total'])
 
 const isRow = (v: unknown): v is HealthRow => {
   const r = v as Partial<Record<string, unknown>> | null
   if (!r || typeof r.node !== 'string' || !r.node || typeof r.at !== 'string') return false
-  if (r.kind === 'probe') return typeof r.file === 'string' && typeof r.pass === 'boolean'
   if (r.kind === 'gate_infra') return isHostInfraReason(r.reason)
   if (r.kind === 'gate_pass') return true
-  if (r.kind === 'gate_run_total')
-    return (
-      Number.isInteger(r.runs) && Number.isInteger(r.hostSpecific) && typeof r.lastFile === 'string'
-    )
   return r.kind === 'gate_run' && Array.isArray(r.hostSpecific) && Array.isArray(r.real)
 }
 
@@ -174,30 +138,19 @@ function parseRows(text: string, say: Say): HealthRow[] {
       continue
     }
     if (isRow(v)) rows.push(v)
-    else malformed += 1
+    else if (!RETIRED_KINDS.has((v as { kind?: unknown } | null)?.kind)) malformed += 1
   }
   if (malformed) say(`GATE_WORKER_HEALTH_MALFORMED: skipped ${malformed} unreadable ledger line(s)`)
   return rows
 }
 
-/**
- * The rows `computeHealth` and `computeBreaker` still count at `now`, with the same results. The breaker reads only its
- * window, so everything before the first row inside it is summed: one `gate_run_total` per host since its last passing
- * probe, and no `gate_pass` / `gate_infra` row, which only the breaker reads. Later rows stay as they are. Pure.
- */
+/** The rows `computeBreaker` still counts at `now` (or later), with the same results. Pure. */
 export function compactHealthRows(rows: readonly HealthRow[], now: number): HealthRow[] {
-  const firstRecent = rows.findIndex(r => inBreakerWindow(Date.parse(r.at), now))
-  const cut = firstRecent < 0 ? rows.length : firstRecent
-  const at = rows[cut - 1]?.at ?? ''
-  const totals = [...healthWindows(rows.slice(0, cut))].map(([node, w]): HealthRow => ({
-    kind: 'gate_run_total',
-    at,
-    node,
-    runs: w.runs,
-    hostSpecific: w.hit,
-    lastFile: w.lastFile,
-  }))
-  return [...totals, ...rows.slice(cut)]
+  return rows.filter(
+    r =>
+      inBreakerWindow(Date.parse(r.at), now) &&
+      (r.kind !== 'gate_run' || r.hostSpecific.length > 0),
+  )
 }
 
 const jsonLines = (rows: readonly HealthRow[]) => rows.map(r => `${JSON.stringify(r)}\n`).join('')
@@ -228,89 +181,6 @@ export function appendHealthRows(
   })
 }
 
-function wilson(k: number, n: number): { low: number; high: number } {
-  if (n <= 0) return { low: 0, high: 1 }
-  const z2 = WILSON_Z * WILSON_Z
-  const p = k / n
-  const mid = (p + z2 / (2 * n)) / (1 + z2 / n)
-  const half = (WILSON_Z * Math.sqrt((p * (1 - p)) / n + z2 / (4 * n * n))) / (1 + z2 / n)
-  return { low: Math.max(0, mid - half), high: Math.min(1, mid + half) }
-}
-
-export interface NodeHealth {
-  readonly node: string
-  /** Gate runs since the host's last passing probe. */
-  readonly runs: number
-  /** Of those, runs with >= 1 host-specific failing file. */
-  readonly hostSpecific: number
-  /** Last host-specific failing file (the probe target); '' when none. */
-  readonly lastFile: string
-  /** The rest of the fleet over the same windows. */
-  readonly fleetRuns: number
-  readonly fleetHostSpecific: number
-  readonly unhealthy: boolean
-}
-
-/** Per host, its gate runs since its last passing probe. Pure. */
-function healthWindows(
-  rows: readonly HealthRow[],
-): Map<string, { runs: number; hit: number; lastFile: string }> {
-  const win = new Map<string, { runs: number; hit: number; lastFile: string }>()
-  for (const r of rows) {
-    const w = win.get(r.node) ?? { runs: 0, hit: 0, lastFile: '' }
-    switch (r.kind) {
-      case 'probe':
-        if (r.pass) win.set(r.node, { runs: 0, hit: 0, lastFile: '' })
-        else win.set(r.node, w)
-        break
-      case 'gate_infra': // a host setup fault ran no test: only the circuit breaker (computeBreaker) reads it
-      case 'gate_pass': // remote-gate's verdict: only the breaker reads it (merge-batch `gate_run` rows count runs)
-        break
-      case 'gate_run':
-        win.set(r.node, {
-          runs: w.runs + 1,
-          hit: w.hit + (r.hostSpecific.length ? 1 : 0),
-          lastFile: r.hostSpecific.at(-1) ?? w.lastFile,
-        })
-        break
-      case 'gate_run_total':
-        win.set(r.node, {
-          runs: w.runs + r.runs,
-          hit: w.hit + r.hostSpecific,
-          lastFile: r.lastFile || w.lastFile,
-        })
-        break
-      default:
-        return assertNever(r)
-    }
-  }
-  return win
-}
-
-/** Per-host health from ledger rows (windows reset by a passing probe). Pure. */
-export function computeHealth(rows: readonly HealthRow[]): NodeHealth[] {
-  const all = [...healthWindows(rows)]
-  return all
-    .map(([node, w]) => {
-      const rest = all.filter(([n]) => n !== node)
-      const fleetRuns = rest.reduce((s, [, o]) => s + o.runs, 0)
-      const fleetHostSpecific = rest.reduce((s, [, o]) => s + o.hit, 0)
-      const unhealthy =
-        w.hit >= RECURRENCE_RUNS &&
-        wilson(w.hit, w.runs).low > wilson(fleetHostSpecific, fleetRuns).high
-      return {
-        node,
-        runs: w.runs,
-        hostSpecific: w.hit,
-        lastFile: w.lastFile,
-        fleetRuns,
-        fleetHostSpecific,
-        unhealthy,
-      }
-    })
-    .sort((a, b) => a.node.localeCompare(b.node))
-}
-
 const rateOf = (k: number, n: number) => (n ? k / n : 0)
 const pct = (k: number, n: number) => `${Math.round(rateOf(k, n) * 1000) / 10}%`
 
@@ -321,6 +191,8 @@ export interface GateNodeLike {
   readonly local?: boolean
   readonly interactive?: boolean
   readonly online?: boolean
+  /** compute-pool.json `state`: a `draining` node takes no new work, so it is never the host that stays usable. */
+  readonly state?: string
   /** compute-pool.json `gateDisabled` (pool-registry): the node never takes a merge gate or merge-train check. */
   readonly gateDisabled?: boolean
 }
@@ -329,38 +201,11 @@ export const matchesNode = (n: GateNodeLike, id: string) =>
   n.name === id || (!!n.host && n.host === id)
 
 /**
- * Pure: which nodes to drain. Unhealthy live headless remotes, worst rate first, each drained only while another
- * live headless remote stays placeable (never the last healthy remote host; `local` is never drained).
- */
-export function selectDrained(
-  nodes: readonly GateNodeLike[],
-  health: readonly NodeHealth[],
-): NodeHealth[] {
-  const remotes = nodes.filter(n => !n.local && !n.interactive && n.online !== false)
-  const bad = health
-    .filter(h => h.unhealthy && remotes.some(n => matchesNode(n, h.node)))
-    .sort((a, b) => rateOf(b.hostSpecific, b.runs) - rateOf(a.hostSpecific, a.runs))
-  const drained: NodeHealth[] = []
-  for (const h of bad) {
-    const left = remotes.filter(
-      n => !matchesNode(n, h.node) && !drained.some(d => matchesNode(n, d.node)),
-    )
-    if (left.length) drained.push(h)
-  }
-  return drained
-}
-
-const drainLine = (h: NodeHealth) =>
-  `GATE_HEALTH_DRAIN node=${h.node} host_specific=${h.hostSpecific}/${h.runs} ` +
-  `(${pct(h.hostSpecific, h.runs)}) fleet=${h.fleetHostSpecific}/${h.fleetRuns} ` +
-  `(${pct(h.fleetHostSpecific, h.fleetRuns)}) probe=${h.lastFile || '-'}`
-
-/**
  * Host circuit breaker (DEVEX-FRICTION-FIX a): a sliding window over the same ledger. A gate event is a `gate_pass`
  * row (passing), a `gate_infra` row (failing) or a `gate_run` row with host-specific files (failing). A `gate_run`
  * without them is no event: the same remote run already wrote its `gate_pass` (or no verdict), so counting it again
  * would weigh merge-batch passes double. One merge gate runs in many parts and writes a `gate_run` row per part, all with
- * the gate's `at`: a host's failing parts of one gate are one event, never a streak. Passing probes are no event.
+ * the gate's `at`: a host's failing parts of one gate are one event, never a streak.
  * A host trips when its window holds >= BREAKER_TRIP_FAILURES failing events AND either its trailing failure streak
  * is that long or they are >= BREAKER_TRIP_RATE of its events. The cooldown is the window itself: a quarantined host
  * returns at the latest BREAKER_WINDOW_MS after its last failing event.
@@ -394,9 +239,6 @@ export function computeBreaker(rows: readonly HealthRow[], now: number): Breaker
     if (!inBreakerWindow(at, now)) continue
     let failed: boolean
     switch (r.kind) {
-      case 'probe':
-      case 'gate_run_total': // compacted: every run in it is older than the window
-        continue
       case 'gate_infra':
         failed = true
         break
@@ -452,7 +294,9 @@ export function selectQuarantined(
   nodes: readonly GateNodeLike[],
   breaker: readonly BreakerHealth[],
 ): BreakerVerdict {
-  const remotes = nodes.filter(n => !n.local && !n.interactive && n.online !== false)
+  const remotes = nodes.filter(
+    n => !n.local && !n.interactive && n.online !== false && n.state !== 'draining',
+  )
   const tripped = remotes.flatMap(n => {
     const health = breaker.find(b => b.tripped && matchesNode(n, b.node))
     return health ? [{ node: n.name, health }] : []
@@ -481,18 +325,17 @@ export function drainUnhealthyGateNodes<N extends GateNodeLike>(
   nodes: readonly N[],
   opts: HealthFilterOpts = {},
 ): N[] {
-  return dropUnhealthyNodes(
-    nodes.filter(n => n.gateDisabled !== true),
-    opts,
-  )
+  return dropUnhealthyNodes(nodes.filter(takesGates), opts)
 }
+
+const takesGates = (n: GateNodeLike) => n.gateDisabled !== true
 
 type HealthFilterOpts = { env?: Env; say?: Say; now?: number }
 
 /**
  * `eligible` without the circuit-breaker quarantined hosts (one POOL_HOST_QUARANTINED line each; never every live headless
- * remote), then without the drained hosts (selectDrained, one GATE_HEALTH_DRAIN line each). The filter of a static check
- * (pre-enqueue check, worker gate), which a `gateDisabled` node may take while it is healthy.
+ * remote). The filter of a static check (pre-enqueue check, worker gate), which a `gateDisabled` node may take while it
+ * is healthy.
  */
 export function dropUnhealthyNodes<N extends GateNodeLike>(
   eligible: readonly N[],
@@ -502,10 +345,7 @@ export function dropUnhealthyNodes<N extends GateNodeLike>(
   const breaker = selectQuarantined(eligible, computeBreaker(rows, now))
   for (const q of breaker.quarantined) say(quarantineLine(q.node, q.health))
   if (breaker.failOpen) say(failOpenLine(breaker.failOpen.node, breaker.failOpen.health))
-  const open = eligible.filter(n => !breaker.quarantined.some(q => q.node === n.name))
-  const drained = selectDrained(open, computeHealth(rows))
-  for (const h of drained) say(drainLine(h))
-  return open.filter(n => !drained.some(d => matchesNode(n, d.node)))
+  return eligible.filter(n => !breaker.quarantined.some(q => q.node === n.name))
 }
 
 /**
@@ -533,85 +373,19 @@ export function recordGateHostOutcome(
   return true
 }
 
-/** Probe one drained host: its last host-specific file re-run there at `sha` (a BaseRerun). */
-export type ProbeRerun = (req: {
-  readonly host: string
-  readonly file: string
-}) => Promise<BaseRerun>
+const USAGE = 'usage: node scripts/lib/gate-worker-health.mts --status [--json]\n'
 
-/**
- * Probe every drained host once: a conclusive run that does not reproduce the file restores the host (`probe` row,
- * pass); a reproduction keeps it drained; an inconclusive run records nothing. Returns the rows written.
- */
-export async function probeDrainedHosts(opts: {
-  readonly stateDir: string
-  readonly nodes: readonly GateNodeLike[]
-  readonly rerun: ProbeRerun
-  readonly now: () => number
-  readonly say: Say
-}): Promise<HealthRow[]> {
-  const drained = selectDrained(opts.nodes, computeHealth(readHealthRows(opts.stateDir, opts.say)))
-  const rows: HealthRow[] = []
-  for (const h of drained) {
-    const node = opts.nodes.find(n => matchesNode(n, h.node))
-    const host = node?.host || h.node
-    const v = await opts.rerun({ host, file: h.lastFile })
-    if (v.kind === 'inconclusive') {
-      opts.say(
-        `GATE_HEALTH_PROBE node=${h.node} file=${h.lastFile} inconclusive (${v.fault}: ${v.detail})`,
-      )
-      continue
-    }
-    const pass = !Object.hasOwn(v.value, h.lastFile)
-    opts.say(
-      `GATE_HEALTH_PROBE node=${h.node} file=${h.lastFile} ${pass ? 'passed: restored' : 'failed: stays drained'}`,
-    )
-    rows.push({
-      kind: 'probe',
-      at: new Date(opts.now()).toISOString(),
-      node: h.node,
-      file: h.lastFile,
-      pass,
-    })
-  }
-  appendHealthRows(opts.stateDir, rows, opts.say, opts.now())
-  return rows
-}
-
-/** Start `--probe` detached (merge-batch end of run, a drained host left); its output goes to `logPath`. */
-export function startDetachedProbe(o: {
-  readonly repo: string
-  readonly sha: string
-  readonly logPath: string
-}): void {
-  mkdirSync(dirname(o.logPath), { recursive: true })
-  const fd = openSync(o.logPath, 'a')
-  try {
-    const argv = [import.meta.filename, '--probe', '--repo', o.repo, '--sha', o.sha]
-    spawn(process.execPath, argv, { detached: true, stdio: ['ignore', fd, fd] }).unref()
-  } finally {
-    closeSync(fd)
-  }
-}
-
-const USAGE =
-  'usage: node scripts/lib/gate-worker-health.mts --status [--json]\n' +
-  '       node scripts/lib/gate-worker-health.mts --probe --repo <dir> --sha <base sha>\n'
-
-function statusText(health: readonly NodeHealth[], drained: readonly NodeHealth[]): string {
-  if (!health.length) return 'GATE_WORKER_HEALTH no gate runs recorded\n'
-  return health
-    .map(h => {
-      const state = drained.some(d => d.node === h.node)
-        ? 'drained'
-        : h.unhealthy
-          ? 'unhealthy_kept'
-          : 'healthy'
-      return (
-        `GATE_WORKER_HEALTH node=${h.node} runs=${h.runs} host_specific=${h.hostSpecific} ` +
-        `rate=${pct(h.hostSpecific, h.runs)} fleet_rate=${pct(h.fleetHostSpecific, h.fleetRuns)} ` +
-        `state=${state} last=${h.lastFile || '-'}\n`
-      )
+/** One line per host with gate events in the window; `tripped_kept`: no live headless remote, or the last one standing. */
+function statusText(breaker: readonly BreakerHealth[], quarantined: readonly string[]): string {
+  if (!breaker.length) return `GATE_WORKER_HEALTH no gate events window_ms=${BREAKER_WINDOW_MS}\n`
+  return breaker
+    .map(b => {
+      const state = !b.tripped
+        ? 'healthy'
+        : quarantined.includes(b.node)
+          ? 'quarantined'
+          : 'tripped_kept'
+      return `GATE_WORKER_HEALTH ${breakerFields(b.node, b)} state=${state}\n`
     })
     .join('')
 }
@@ -621,63 +395,13 @@ async function poolNodes(): Promise<GateNodeLike[]> {
   return loadPoolConfig()
 }
 
-async function probeCli(argv: readonly string[], stateDir: string): Promise<number> {
-  const arg = (flag: string) => {
-    const i = argv.indexOf(flag)
-    return i >= 0 ? (argv[i + 1] ?? '') : ''
-  }
-  const repo = resolve(arg('--repo') || '.')
-  const sha = arg('--sha') || gateGitRead(repo, ['rev-parse', 'HEAD']).trim()
-  if (!/^[0-9a-f]{7,64}$/i.test(sha)) {
-    process.stderr.write(`gate-worker-health: --sha must be a commit sha\n${USAGE}`)
-    return 2
-  }
-  const paths = { stateDir, pidFile: join(stateDir, PROBE_PID_FILE) }
-  mkdirSync(stateDir, { recursive: true })
-  if (!acquirePidLock(paths)) {
-    process.stdout.write('GATE_HEALTH_PROBE skipped: another probe holds the lock\n')
-    return 0
-  }
-  try {
-    // pool-scheduler.mjs ships no typings and imports this module (placement filter): load it lazily.
-    const { makeRemoteRerunOnBase } = await import('./merge-batch-remote-rerun.mts')
-    type Run = Parameters<typeof makeRemoteRerunOnBase>[0]['runRemoteJob']
-    const sched = new URL('../pool-scheduler.mjs', import.meta.url).href
-    const { runRemoteJob } = (await import(sched)) as { runRemoteJob: Run }
-    const { inconclusive } = await import('./merge-infra-verdict.mts')
-    const { probeBaseFiles, spawnGit } = await import('./merge-batch-base-rerun-io.mts')
-    const rerun: ProbeRerun = ({ host, file }) =>
-      makeRemoteRerunOnBase({
-        pickHosts: async () => [host],
-        runRemoteJob,
-        // A probe never falls back to this coordinator: an unreachable host stays drained.
-        local: async () => inconclusive('setup', `probe host ${host} unreachable`),
-        probe: (r, s, f) => probeBaseFiles(spawnGit, r, s, f),
-        say: stderrSay,
-        observe: () => {},
-      })({ repo, baseSha: sha, files: [file], scope: { kind: 'any' }, ranOn: () => {} })
-    const rows = await probeDrainedHosts({
-      stateDir,
-      nodes: await poolNodes(),
-      rerun,
-      now: Date.now,
-      say: stderrSay,
-    })
-    process.stdout.write(`GATE_HEALTH_PROBE done: ${rows.length} conclusive probe(s)\n`)
-    return 0
-  } finally {
-    releasePidLock(paths)
-  }
-}
-
 async function main(argv: readonly string[]): Promise<number> {
   const stateDir = gateStateDir(process.env)
-  if (argv.includes('--probe')) return probeCli(argv, stateDir)
   if (!argv.includes('--status')) {
     process.stderr.write(USAGE)
     return 2
   }
-  const health = computeHealth(readHealthRows(stateDir))
+  const breaker = computeBreaker(readHealthRows(stateDir), Date.now())
   let nodes: GateNodeLike[]
   try {
     nodes = await poolNodes()
@@ -685,13 +409,18 @@ async function main(argv: readonly string[]): Promise<number> {
     process.stderr.write(
       `gate-worker-health: pool config unreadable (${(err as Error).message}); ledger hosts only\n`,
     )
-    nodes = health.filter(h => h.node !== 'local').map(h => ({ name: h.node }))
+    nodes = breaker.filter(b => b.node !== 'local').map(b => ({ name: b.node }))
   }
-  const drained = selectDrained(nodes, health)
+  // As the merge-gate pick sees them; a `gateDisabled` node takes static checks only, so that pick decides for it.
+  const forGates = selectQuarantined(nodes.filter(takesGates), breaker).quarantined
+  const forChecks = selectQuarantined(nodes, breaker).quarantined.filter(q =>
+    nodes.some(n => n.name === q.node && !takesGates(n)),
+  )
+  const quarantined = [...forGates, ...forChecks].map(q => q.health.node)
   process.stdout.write(
     argv.includes('--json')
-      ? `${JSON.stringify({ health, drained: drained.map(d => d.node) })}\n`
-      : statusText(health, drained),
+      ? `${JSON.stringify({ breaker, quarantined })}\n`
+      : statusText(breaker, quarantined),
   )
   return 0
 }

@@ -363,7 +363,7 @@ export function standingOf(owner: RowOwnerCustody): HitStanding {
  *   - `multiple_owned_rows`: every row owned, none FK-dominating the rest (and no owner readback narrowed them);
  *   - `unowned_copy`: some located row is not the owner's (foreign, unproven, identity-unresolved);
  *   - `unkeyed_companion`: a composite-key / key-less row holds it beside another row;
- *   - `multiple_cells`: the one picked row holds it in several cells;
+ *   - `token_unread`: the engine matched the one picked row, but no cell of it reads the token back;
  *   - `multiple_databases`: rows in several reachable databases hold it.
  */
 export type AmbiguousCause =
@@ -371,7 +371,7 @@ export type AmbiguousCause =
   | 'multiple_owned_rows'
   | 'unowned_copy'
   | 'unkeyed_companion'
-  | 'multiple_cells'
+  | 'token_unread'
   | 'multiple_databases'
 
 /** The causes one request's located rows in one database settle to (`requestVerdict`). */

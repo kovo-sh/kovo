@@ -42,6 +42,10 @@ const isPolicyRefusal = (r: RunWireSummary): boolean =>
   r.reading === 'refused_document' ||
   (r.reading === 'refused' && foldStatus(r.status).kind === 'forbidden')
 
+/** A cut answer counts: the status served it, and what it holds is asked of the whole exchange (`dominatesOnWire`). */
+const isServed = (r: RunWireSummary): boolean =>
+  r.reading === 'served' || r.reading === 'served_unread'
+
 /** The run's object-free reads that served `peer` and refused `actor`, never the reverse: per operation, the first pair of each two universes. */
 function rankingPairsOf(
   rows: readonly RunWireSummary[],
@@ -52,9 +56,8 @@ function rankingPairsOf(
   const reads = rows.filter(r => r.origin === origin && r.isReadOperation && r.namesNoObject)
   const by = (who: string, holds: (r: RunWireSummary) => boolean): readonly RunWireSummary[] =>
     reads.filter(r => r.personaHandle === who && holds(r))
-  const served = (r: RunWireSummary): boolean => r.reading === 'served'
-  const [peerServed, peerRefused] = [by(peer, served), by(peer, isPolicyRefusal)]
-  const [actorServed, actorRefused] = [by(actor, served), by(actor, isPolicyRefusal)]
+  const [peerServed, peerRefused] = [by(peer, isServed), by(peer, isPolicyRefusal)]
+  const [actorServed, actorRefused] = [by(actor, isServed), by(actor, isPolicyRefusal)]
   const pairs = new Map<string, readonly [string, string]>()
   for (const refused of actorRefused) {
     const { operationKey, target } = refused
@@ -78,7 +81,7 @@ function ownRefusalsOf(
   const own = rows.filter(
     r => r.origin === origin && r.personaHandle === actor && r.isReadOperation && r.namesNoObject,
   )
-  const served = new Set(own.flatMap(r => (r.reading === 'served' ? [r.operationKey] : [])))
+  const served = new Set(own.flatMap(r => (isServed(r) ? [r.operationKey] : [])))
   const refused = new Map<string, string>()
   for (const r of own) {
     const key = JSON.stringify([r.operationKey, r.forkId])
@@ -103,7 +106,7 @@ function partitionPairOf(
   )
   const refusals = onRoute.filter(r => r.personaHandle === probe.actorPersona && isPolicyRefusal(r))
   for (const w of onRoute) {
-    if (w.personaHandle !== peer || w.reading !== 'served') continue
+    if (w.personaHandle !== peer || !isServed(w)) continue
     const refused = refusals.find(
       r => r.target.document === w.target.document && r.target.objectKey === w.target.objectKey,
     )

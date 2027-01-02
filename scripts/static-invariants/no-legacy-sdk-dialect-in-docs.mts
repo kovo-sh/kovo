@@ -8,6 +8,7 @@
  *   | `follow-redirects` | `{ followRedirects: true }`                     | Fetch `redirect: 'manual' | 'error' | 'follow'` |
  *   | `retired-member`   | `kovo.http`, `kovo.browser`                     | `user.fetch(url, init)`, `user.newPage()`      |
  *   |                    | `kovo.prove`, `kovo.diff`, `kovo.bind`          | `kovo.setup` / `kovo.control` / `kovo.probe`   |
+ *   | `chain-dsl`        | `kovo.chain`, `kovo.hop`, `kovo.bindFromHop`    | `await res.json()`, `kovo.delivery(kind, { to })` |
  *
  * Only string and template literals are read (the bytes a renderer can emit), with `+` chains and `${}` holes folded; a
  * literal that is exactly `followRedirects` is an option key the runtime reads, not a doc. Comments and code are free.
@@ -36,6 +37,10 @@ const DIALECTS = {
   'retired-member': {
     pattern: /\bkovo\??\.(?:prove|diff|bind|http|browser)\b(?!-)/g,
     fix: 'use the kovo.setup / kovo.control / kovo.probe blocks, user.fetch(url, init) and user.newPage()',
+  },
+  'chain-dsl': {
+    pattern: /\bkovo\??\.(?:chain|hop|bindFromHop)\b(?!-)/g,
+    fix: 'send the value with plain user.fetch (await res.json()), or read a mail / webhook with kovo.delivery(kind, { to })',
   },
 } as const
 type LegacyDialect = keyof typeof DIALECTS
@@ -108,7 +113,7 @@ function check(ctx: RepoInvariantContext): string[] {
 const CLEAN = {
   [`${SCOPES[0]}/prompt.ts`]:
     '// kovo.mint.canary() in a comment renders nothing\nexport const LINE = "kovo.mint(\'victimCanary\')"\n' +
-    "export const HOP = 'kovo.probe(() => bob.fetch(url)); kovo.bindFromHop(hop, ptr)'\n",
+    "export const NEXT = 'kovo.probe(() => bob.fetch(url)); kovo.delivery(kind, { to })'\n",
   [`${SCOPES[1]}/runtime.ts`]:
     "export const follows = (init: object) => Object.hasOwn(init, 'followRedirects')\n" +
     "export const USAGE = \"user.fetch('/x', { redirect: 'manual', json: { path: '/y' } })\"\n",
@@ -126,6 +131,8 @@ export const invariant: RepoInvariant = {
       [`${SCOPES[1]}/fresh-doc.ts`]: `export const EXAMPLE = ${JSON.stringify("kovo.mint.canary({ kind: 'owner' })")}\n`,
       [`${SCOPES[1]}/fresh-dts.ts`]:
         'export const DTS = `/** Pass to \\`kovo.bind\\` / \\`kovo.hop\\`. */`\n',
+      [`${SCOPES[0]}/fresh-recipe.ts`]:
+        "export const RECIPE = 'kovo.chain(); const v = kovo.bindFromHop(a, ptr)'\n",
     },
   },
 }

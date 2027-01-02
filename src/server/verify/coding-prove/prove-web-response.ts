@@ -5,7 +5,7 @@
  * `bytes()` / `arrayBuffer()` / `blob()` with exact standard semantics
  * (`json()` is `JSON.parse` of the body text and rejects with a `SyntaxError` on non-JSON; XML / CSV / HTML bodies are
  * read with `text()` plus `DOMParser`), `formData()` (the native parser), and `body` / `bodyUsed` (a realm one-shot
- * byte stream, `prove-realm-fetch-web.ts`). Kovo adds only `exchangeId` (the `kovo.bind` / `kovo.hop` reference) and
+ * byte stream, `prove-realm-fetch-web.ts`). Kovo adds only `exchangeId` (the host's id of the exchange) and
  * `bodyTruncated` (the broker cut the body at its response-size cap). The async body readers are repeatable.
  *
  * Pure and read-only: nothing here touches the wire, the verdict, or custody.

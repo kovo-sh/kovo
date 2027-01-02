@@ -12,6 +12,7 @@
  * - A boolean identifies nobody. One that every persona and no visitor holds (`"active": true`) still has to hold.
  * - An answer the host could not read whole and unambiguously leaves the path unusable.
  */
+import { assertNever } from '../../../shared/run-status.ts'
 import { PERSONA_SESSION_KEEPER_LIMITS } from '../../core/budgets/run-safety-budgets-auth.ts'
 import { isHttp2xxStatus } from '../../core/http/next-flight.ts'
 import {
@@ -83,6 +84,9 @@ interface QualifiedReads {
  */
 export type IdentityMatch = 'exact' | 'anchored' | 'unreadable' | 'mismatch'
 
+/** Whether an answer may be that of a persona. `unread`: the answer, or what would tell the personas apart, was not read whole. */
+export type IdentityNaming = 'names' | 'names_nobody' | 'unread'
+
 /** An identity read of one persona. */
 export interface IdentityRead {
   readonly pathAndQuery: string
@@ -90,11 +94,18 @@ export interface IdentityRead {
   /** Whether `answer` is an `exact` match: a cookie nobody has proved gets no allowance for a value that changed. */
   readonly names: (answer: IdentityAnswer) => boolean
   /**
-   * Whether `answer` holds one value that identifies the persona, whatever its status and its other values, or cannot be
-   * read whole. Wider than any `match` but `mismatch`: only for credentials that must not sign anybody in.
+   * Whether `answer` holds one value that identifies the persona, whatever its status and its other values. Wider than any
+   * `match` but `mismatch`: only for credentials that must not sign anybody in.
    */
-  readonly mayName: (answer: IdentityAnswer) => boolean
+  readonly namingOf: (answer: IdentityAnswer) => IdentityNaming
 }
+
+/** What a page told one persona. `nothing`: no value tells it from every other caller. `unread`: an answer was not read whole. */
+type PageIdentity =
+  | { readonly kind: 'identity'; readonly read: IdentityRead }
+  | { readonly kind: 'nothing' }
+  | { readonly kind: 'unread' }
+const NOTHING: PageIdentity = { kind: 'nothing' }
 
 /** The server answered the visitor, rather than being too busy or down to. */
 export const isSettledStatus = (status: number): boolean => status < 500 && status !== 429
@@ -190,17 +201,18 @@ const interleaves = (a: QualifiedReads, b: QualifiedReads): boolean =>
 const fieldsSeen = (reads: readonly ObservedRead[]): readonly IdentityFields[] =>
   reads.flatMap(({ body }) => (body.kind === 'object' ? [body.fields] : []))
 
-/** What `path` told `handle` alone; `null`: nothing that tells it from every other caller. */
-function identityOn(path: IdentityPath, handle: string): IdentityRead | null {
+/** What `path` told `handle` alone. */
+function identityOn(path: IdentityPath, handle: string): PageIdentity {
   const { visitors, personas, pathAndQuery } = path
-  if (visitors.length < STEADY_READS || !visitors.every(v => isSettledStatus(v.status))) return null
+  if (visitors.length < STEADY_READS || !visitors.every(v => isSettledStatus(v.status)))
+    return NOTHING
   const everyRead = [...visitors, ...[...personas.values()].flat()]
-  if (everyRead.some(r => r.body.kind === 'unreadable')) return null
+  if (everyRead.some(r => r.body.kind === 'unreadable')) return { kind: 'unread' }
   const qualified = [...personas].flatMap(([h, reads]) => qualify(h, reads) ?? [])
   const own = qualified.find(q => q.handle === handle)
-  if (own === undefined) return null
+  if (own === undefined) return NOTHING
   const peers = qualified.filter(q => q !== own && interleaves(own, q))
-  if (peers.length === 0) return null
+  if (peers.length === 0) return NOTHING
   const visitorFields = fieldsSeen(visitors)
   const others = [...personas].filter(([h]) => h !== handle).flatMap(([, reads]) => reads)
   const otherFields = [...visitorFields, ...fieldsSeen(others)]
@@ -210,7 +222,7 @@ function identityOn(path: IdentityPath, handle: string): IdentityRead | null {
     const isShared = otherFields.some(f => f.identifiers.get(at)?.wire === wire)
     return isParallel && !isShared && !named.has(raw)
   })
-  if (ownIds.length === 0) return null
+  if (ownIds.length === 0) return NOTHING
   const signedInOnly = [...own.booleans].filter(
     ([at, value]) =>
       qualified.every(q => q.booleans.get(at) === value) &&
@@ -236,16 +248,16 @@ function identityOn(path: IdentityPath, handle: string): IdentityRead | null {
       ? 'anchored'
       : 'mismatch'
   }
-  return {
-    pathAndQuery,
-    match,
-    names: answer => match(answer) === 'exact',
-    mayName: ({ body }) => {
-      const seen = observe(body)
-      if (seen.kind !== 'object') return seen.kind === 'unreadable'
-      return ownIds.some(([at, { wire }]) => seen.fields.identifiers.get(at)?.wire === wire)
-    },
+  const namingOf = ({ body }: IdentityAnswer): IdentityNaming => {
+    const seen = observe(body)
+    if (seen.kind === 'unreadable') return 'unread'
+    if (seen.kind === 'nothing') return 'names_nobody'
+    const { identifiers } = seen.fields
+    const isNamed = ownIds.some(([at, { wire }]) => identifiers.get(at)?.wire === wire)
+    return isNamed ? 'names' : 'names_nobody'
   }
+  const names = (answer: IdentityAnswer): boolean => match(answer) === 'exact'
+  return { kind: 'identity', read: { pathAndQuery, match, names, namingOf } }
 }
 
 export class PersonaIdentityReads {
@@ -285,20 +297,35 @@ export class PersonaIdentityReads {
   /** A path that tells `handle` from every other caller; `null`: the run has shown none on `origin`. */
   readOf(runKey: string, origin: string, handle: string): IdentityRead | null {
     for (const path of this.#runs.get(runKey)?.values() ?? []) {
-      const read = path.origin === origin ? identityOn(path, handle) : null
-      if (read !== null) return read
+      if (path.origin !== origin) continue
+      const on = identityOn(path, handle)
+      if (on.kind === 'identity') return on.read
     }
     return null
   }
 
   /**
    * Whether `answer` may be that of any persona a page of `origin` tells apart. Stricter than `names`: it is asked of
-   * cookies that must not sign anybody in, so a partial or unreadable answer counts as a persona's.
+   * cookies that must not sign anybody in, so a partial answer names, and a page or an answer not read whole is a doubt.
    */
-  namesAnyPersona(runKey: string, origin: string, answer: IdentityAnswer): boolean {
-    return [...(this.#runs.get(runKey)?.values() ?? [])]
+  namesAnyPersona(runKey: string, origin: string, answer: IdentityAnswer): IdentityNaming {
+    const namings = [...(this.#runs.get(runKey)?.values() ?? [])]
       .filter(path => path.origin === origin)
-      .some(path => [...path.personas.keys()].some(h => identityOn(path, h)?.mayName(answer)))
+      .flatMap(path => [...path.personas.keys()].map(h => identityOn(path, h)))
+      .map((on): IdentityNaming => {
+        switch (on.kind) {
+          case 'identity':
+            return on.read.namingOf(answer)
+          case 'nothing':
+            return 'names_nobody'
+          case 'unread':
+            return 'unread'
+          default:
+            return assertNever(on, 'PageIdentity')
+        }
+      })
+    if (namings.includes('names')) return 'names'
+    return namings.includes('unread') ? 'unread' : 'names_nobody'
   }
 
   disposeRun(runKey: string): void {

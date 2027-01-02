@@ -296,7 +296,7 @@ describe('the chain the Script API teaches', () => {
   /** The preamble's own two lines, with the scenario's two requests and its caller filled in. */
   const TAUGHT = ((): string => {
     const lines = CODING_SWARM_PROOF_API_PREAMBLE.split('\n')
-    const at = lines.findIndex(l => l.startsWith('  kovo.chain(); '))
+    const at = lines.findIndex(l => l.startsWith('  const { token } = await '))
     assert.ok(at > 0, 'a chain composition in the preamble')
     return [
       "const alice = kovo.user('bob')",
@@ -318,18 +318,13 @@ describe('the chain the Script API teaches', () => {
     assert.deepEqual(await grade(chainDecision, TAUGHT), { pass: true })
   })
 
-  it('the same requests without the chain, or without a marked probe, settle nothing', async () => {
-    const byHand = [
-      "const a = await (await kovo.users.anon.fetch('/api/share/status')).json()",
-      "await kovo.probe(() => kovo.user('bob').fetch('/api/statements/export?token=' + a.token))",
-    ].join('\n')
-    const unmarked = TAUGHT.replace(
-      /await kovo\.probe\(async \(\) => \{ (.*?); return r \}\)/,
-      '$1',
-    )
+  it('a token typed by hand, or a probe left unmarked, settles nothing', async () => {
+    const typed =
+      "await kovo.probe(() => kovo.user('bob').fetch('/api/statements/export?token=none'))"
+    const unmarked = TAUGHT.replace(/await kovo\.probe\(\(\) => (.*)\)$/m, 'await $1')
     assert.doesNotMatch(unmarked, /kovo\.probe/)
     for (const [code, reason] of [
-      [byHand, 'effect_policy_open'],
+      [typed, 'rbac_probe_not_served'],
       [unmarked, 'universal_no_candidate'],
     ] as const) {
       const out = await failureOf(chainDecision, code)
