@@ -19,9 +19,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import type { PlaywrightStorageState } from '../../src/server/boundary/auth/browser-session-auth.ts'
-import { SessionLivenessError } from '../../src/server/boundary/auth/session-liveness.ts'
 import { readPersonaCapture } from '../../src/server/boundary/custody/vault.ts'
 import { refreshBrowserSessionForTest } from '../helpers/browser-session-test-factory.ts'
+import { SignInFailed } from '../helpers/sign-in-result.ts'
 import { assertLayoutGates } from './_gates.ts'
 
 async function chromiumMissing(): Promise<string | null> {
@@ -144,9 +144,9 @@ test('Chromium: sign-in landings (redirect or replaceState) and a 401 handshake 
   for (const [mode, httpStatus] of cases) {
     const bundlePath = join(dir, `${mode}.json`)
     await assert.rejects(refresh(mode, bundlePath), (err: unknown) => {
-      assert.ok(err instanceof SessionLivenessError, `${mode}: ${String(err)}`)
-      assert.equal(err.code, 'SESSION_DEAD', mode)
-      assert.equal(err.evidence?.httpStatus, httpStatus, mode)
+      assert.ok(err instanceof SignInFailed, `${mode}: ${String(err)}`)
+      assert.ok(err.failure.kind === 'session_ended', `${mode}: ${err.failure.kind}`)
+      assert.equal(err.failure.evidence.httpStatus, httpStatus, mode)
       return true
     })
     assertCaptureNotRefreshed(bundlePath, storageState, origin, mode)

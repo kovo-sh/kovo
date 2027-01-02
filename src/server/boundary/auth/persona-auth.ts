@@ -448,9 +448,9 @@ export class PersonaAuthManager {
       case 'browser_session': {
         if (isBrowserSessionConfig(config)) {
           const verifyOrigin = preferredVerifyOrigin(persona, config) ?? targetOrigin
-          return ok(await this.authenticateBrowserSession(
+          return await this.authenticateBrowserSession(
             deps, storage, projectId, persona, config, verifyOrigin, signal, tenantId, runId, persist,
-          ))
+          )
         }
         const factorRun: SignInFactorRun = runId === undefined ? { kind: 'no_run' } : { kind: 'run', runId }
         const { signIn } = credentialRequest(persona)
@@ -698,7 +698,7 @@ export class PersonaAuthManager {
   protected async authenticateBrowserSession(
     deps: PersonaAuthStrategyDeps,
     ...args: StrategyArgs<typeof browserSessionLoginStrategy>
-  ): Promise<AuthenticateResult> {
+  ): ReturnType<typeof browserSessionLoginStrategy> {
     return await browserSessionLoginStrategy(deps, ...args)
   }
 }
@@ -725,7 +725,7 @@ class ForkPersonaAuthManager extends PersonaAuthManager {
   }
 
   /** A captured browser session refreshes through a pooled browser context whose egress no fork confines. */
-  protected override authenticateBrowserSession(): Promise<AuthenticateResult> {
+  protected override authenticateBrowserSession(): ReturnType<typeof browserSessionLoginStrategy> {
     const reason = 'A captured browser session cannot be refreshed inside a lab fork.'
     return Promise.reject(new PersonaAuthError('UNSUPPORTED_ADAPTER', reason))
   }

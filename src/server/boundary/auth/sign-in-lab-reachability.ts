@@ -93,8 +93,8 @@ export function notReached(observed: UnansweredNavigation['observed']): boolean 
   }
 }
 
-/** The navigation Kovo's egress proxy answered itself because the host gave it no address or no answer, or null. */
-export function unansweredNavigation(response: unknown): UnansweredNavigation | null {
+/** The address and the headers of a navigation's response, or null when the driver gave none. */
+function answerOf(response: unknown): { at: URL; said: Record<string, string> } | null {
   if (typeof response !== 'object' || response === null) return null
   const { url, headers } = response as {
     url?: () => string
@@ -102,14 +102,30 @@ export function unansweredNavigation(response: unknown): UnansweredNavigation | 
   }
   if (typeof url !== 'function' || typeof headers !== 'function') return null
   const at = URL.parse(url.call(response))
-  if (at === null) return null
-  const said = headers.call(response)
+  return at && { at, said: headers.call(response) }
+}
+
+/** The navigation Kovo's egress proxy answered itself because the host gave it no address or no answer, or null. */
+export function unansweredNavigation(response: unknown): UnansweredNavigation | null {
+  const answer = answerOf(response)
+  if (answer === null) return null
+  const { at, said } = answer
   const own = ownAnswerReason(at.href, said)
   if (own !== null) return { url: at, observed: own }
   const denied = headerCI(said, 'x-kovo-egress-denied')
   return denied === 'dns_empty' || denied === 'lab_not_running'
     ? { url: at, observed: 'host_unresolved' }
     : null
+}
+
+/**
+ * The address of a plain-HTTP navigation that Kovo's egress proxy refused to let out, or null. Over https the proxy sees no
+ * response, so what stands there is the app's own word.
+ */
+export function refusedNavigation(response: unknown): URL | null {
+  const answer = answerOf(response)
+  if (answer?.at.protocol !== 'http:' || unansweredNavigation(response) !== null) return null
+  return headerCI(answer.said, 'x-kovo-egress-denied') ? answer.at : null
 }
 
 /** The lab app that is down when `navigation` went to one of the persona's own lab origins, or null. */

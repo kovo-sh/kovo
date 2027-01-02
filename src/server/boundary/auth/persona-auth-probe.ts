@@ -471,7 +471,6 @@ async function signInAgain(
       const refused = { signIn: null, retryAfterSec: null, authHint: scrub(err.message) }
       return { kind: 'verdict', result: { ...unopened, outcome: 'refused', ...refused } }
     }
-    // Liveness refusals keep their typed code/verdict and carry an actionable, secret-free message.
     throw personaSignInFailureError(err, scrub)
   }
 }

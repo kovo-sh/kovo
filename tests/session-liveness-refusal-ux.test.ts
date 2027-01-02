@@ -2,7 +2,7 @@ import { asAuthBrowserDriver, idleBrowserCdp } from './helpers/auth-browser-driv
 import type { AuthBrowserDriver } from '../src/server/boundary/auth/auth-browser-driver.ts'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { assertBrowserSessionLive } from '../src/server/boundary/auth/browser-session-auth-document.ts'
+import { checkBrowserSessionLive } from '../src/server/boundary/auth/browser-session-auth-document.ts'
 import type {
   BrowserSessionChromiumLaunchOptions,
   PlaywrightStorageState,
@@ -10,13 +10,16 @@ import type {
 import {
   describeSessionLivenessRefusal,
   personaSignInFailureError,
-  sessionLivenessRefusalError,
+  sessionLivenessEvidence,
+  unprovenSession,
+  type FailedSessionCheck,
+  type UnprovenSession,
 } from '../src/server/boundary/auth/session-liveness-refusal.ts'
-import {
-  fingerprintLoginShell,
-  SessionLivenessError,
-} from '../src/server/boundary/auth/session-liveness.ts'
+import { fingerprintLoginShell } from '../src/server/boundary/auth/session-liveness.ts'
+import { checkedSignInOf } from '../src/server/boundary/auth/sign-in-failure-outcome.ts'
+import { isErr } from '../src/server/core/fx/result.ts'
 import { refreshBrowserSessionForTest } from './helpers/browser-session-test-factory.ts'
+import { SignInFailed } from './helpers/sign-in-result.ts'
 
 const APP = 'https://app.example.test'
 const IDP_SIGN_IN = 'https://accounts.example.test/sign-in'
@@ -34,42 +37,45 @@ interface ProbeFixture {
   isNavigationCurrent?: () => boolean
 }
 
-async function refusal(fixture: ProbeFixture): Promise<SessionLivenessError> {
+async function refusal(fixture: ProbeFixture): Promise<UnprovenSession> {
+  const checked = await checkBrowserSessionLive({
+    page: { url: () => fixture.pageUrl },
+    navResponse: {
+      url: () => fixture.responseUrl ?? fixture.pageUrl,
+      status: () => fixture.status,
+      headers: () => fixture.headers ?? {},
+      text: async () => '<html><main>page</main></html>',
+      request: () => ({
+        method: () => 'GET',
+        headers: () => ({ cookie: `session=${COOKIE}`, authorization: `Bearer ${TOKEN}` }),
+      }),
+    },
+    verifyPath: VERIFY_PATH,
+    ...(fixture.isNavigationCurrent ? { isNavigationCurrent: fixture.isNavigationCurrent } : {}),
+    signature: {
+      requestOrigin: APP,
+      ...(fixture.loginUrl ? { loginUrl: fixture.loginUrl } : {}),
+    },
+  })
+  assert.ok(isErr(checked), 'expected the liveness probe to refuse')
+  return checked.error
+}
+
+/** The words of a sign-in check (`kovo persona test`) that ended with `failure`. */
+function checkWords(failure: FailedSessionCheck, scrub: (message: string) => string): string {
   try {
-    await assertBrowserSessionLive({
-      page: { url: () => fixture.pageUrl },
-      navResponse: {
-        url: () => fixture.responseUrl ?? fixture.pageUrl,
-        status: () => fixture.status,
-        headers: () => fixture.headers ?? {},
-        text: async () => '<html><main>page</main></html>',
-        request: () => ({
-          method: () => 'GET',
-          headers: () => ({ cookie: `session=${COOKIE}`, authorization: `Bearer ${TOKEN}` }),
-        }),
-      },
-      verifyPath: VERIFY_PATH,
-      ...(fixture.isNavigationCurrent ? { isNavigationCurrent: fixture.isNavigationCurrent } : {}),
-      signature: {
-        requestOrigin: APP,
-        ...(fixture.loginUrl ? { loginUrl: fixture.loginUrl } : {}),
-      },
-    })
+    checkedSignInOf(failure, scrub)
   } catch (err) {
-    assert.ok(
-      err instanceof SessionLivenessError,
-      `expected SessionLivenessError, got ${String(err)}`,
-    )
-    return err
+    return personaSignInFailureError(err, scrub).message
   }
-  assert.fail('expected the liveness probe to refuse')
+  assert.fail('a captured session has no sign-in to judge')
 }
 
 test('off-origin landing without login URL names the sanitized origin/path and never the query', async () => {
   const err = await refusal({ pageUrl: `${IDP_SIGN_IN}?ticket=${TICKET}#frag`, status: 200 })
-  assert.equal(err.code, 'SESSION_INCONCLUSIVE')
-  assert.deepEqual(err.verdict, { status: 'inconclusive', reason: 'unexpected_status' })
-  assert.equal(err.evidence?.landingOriginPath, IDP_SIGN_IN)
+  assert.ok(err.kind === 'session_undecided', err.kind)
+  assert.equal(err.reason, 'unexpected_status')
+  assert.equal(err.evidence.landingOriginPath, IDP_SIGN_IN)
   const message = describeSessionLivenessRefusal(err)
   assert.match(
     message,
@@ -88,8 +94,8 @@ test('same landing with the login URL configured stays dead and asks for re-capt
     status: 200,
     loginUrl: IDP_SIGN_IN,
   })
-  assert.equal(err.code, 'SESSION_DEAD')
-  assert.deepEqual(err.verdict, { status: 'dead', reason: 'redirect_login' })
+  assert.ok(err.kind === 'session_ended', err.kind)
+  assert.equal(err.reason, 'redirect_login')
   const message = describeSessionLivenessRefusal(err)
   assert.match(message, /^Session expired — re-capture this browser session\./)
   assert.ok(!message.includes(TICKET), message)
@@ -97,8 +103,9 @@ test('same landing with the login URL configured stays dead and asks for re-capt
 
 test('HTTP 404 on the verify route reports the status', async () => {
   const err = await refusal({ pageUrl: `${APP}${VERIFY_PATH}`, status: 404 })
-  assert.deepEqual(err.verdict, { status: 'inconclusive', reason: 'unexpected_status' })
-  assert.equal(err.evidence?.httpStatus, 404)
+  assert.ok(err.kind === 'session_undecided', err.kind)
+  assert.equal(err.reason, 'unexpected_status')
+  assert.equal(err.evidence.httpStatus, 404)
   const message = describeSessionLivenessRefusal(err)
   assert.match(message, /HTTP 404/)
   assert.match(message, /https:\/\/app\.example\.test\/dashboard/)
@@ -110,36 +117,40 @@ test('unstable navigation reports no matched status instead of a bare reason cod
     status: 200,
     isNavigationCurrent: () => false,
   })
-  assert.equal(err.code, 'SESSION_INCONCLUSIVE')
-  assert.equal(err.evidence?.httpStatus, null)
+  assert.equal(err.kind, 'session_undecided')
+  assert.equal(err.evidence.httpStatus, null)
   const message = describeSessionLivenessRefusal(err)
   assert.match(message, /navigation was unstable during settle/)
   assert.match(message, /no HTTP status matched the page/)
   assert.ok(!message.includes('unexpected_status'), message)
 })
 
+/** A refusal whose page had no address and no status. */
+const UNBOUND = unprovenSession(
+  { status: 'inconclusive', reason: 'unexpected_status' },
+  sessionLivenessEvidence({
+    ...{ status: undefined, finalUrl: undefined, verifyPath: VERIFY_PATH, requestOrigin: APP },
+    loginUrl: undefined,
+  }),
+)
+
 test('refusals with no bound probe still explain the unstable settle', () => {
-  const err = new SessionLivenessError({ status: 'inconclusive', reason: 'unexpected_status' })
-  assert.match(describeSessionLivenessRefusal(err), /navigation was unstable during settle/)
+  assert.match(describeSessionLivenessRefusal(UNBOUND), /navigation was unstable during settle/)
 })
 
-test('formatted refusal never leaks header, cookie, token, or query fixtures and keeps its typed code', async () => {
+test('formatted refusal never leaks header, cookie, token, or query fixtures', async () => {
   const err = await refusal({
     pageUrl: `${IDP_SIGN_IN}?ticket=${TICKET}&access_token=${TOKEN}`,
     responseUrl: `${IDP_SIGN_IN}?ticket=${TICKET}&access_token=${TOKEN}`,
     status: 200,
     headers: { 'set-cookie': `session=${COOKIE}`, authorization: `Bearer ${TOKEN}` },
   })
-  const rethrown = sessionLivenessRefusalError(err, message =>
-    message.replaceAll('accounts', '[redacted]'),
-  )
-  assert.ok(rethrown instanceof SessionLivenessError)
-  assert.equal(rethrown.code, err.code)
-  assert.deepEqual(rethrown.verdict, err.verdict)
-  assert.match(rethrown.message, /\[redacted\]\.example\.test\/sign-in/)
+  const words = checkWords(err, message => message.replaceAll('accounts', '[redacted]'))
+  assert.match(words, /\[redacted\]\.example\.test\/sign-in/)
   for (const message of [
     describeSessionLivenessRefusal(err),
-    rethrown.message,
+    words,
+    err.message,
     JSON.stringify(err.evidence),
   ]) {
     for (const secret of [TICKET, COOKIE, TOKEN, 'access_token', 'Bearer']) {
@@ -268,11 +279,11 @@ test('post-liveness route or origin change still refuses with sanitized landing 
   ]
   for (const [navigation, landing, httpStatus] of cases) {
     await assert.rejects(refreshWith(navigation), (err: unknown) => {
-      assert.ok(err instanceof SessionLivenessError, String(err))
-      assert.equal(err.code, 'SESSION_INCONCLUSIVE')
-      assert.equal(err.evidence?.landingOriginPath, landing)
-      assert.equal(err.evidence?.httpStatus, httpStatus)
-      const evidence = JSON.stringify(err.evidence)
+      assert.ok(err instanceof SignInFailed, String(err))
+      assert.ok(err.failure.kind === 'session_undecided', err.failure.kind)
+      assert.equal(err.failure.evidence.landingOriginPath, landing)
+      assert.equal(err.failure.evidence.httpStatus, httpStatus)
+      const evidence = JSON.stringify(err.failure.evidence)
       for (const secret of [TICKET, TOKEN, '?']) assert.ok(!evidence.includes(secret), evidence)
       return true
     })
@@ -288,23 +299,15 @@ test('Verify-all formatting turns a refresher refusal into the actionable messag
     (err: unknown) => err,
   )
   const scrub = (message: string) => message.replaceAll(COOKIE, '[redacted]')
-  for (const err of [thrown, { ...(thrown as object), name: 'SessionLivenessError' }]) {
-    const formatted = personaSignInFailureError(err, scrub)
-    assert.ok(formatted instanceof SessionLivenessError)
-    assert.equal(formatted.code, 'SESSION_INCONCLUSIVE')
-    assert.match(
-      formatted.message,
-      /Verify page landed on https:\/\/accounts\.example\.test\/sign-in \(HTTP 200\)/,
-    )
-    assert.ok(!formatted.message.includes('Browser session refresh refused'), formatted.message)
-    assert.ok(!formatted.message.includes(TOKEN), formatted.message)
-  }
-  const bare = personaSignInFailureError(
-    new SessionLivenessError({ status: 'inconclusive', reason: 'unexpected_status' }),
-    scrub,
+  assert.ok(thrown instanceof SignInFailed && thrown.failure.kind === 'session_undecided')
+  const said = checkWords(thrown.failure, scrub)
+  assert.match(
+    said,
+    /Verify page landed on https:\/\/accounts\.example\.test\/sign-in \(HTTP 200\)/,
   )
-  assert.match(bare.message, /navigation was unstable during settle/)
+  assert.ok(!said.includes('Browser session refresh refused'), said)
+  assert.ok(!said.includes(TOKEN), said)
+  assert.match(checkWords(UNBOUND, scrub), /navigation was unstable during settle/)
   const other = personaSignInFailureError(new Error(`login failed for ${COOKIE}`), scrub)
-  assert.ok(!(other instanceof SessionLivenessError))
   assert.equal(other.message, 'login failed for [redacted]')
 })

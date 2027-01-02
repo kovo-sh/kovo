@@ -49,11 +49,24 @@ import { deriveExpRefreshSchedule } from './observed-custody-manifest.ts'
 import {
   calibrationForRequest,
   normalizeVerifyPath,
-  SessionLivenessError,
   wireTruthStorageBearer,
 } from './session-liveness.ts'
-import { assertBrowserSessionLive } from './browser-session-auth-document.ts'
-import { sanitizedOriginPath, sessionLivenessEvidence } from './session-liveness-refusal.ts'
+import { checkBrowserSessionLive } from './browser-session-auth-document.ts'
+import {
+  sanitizedOriginPath,
+  sessionLivenessEvidence,
+  unprovenSession,
+  type FailedSessionRefresh,
+  type UnprovenSession,
+} from './session-liveness-refusal.ts'
+import { err, isErr, ok, type Err, type Result } from '../../core/fx/result.ts'
+import { unansweredSignInMessage } from './login-observation.ts'
+import {
+  refusedNavigation,
+  unansweredNavigation,
+  type UnansweredNavigation,
+} from './sign-in-lab-reachability.ts'
+import { failedOpening } from './sign-in-observation.ts'
 
 /** Both URLs are http(s) with the same `origin + pathname` (query and fragment ignored). */
 function sameOriginPath(a: string, b: string): boolean {
@@ -187,15 +200,43 @@ function refreshSeedCookie(recorded: PlaywrightStorageState['cookies'][number]):
   return own === cookie.partitionKey ? { ...cookie, _crHasCrossSiteAncestor: false } : cookie
 }
 
+/** Nobody answered the navigation of the check. */
+function unchecked(
+  { url, observed }: UnansweredNavigation,
+  { personaOrigins }: AuthOriginPolicy,
+): FailedSessionRefresh {
+  const page = sanitizedOriginPath(url.href)
+  const askedOf = personaOrigins.has(url.origin) ? 'app' : 'identity_provider'
+  const why =
+    observed === 'host_unresolved'
+      ? `The host name of ${page} does not resolve.`
+      : unansweredSignInMessage({ askedOf, method: 'GET', url: page, why: observed })
+  const message = `${why} So nobody judged the session.`
+  return { kind: 'session_unchecked', message, observation: null }
+}
+
+/** The failure of a check whose page Kovo's own proxy made, or null when the app answered. */
+function notAsked(response: unknown, policy: AuthOriginPolicy): FailedSessionRefresh | null {
+  const unanswered = unansweredNavigation(response)
+  if (unanswered !== null) return unchecked(unanswered, policy)
+  const refused = refusedNavigation(response)
+  if (refused === null) return null
+  const message =
+    `Kovo refused to open ${sanitizedOriginPath(refused.href)} for the session check, because no session may go to that ` +
+    'address. So nobody judged the session.'
+  return { kind: 'origin_refused', message, observation: null }
+}
+
 /**
  * Load a persisted Playwright `storageState` into a fresh headless Chromium context routed
  * through `EgressGateway.createLoopbackProxy`, navigate to the admitted verify URL, wait until the app's own JS SDK has
  * rotated any short-lived JWT/session cookies and fallen silent, persist the refreshed `storageState` back to disk
- * (`0600`), and return fresh `MintedPersonaSession` material.
+ * (`0600`), and return fresh `MintedPersonaSession` material. A page load that failed for a reason the browser does not tell
+ * throws.
  */
 export async function refreshBrowserSession(
   options: RefreshBrowserSessionOptions,
-): Promise<RefreshedBrowserSession> {
+): Promise<Result<RefreshedBrowserSession, FailedSessionRefresh>> {
   const { signal, target } = options
   throwIfRefreshAborted(signal, 'before start')
   assertAdmittedRefreshTarget(target)
@@ -273,10 +314,36 @@ export async function refreshBrowserSession(
     const latestDocumentNow = () => observer.snapshot().latestDocument
     const navigationEpochNow = () => observer.snapshot().navigationEpoch
 
-    const navResponse = await page.goto(verifyUrl.href, {
-      waitUntil: 'domcontentloaded',
-      timeout: timeoutMs,
-    })
+    /** A session whose replacement cookie the browser dropped names that cookie; the verdict stays what it was. */
+    const refuse = async (failure: UnprovenSession): Promise<Err<UnprovenSession>> => {
+      throwIfRefreshAborted(signal, 'while checking the session')
+      const { exchanges } = await observer.settleCustody()
+      throwIfRefreshAborted(signal, 'while settling the wire record')
+      const droppedSecureCookie = droppedSecureCookieReason(
+        `Session refresh on ${targetUrl.origin}${verifyUrl.pathname}`,
+        exchanges,
+        whenCanonicalOrigin(origin => isLabCredentialOrigin(egressPolicy, origin)),
+      )
+      if (!droppedSecureCookie) return err(failure)
+      const message = `${failure.message} ${droppedSecureCookie}`
+      return err({ ...failure, message, evidence: { ...failure.evidence, droppedSecureCookie } })
+    }
+
+    const opened = await page
+      .goto(verifyUrl.href, { waitUntil: 'domcontentloaded', timeout: timeoutMs })
+      .then(ok, (error: unknown) => {
+        if (failedOpening(error).kind !== 'timed_out') throw error
+        return err(unchecked({ url: verifyUrl, observed: 'time_limit' }, egressPolicy))
+      })
+    throwIfRefreshAborted(signal, 'during navigation')
+    if (isErr(opened)) return opened
+    const navResponse = opened.value
+    const unasked = notAsked(navResponse, egressPolicy)
+    if (unasked !== null) {
+      // The proxy of a tripped kill switch refuses every address.
+      options.containment.killSwitch.assertAllowed(options.containment.tenantId)
+      return err(unasked)
+    }
     const verifyEpoch = navigationEpochNow()
     const landedUrl = page.url()
     // Attested only with main-frame document tracking: no newer document response replaced the verified one.
@@ -284,7 +351,6 @@ export async function refreshBrowserSession(
     const isSameDocument = () => !tracksDocuments || isTrackedSameDocument()
     const isNavigationCurrent = () =>
       navigationEpochNow() === verifyEpoch && verifyPage.url() === landedUrl && isSameDocument()
-    throwIfRefreshAborted(signal, 'during navigation')
 
     // The app's own JS SDK refreshes its tokens in the background, often on a timer some time after the load: go on once
     // the loaded page has stayed silent for the refresh's own, longer window.
@@ -295,7 +361,7 @@ export async function refreshBrowserSession(
     )
     throwIfRefreshAborted(signal, 'while settling')
     // Behavioral liveness: login redirect / login shell / 401 / GraphQL UNAUTHENTICATED / MFA never yield `refreshed`.
-    await assertBrowserSessionLive({
+    const live = await checkBrowserSessionLive({
       page,
       navResponse,
       verifyPath,
@@ -312,6 +378,7 @@ export async function refreshBrowserSession(
         loginUrl: options.loginUrl,
       },
     })
+    if (isErr(live)) return await refuse(live.error)
 
     const freshRead = await readContextStorageState(context, page)
     throwIfRefreshAborted(signal, 'while reading storage state')
@@ -326,16 +393,15 @@ export async function refreshBrowserSession(
       latestDocument !== undefined &&
       sameOriginPath(settledUrl, latestDocument.url())
     if (!isNavigationCurrent() && !sameDocumentHistoryUpdate) {
-      throw new SessionLivenessError(
-        { status: 'inconclusive', reason: 'unexpected_status' },
-        sessionLivenessEvidence({
-          status: boundDocumentStatus(latestDocument ?? navResponse, settledUrl),
-          finalUrl: settledUrl,
-          verifyPath,
-          requestOrigin: targetUrl.origin,
-          loginUrl: options.loginUrl,
-        }),
-      )
+      const evidence = sessionLivenessEvidence({
+        status: boundDocumentStatus(latestDocument ?? navResponse, settledUrl),
+        finalUrl: settledUrl,
+        verifyPath,
+        requestOrigin: targetUrl.origin,
+        loginUrl: options.loginUrl,
+      })
+      const verdict = { status: 'inconclusive', reason: 'unexpected_status' } as const
+      return await refuse(unprovenSession(verdict, evidence))
     }
     const freshJar = normalizePlaywrightStorageState(
       carryUnreadPlanes(freshRead, inputStorageState, requireCanonicalOrigin(settledUrl)),
@@ -437,26 +503,15 @@ export async function refreshBrowserSession(
         ? minted
         : commitCapturedSession(options.persistCredentialPath, { capture, session: minted })
 
-    return {
+    return ok({
       session,
       capture,
       cookiesCount: capture.cookies.length,
       observedHeaders: capture.observedHeaders,
       ...(session.expiresAt ? { expiresAt: session.expiresAt } : {}),
-    }
-  } catch (err) {
-    // A dead session whose replacement cookie the browser dropped names that cookie; the verdict stays what it was.
-    if (err instanceof SessionLivenessError && err.evidence && !signal?.aborted) {
-      const { exchanges } = await observer.settleCustody()
-      const droppedSecureCookie = droppedSecureCookieReason(
-        `Session refresh on ${targetUrl.origin}${verifyUrl.pathname}`,
-        exchanges,
-        whenCanonicalOrigin(origin => isLabCredentialOrigin(egressPolicy, origin)),
-      )
-      if (droppedSecureCookie)
-        throw new SessionLivenessError(err.verdict, { ...err.evidence, droppedSecureCookie })
-    }
-    throw normalizeRefreshAbortError(err, signal) // abort-racing teardown noise -> typed cancellation
+    })
+  } catch (error) {
+    throw normalizeRefreshAbortError(error, signal) // abort-racing teardown noise -> typed cancellation
   } finally {
     await browserSession?.close()
   }
