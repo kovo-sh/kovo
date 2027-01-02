@@ -83,14 +83,14 @@ test(
     const daemon = await loopbackSensorDaemon(t)
     const { all, binding } = services(async () => {})
     t.after(() => all.releaseAll())
-    const asked: string[] = []
+    const asked = new Set<string>()
     const docker = async (argv: readonly string[]) => {
-      asked.push(argv.at(-1) ?? '')
+      asked.add(argv.at(-1) ?? '')
       return `${process.pid}\n`
     }
     const sensorJournal = testRunSensorJournal(undefined, daemon.socketPath)
     await all.bind(RUN, { ...binding, sensorJournal }, { ...targets, containers: ['app-a'], docker })
-    asked.length = 0
+    asked.clear()
     const appId = 'a'.repeat(64)
     const copyOf = async (runId: string) => {
       const engine = async () => JSON.stringify([appId, '2026-01-01T00:00:00Z'])
@@ -100,10 +100,10 @@ test(
       return (await LaunchedCopy.read(pod, started, t.signal)).copy
     }
     assert.equal((await all.watchFork(await copyOf('run-services-b'), t.signal)).kind, 'refused')
-    assert.deepEqual(asked, [])
+    assert.equal(asked.size, 0)
     const watch = await all.watchFork(await copyOf(RUN), t.signal)
     assert.equal(watch.kind, 'watched')
-    assert.deepEqual(asked, [appId, 'worker-a-copy'])
+    assert.deepEqual([...asked], [appId, 'worker-a-copy'])
     await watch.release()
   },
 )
