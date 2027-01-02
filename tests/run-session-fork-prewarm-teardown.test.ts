@@ -30,6 +30,7 @@ import { composeRun } from '../src/server/app/compose/compose-run.ts'
 import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
+import { LAB_PROXY_IMAGE_DEFAULT } from '../src/server/lab-proxy.ts'
 import { getSharedLabRunner } from '../src/server/lab-runner.ts'
 import { runRunSession } from '../src/server/orchestration/run-session.ts'
 import type { RunSession, TurnSource } from '../src/server/orchestration/run-session.ts'
@@ -110,6 +111,7 @@ if (a[0] === 'ps') {
   ok(v === 'label=io.podman.compose.project=' + PROJECT || v === 'label=com.docker.compose.project=' + PROJECT ? ID + '\\n' : '')
 }
 // The engine runs on this host, and lists its one container whole.
+if (a[0] === 'image' && a[1] === 'inspect' && a.at(-1) === ${JSON.stringify(LAB_PROXY_IMAGE_DEFAULT)}) ok('sha256:e\\n')
 if (a[0] === 'info') ok(JSON.stringify({ Name: require('node:os').hostname(), DockerRootDir: '/var/lib/docker' }) + '\\n')
 if (a[0] === 'inspect' && !a.includes('--format') && a.slice(3).join() === ID) ok(JSON.stringify([DOC]) + '\\n')
 if (a[0] === 'inspect' && a.at(-1) === ID) {
