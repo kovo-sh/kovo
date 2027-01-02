@@ -63,8 +63,8 @@ import {
 /** The families every operation is asked: it stays open until each is settled. */
 const OPEN_ON_EVERY_OPERATION = ['authz', 'input_execution', 'header_contract'] as const
 /** The families only some operations are asked ({@link askedProofFamiliesOf}), in the order a row lists them. */
-const ANSWER_FAMILIES = ['cross_site', 'protocol_state', 'disclosure'] as const
-type AnswerFamily = (typeof ANSWER_FAMILIES)[number]
+type AnswerFamily = 'cross_site' | 'protocol_state' | 'disclosure'
+const ANSWER_FAMILIES: readonly AnswerFamily[] = ['cross_site', 'protocol_state', 'disclosure']
 export type AskedProofFamily = (typeof OPEN_ON_EVERY_OPERATION)[number] | AnswerFamily
 
 /**
@@ -372,8 +372,9 @@ function credentialFamiliesOf(
 
 /**
  * What one answer asks beside the families every operation is asked: what its credential does ({@link credentialFamiliesOf}),
- * `disclosure` where it served a read (what a write answers is no reason to hold the write open), and `cross_site` where the app acted on a write that a cookie alone signed in, whatever it answered with: a browser
- * attaches that cookie to another site's request too.
+ * `disclosure` where it served a read (what a write answers is no reason to hold the write open), and `cross_site` where
+ * the app acted on a write that a cookie alone signed in, whatever it answered with: a browser attaches that cookie to
+ * another site's request too.
  */
 function answerFamiliesOf(
   a: SurfaceAnswer,

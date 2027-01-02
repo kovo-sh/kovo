@@ -66,9 +66,9 @@ export interface TestedParam extends DeclaredParam {
 /**
  * What the run knows of one row's parameters. `undeclared`: no spec, schema or form the host could read names one or says
  * there is none, so the handler may read any; `sentCount` distinct names were sent there all the same (counted, never named:
- * a sent name may be data), and `unreadRequests` requests whose names the host could not all read. `declared`: how far the run got on the ones declared; every list empty means
- * a spec or schema declares none beside path ids and credentials. Where only a form or a
- * worker's source reading declares them, the handler may still read others ({@link ParamContract}).
+ * a sent name may be data), and `unreadRequests` requests whose names the host could not all read. `declared`: how far the
+ * run got on the ones declared; every list empty means a spec or schema declares none beside path ids and credentials. Where
+ * only a form or a worker's source reading declares them, the handler may still read others ({@link ParamContract}).
  */
 export type ParamKnowledge =
   | {
@@ -222,8 +222,7 @@ export class ParamFrontier {
     proved: readonly ProvedParam[],
   ): ParamKnowledge {
     const named = sourceIdentityOf({ origin, ...spelledOperation(route) })
-    if (named.kind === 'rejected')
-      return { kind: 'undeclared', sentCount: 0, unreadRequests: 0 }
+    if (named.kind === 'rejected') return { kind: 'undeclared', sentCount: 0, unreadRequests: 0 }
     const at = this.ledger.paramsAt(named.identity.key)
     const declared = new Map<string, DeclaredParam>()
     for (const param of [

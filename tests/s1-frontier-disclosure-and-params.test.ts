@@ -89,7 +89,7 @@ function surface() {
 
 describe('what an access-untried write owes beside access control', () => {
   const WRITE = 'POST /invoices'
-  it('is named, and the write stays listed as access-untried too', () => {
+  it('TP: is named, and the write stays listed as access-untried too', () => {
     const s = surface()
     s.serve(WRITE)
     assert.deepEqual(s.frontier().untriedServedWrites, [WRITE])
@@ -114,7 +114,7 @@ describe('what an access-untried write owes beside access control', () => {
 
 describe('disclosure is a question of its own', () => {
   const READ = 'GET /reports'
-  it('only a served read is asked it, and an access verdict leaves it open and visible', () => {
+  it('TP: only a served read is asked it, and an access verdict leaves it open and visible', () => {
     const s = surface()
     for (const op of [READ, 'POST /reports', 'DELETE /reports/all']) s.serve(op)
     assert.deepEqual(s.row(READ).outstandingProofFamilies, [...EVERY, 'disclosure'])
@@ -244,14 +244,14 @@ async function settledBy(
 }
 
 describe('one real disclosure verdict closes disclosure, never access control', () => {
-  it('confirmed', async t => {
+  it('TP: confirmed', async t => {
     const s = await settledBy(t, ONE_WORKSPACE, { script: CONFIRMING, ...PROJECTION })
     assert.equal(s.out.confirmed, true, s.out.reasonCode ?? '')
     assert.deepEqual(s.owed, EVERY)
     assert.deepEqual(s.counters, { 'frontier.sealed_still_open': 0 })
   })
 
-  it('policy_sealed', async t => {
+  it('TP: policy_sealed', async t => {
     const s = await settledBy(t, TWO_WORKSPACES, { script: SEALING })
     assert.equal(s.out.reasonCode, 'effect_policy_open')
     assert.deepEqual(s.owed, EVERY)
@@ -261,7 +261,7 @@ describe('one real disclosure verdict closes disclosure, never access control', 
 
 describe('names sent where nothing declares any', () => {
   const WRITE = 'POST /invoices'
-  it('are counted on the open row, never named', () => {
+  it('TP: are counted on the open row, never named', () => {
     const s = surface()
     s.serve(WRITE)
     s.sendParams(WRITE, ['note', 'ada@example.test'], true)

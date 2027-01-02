@@ -143,7 +143,11 @@ const refusedRow: OpenWorkRow = {
   ...{ answeringPersonas: { alice: [403] }, personaCoverage: 'unserved' },
   ...{ anonymousCarriers: [], anonymousSplits: [], handlers: [], guardNotes: [] },
   ...{ actedBasis: { kind: 'not_acted' }, redirectLocations: [], proveAttempts: 0 },
-  ...{ proberOwnerPairs: [], servedOwners: [], params: { kind: 'undeclared', sentCount: 0, unreadRequests: 0 } },
+  ...{
+    proberOwnerPairs: [],
+    servedOwners: [],
+    params: { kind: 'undeclared', sentCount: 0, unreadRequests: 0 },
+  },
   ...{ outstandingProofFamilies: ['authz'], untriedProofFamilies: ['authz'] },
   ...{ siblingActedPersonas: [], siblingReadOwners: [], siblingWrites: [] },
   untestedPersonas: ['bob'],

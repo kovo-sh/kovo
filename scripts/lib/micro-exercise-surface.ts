@@ -5,7 +5,10 @@
 import type { RunCellResult } from '../../src/server/app/run-cell.ts'
 import { RunSurfaceLedger } from '../../src/server/core/coverage/run-surface-ledger.ts'
 import { claimNamesOf } from '../../src/server/core/coverage/surface-ledger-types.ts'
-import { sealsAccess, sealsDisclosure } from '../../src/server/engine/coding-swarm/access-settlement.ts'
+import {
+  sealsAccess,
+  sealsDisclosure,
+} from '../../src/server/engine/coding-swarm/access-settlement.ts'
 import type { SiblingPersona } from '../../src/server/engine/coding-swarm/method-sibling-frontier.ts'
 import { RunSurfaceAdapter } from '../../src/server/engine/coding-swarm/seam-surface-adapter.ts'
 import {
