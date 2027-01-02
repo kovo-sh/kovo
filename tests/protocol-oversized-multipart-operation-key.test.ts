@@ -1,10 +1,11 @@
 /**
  * Proof (c60-2046d38526): a header-bounded multipart body over the IR parse bound (`MAX_JSON_PARSE_CHARS`) must not
- * collapse every GraphQL upload / no-JS Server Action form of an endpoint into one bare `POST /path` key. Its key names
- * the operation its fields carry; everything else stays the REST request with an unread body it always was, so no kernel
+ * collapse every GraphQL upload / no-JS Server Action form of an endpoint into one bare `POST /path` key. Its key holds
+ * a digest of the operation its fields carry; everything else stays the REST request with an unread body it always was, so no kernel
  * rule reads an unrelated upload as an unread write. Small-body twins pin the current correct decoding.
  */
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { replayCase } from '../scripts/lib/tp-invariance-replay.mts'
@@ -64,7 +65,11 @@ function decode(path: string, body: string) {
   return { ir, decodeSucceeded: decodeRequestArgsMeta(req, ir).decodeSucceeded }
 }
 
-/** The large upload is the exact REST request it always was, its args unread; only its key names the operation. */
+/** The key of an oversized upload: the digest of the operation it carries, which it never names. */
+const carriedKey = (path: string, opId: string): string =>
+  `POST ${path}#oversized_body:${createHash('sha256').update(opId, 'utf8').digest('hex')}`
+
+/** The large upload is the exact REST request it always was, its args unread; only its key differs. */
 function assertCarried({ ir, decodeSucceeded }: ReturnType<typeof decode>, key: string): void {
   assert.equal(ir.operationKey, key)
   assert.equal(mintOperationKey(ir), key)
@@ -97,13 +102,13 @@ test('two oversized GraphQL uploads never share one key, and neither credits its
   for (const name of ['UploadAvatar', 'UploadReceipt'])
     assertCarried(
       decode('/graphql', graphqlUpload(true, name)),
-      `POST /graphql#oversized_body:gql:mutation:${name.toLowerCase()}`,
+      carriedKey('/graphql', `gql:mutation:${name.toLowerCase()}`),
     )
   const form = multipartBody([
     ['query', 'mutation { archive(id: "1") { id } }'],
     ['file', filePayload(true), 'photo.png'],
   ])
-  assertCarried(decode('/graphql', form), 'POST /graphql#oversized_body:gql:mutation:archive')
+  assertCarried(decode('/graphql', form), carriedKey('/graphql', 'gql:mutation:archive'))
 })
 
 test('an `operations` part itself past the bound still names its operation; a REST one names none', () => {
@@ -115,7 +120,7 @@ test('an `operations` part itself past the bound still names its operation; a RE
       query: 'mutation Save($note: String!) { save(note: $note) { id } }',
       variables: { note },
     }),
-    'POST /graphql#oversized_body:gql:mutation:save',
+    carriedKey('/graphql', 'gql:mutation:save'),
   )
   for (const rest of [[{ note }], { query: 'a search term', note }, note])
     assert.equal(upload(rest).ir.operationKey, 'POST /graphql')
@@ -124,7 +129,7 @@ test('an `operations` part itself past the bound still names its operation; a RE
 test('two oversized no-JS Server Action forms never share one key, and neither credits its args', () => {
   assertCarried(
     decode('/page', noJsAction(true)),
-    `POST /page#oversized_body:next-action:${ACTION_ID}`,
+    carriedKey('/page', `next-action:${ACTION_ID}`),
   )
   const second = noJsAction(true).replace(ACTION_ID, ACTION_ID.replace('a1', 'b2'))
   assert.notEqual(

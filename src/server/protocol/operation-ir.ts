@@ -9,6 +9,7 @@
  * Defensive QA framing: outcomes are triage labels for control vs. variant differentials, never verdicts.
  * Pure, synchronous, zero I/O, zero external dependencies — importable by the confirmation kernel.
  */
+import { createHash } from 'node:crypto'
 import {
   OVERSIZED_OP_ID,
   operationKeySuffixOf,
@@ -269,11 +270,13 @@ function batchViewOf(op: CodecRequestMatch): Pick<DecodedRequest, 'isBatch' | 's
   }
 }
 
-/** The key opId of a request: a REST upload past the parse bound is keyed by the operation its fields carry, if any. */
+/** The key opId of a request: a REST upload past the parse bound is keyed by the digest of what it carries. */
 function keyOpIdOf(view: ProtocolRequestView, match: CodecRequestMatch): string {
   if (match.transport !== 'rest') return match.opId
   const carried = oversizedFormActionOpId(view) ?? oversizedGraphqlUpload(view)?.opId
-  return carried === undefined ? match.opId : oversizedCarriedOpId(carried)
+  return carried === undefined
+    ? match.opId
+    : oversizedCarriedOpId(createHash('sha256').update(carried, 'utf8').digest('hex'))
 }
 
 /** Decode a request into its canonical logical operation. Pure; never throws on malformed bodies (falls back to REST). */

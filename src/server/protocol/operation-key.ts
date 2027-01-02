@@ -29,7 +29,7 @@ export type { CanonicalOperationKey }
 
 // Protocol opId shapes carried as a `#<opId>` route suffix (Operation IR opIds; REST `METHOD path` opIds never match).
 // Socket.IO: `ns:<ns>|<kind>[:<event>]` (namespaces exclude `|` and `,`), `engineio:<op>[,+overflow]`, `batch:ns:...`.
-const PROTOCOL_OP_ID_RE = /^(?:(?:gql|trpc|next-action|jsonrpc|msg):[^\s#?]+|oversized_body(?::[^\s#?]+)?)$/
+const PROTOCOL_OP_ID_RE = /^(?:(?:gql|trpc|next-action|jsonrpc|msg):[^\s#?]+|oversized_body(?::[0-9a-f]{64})?)$/
 const SOCKETIO_PROTOCOL_OP_ID_RE =
   /^(?:ns:\/[^\s#?|,]*\|[^\s#?|,]+|engineio:[a-z]+(?:,\+overflow)?|batch:ns:\/[^\s#?]+)$/
 const isProtocolOpId = (s: string): boolean => PROTOCOL_OP_ID_RE.test(s) || SOCKETIO_PROTOCOL_OP_ID_RE.test(s)
