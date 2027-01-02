@@ -19,6 +19,7 @@ import type {
 } from '../src/server/boundary/browser/scoped-browser-probe-snapshot.ts'
 import { DOM_SINK_TRACE_PREVIEW_CHARS } from '../src/server/boundary/browser/scoped-browser-launch-guards.ts'
 import { compileSecretMatcher, redactWithMatcher } from '../src/server/redact.ts'
+import { BROWSER_MESSAGE_HANDLER_PREVIEW_BUDGETS } from '../src/server/core/budgets/run-safety-budgets-transport.ts'
 import { MAX_REDACT_INPUT_BYTES } from '../src/server/core/redact/redact-heuristic.ts'
 import { withEnv } from './helpers/with-env.ts'
 
@@ -26,8 +27,7 @@ const ORIGIN = 'https://app.fixture.test'
 const SECRET = 'Zq7Kp2Wm9Rt4Vx8Ny3Lb6Hc1'
 const PLACEHOLDER = '[persona:alice:secret]'
 const SECRETS = [{ value: SECRET, placeholder: PLACEHOLDER }]
-const FETCH_CLIP = 4096
-const SELECTOR_CLIP = 1000
+const HANDLER_CLIP = BROWSER_MESSAGE_HANDLER_PREVIEW_BUDGETS.maxSourceChars
 
 function snapshot(patch: Partial<ProbeSnapshot>): ProbeSnapshot {
   return {
@@ -40,28 +40,15 @@ function snapshot(patch: Partial<ProbeSnapshot>): ProbeSnapshot {
     localStorageKeys: [],
     sessionStorageKeys: [],
     postMessageListeners: { count: 0, hasOnMessage: false, handlers: [], observedEvents: 0 },
-    postMessageCanary: null,
     sinkTraces: [],
-    selectorResult: null,
-    fetchResult: null,
     ...patch,
   }
 }
 
-function fetchSnapshot(bodyPreview: string, bodyBytes: number): ProbeSnapshot {
+function handlerSnapshot(preview: string, sourceChars: number): ProbeSnapshot {
+  const handler = { preview, sourceChars, previewTruncated: sourceChars > preview.length }
   return snapshot({
-    fetchResult: {
-      url: `${ORIGIN}/account`,
-      origin: ORIGIN,
-      method: 'GET',
-      credentials: 'include',
-      ok: true,
-      status: 200,
-      contentType: 'text/plain',
-      bodyPreview,
-      bodyBytes,
-      error: null,
-    },
+    postMessageListeners: { count: 1, hasOnMessage: false, handlers: [handler], observedEvents: 0 },
   })
 }
 
@@ -75,7 +62,6 @@ function input(snap: ProbeSnapshot): ProbeVisitResultInput {
     initialHref: `${ORIGIN}/`,
     identity: {},
     secondOrderStorage: undefined,
-    canaryToken: null,
     status: () => 200,
     takeAttestation: () => attestor.snapshot(),
     verifyTraceSinks: () => [],
@@ -139,38 +125,31 @@ describe('SecretMatcher.redactPreview', () => {
 })
 
 describe('assembleProbeVisitResult clipped previews', () => {
-  test('a fetch body preview cut mid-secret never ships the prefix (every offset)', async () => {
+  test('a handler preview cut mid-secret never ships the prefix (every offset)', async () => {
     for (let k = 1; k < SECRET.length; k += 1) {
-      const body = straddling(FETCH_CLIP, k)
+      const body = straddling(HANDLER_CLIP, k)
       const r = await assembleProbeVisitResult(
-        input(fetchSnapshot(body.slice(0, FETCH_CLIP), body.length)),
+        input(handlerSnapshot(body.slice(0, HANDLER_CLIP), body.length)),
       )
       assert.equal(
-        r.fetchResult?.bodyPreview,
-        '.'.repeat(FETCH_CLIP - k) + PLACEHOLDER,
+        r.postMessageListeners.handlers[0]?.preview,
+        '.'.repeat(HANDLER_CLIP - k) + PLACEHOLDER,
         `offset ${k}`,
       )
     }
   })
 
-  test('an unclipped fetch body keeps a needle-prefix tail (clean twin)', async () => {
+  test('an unclipped handler preview keeps a needle-prefix tail (clean twin)', async () => {
     const body = `ok ${SECRET.slice(0, 5)}`
-    const r = await assembleProbeVisitResult(input(fetchSnapshot(body, body.length)))
-    assert.equal(r.fetchResult?.bodyPreview, body)
+    const r = await assembleProbeVisitResult(input(handlerSnapshot(body, body.length)))
+    assert.equal(r.postMessageListeners.handlers[0]?.preview, body)
   })
 
-  test('selector, handler, and sink previews cut mid-secret are masked', async () => {
+  test('handler and sink previews cut mid-secret are masked', async () => {
     const k = 4
     const r = await assembleProbeVisitResult(
       input(
         snapshot({
-          selectorResult: {
-            selector: '#key',
-            matched: true,
-            count: 1,
-            textPreview: straddling(SELECTOR_CLIP, k).slice(0, SELECTOR_CLIP),
-            textPreviewTruncated: true,
-          },
           postMessageListeners: {
             count: 1,
             hasOnMessage: true,
@@ -194,28 +173,19 @@ describe('assembleProbeVisitResult clipped previews', () => {
       ),
     )
     const leaked = SECRET.slice(0, k)
-    assert.equal(r.selectorResult?.textPreview.includes(leaked), false)
     assert.equal(r.postMessageListeners.handlers[0]?.preview, `..${PLACEHOLDER}`)
     assert.equal(r.domSinkTraces[0]?.preview.includes(leaked), false)
   })
 
-  test('unclipped selector and sink previews are unchanged (clean twin)', async () => {
+  test('an unclipped sink preview is unchanged (clean twin)', async () => {
     const text = `name ${SECRET.slice(0, 4)}`
     const r = await assembleProbeVisitResult(
       input(
         snapshot({
-          selectorResult: {
-            selector: '#n',
-            matched: true,
-            count: 1,
-            textPreview: text,
-            textPreviewTruncated: false,
-          },
           sinkTraces: [{ sink: 'innerHTML', preview: text, containsCanary: false, timestamp: 1 }],
         }),
       ),
     )
-    assert.equal(r.selectorResult?.textPreview, text)
     assert.equal(r.domSinkTraces[0]?.preview, text)
   })
 })

@@ -56,7 +56,6 @@ const UNREAD_LIVE_PARTS: readonly string[] = [
   'BrokerPort.disposeRun',
   'BrokerPort.executeHttp',
   'BrokerPort.probeWebsocket',
-  'CrossSiteWsRecorder.isWebSocket',
   'DisposableListener.close',
   'DisposableStreamListener.close',
   'DisposableUnixListener.close',

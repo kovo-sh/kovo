@@ -15,7 +15,11 @@ import { emptySurfaceHost, EMPTY_TALLY } from './helpers/root-surface-host.ts'
 import { moneyLeft } from './helpers/main-part-money.ts'
 
 const NOW = 1_000_000
-const APPROVE: RefusedWriteRow = { method: 'POST', pathTemplate: '/orders/{id}/approve' }
+const APPROVE: RefusedWriteRow = {
+  method: 'POST',
+  pathTemplate: '/orders/{id}/approve',
+  refusal: { kind: 'shared_recon_destructive' },
+}
 
 function harness(open: {
   readonly refused?: readonly RefusedWriteRow[]

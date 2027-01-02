@@ -683,7 +683,8 @@
       "matchedExports": [],
       "reachableFrom": [
         "src/server/kernel/oracles/missing-authentication-unauth-read.ts::evaluateAnonymousPrivateRead",
-        "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat"
+        "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/v8-oracle-families.ts::evaluateV8OracleFamily"
       ]
     },
     {
@@ -694,7 +695,8 @@
       "matchedExports": [],
       "reachableFrom": [
         "src/server/kernel/oracles/missing-authentication-unauth-read.ts::evaluateAnonymousPrivateRead",
-        "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat"
+        "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/v8-oracle-families.ts::evaluateV8OracleFamily"
       ]
     },
     {
@@ -1216,7 +1218,8 @@
       "matchedExports": [],
       "reachableFrom": [
         "src/server/kernel/oracles/missing-authentication-unauth-read.ts::evaluateAnonymousPrivateRead",
-        "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat"
+        "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/v8-oracle-families.ts::evaluateV8OracleFamily"
       ]
     },
     {
@@ -1470,7 +1473,8 @@
       "matchedExports": [],
       "reachableFrom": [
         "src/server/kernel/oracles/missing-authentication-unauth-read.ts::evaluateAnonymousPrivateRead",
-        "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat"
+        "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/v8-oracle-families.ts::evaluateV8OracleFamily"
       ]
     },
     {
@@ -7533,7 +7537,8 @@
       "matchedExports": [],
       "reachableFrom": [
         "src/server/kernel/oracles/missing-authentication-unauth-read.ts::evaluateAnonymousPrivateRead",
-        "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat"
+        "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/v8-oracle-families.ts::evaluateV8OracleFamily"
       ]
     },
     {

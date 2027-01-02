@@ -1,7 +1,7 @@
 /**
  * Compile-time suite (type-only; never executed): a browser visit says which copy of the app it opens, and inside a
- * round only the round says so. Each `@ts-expect-error` sits beside a positive control. Checked by `tsconfig.json` and
- * `tsconfig.strict.json`.
+ * round only the round says so. It also says where its counts go. Each `@ts-expect-error` sits beside a positive
+ * control. Checked by `tsconfig.json` and `tsconfig.strict.json`.
  */
 import type {
   ScopedBrowserRuntime,
@@ -21,25 +21,32 @@ declare const round: RoundBrowserPort
 declare const roundSignal: AbortSignal
 const signal = undefined
 const count = (): void => undefined
+const host = { requestGuard, signal, onCounter: count }
 
 // --- the run's own browser ---
-export const live: ScopedBrowserVisitOptions = { universe: CANONICAL_LOGIN, requestGuard, signal }
+export const live: ScopedBrowserVisitOptions = { universe: CANONICAL_LOGIN, ...host }
 export const copy: ScopedBrowserVisitOptions = {
   universe: { kind: 'fork', dial },
+  ...host,
+}
+// @ts-expect-error a visit that names no world
+export const unnamed: ScopedBrowserVisitOptions = { ...host }
+
+// @ts-expect-error a visit whose counts go nowhere
+export const uncounted: ScopedBrowserVisitOptions = {
+  universe: CANONICAL_LOGIN,
   requestGuard,
   signal,
 }
-// @ts-expect-error a visit that names no world
-export const unnamed: ScopedBrowserVisitOptions = { requestGuard, signal }
 
 // --- a round's browser ---
-export const inRound = () => round.visitPage('alice', '/', { requestGuard, signal })
+export const inRound = () => round.visitPage('alice', '/', { ...host })
 export const ownWorld = () =>
   // @ts-expect-error the round names the world, never its caller
-  round.visitPage('alice', '/', { requestGuard, signal, universe: CANONICAL_LOGIN })
+  round.visitPage('alice', '/', { ...host, universe: CANONICAL_LOGIN })
 export const ownAdmission = () =>
   // @ts-expect-error the round names the admission, never its caller
-  round.visitPage('alice', '/', { requestGuard, signal, quiesceOf: HOP_LEASE_ONLY })
+  round.visitPage('alice', '/', { ...host, quiesceOf: HOP_LEASE_ONLY })
 
 // --- the render sweep ---
 export const swept = () => scopedRenderSweepPort(round, roundSignal, count)

@@ -38,6 +38,11 @@ import { verificationLeads } from '../schema.ts'
 import { InvariantError } from '../store-session.ts'
 import type { DbSession, StoreDb } from '../store-session-types.ts'
 
+/** What a finding on a lead's operation is asked about the lead. One unreadable lead never fails a confirm. */
+export type LeadToSettle = Pick<StoredVerificationLead, 'vulnClass' | 'kisSnapshotId'> & {
+  readonly evidence: StoredVerificationLead['evidence'] | 'malformed'
+}
+
 /** Local structural lead shape (unified with `src/lead.ts` in Wave 1). */
 export interface StoredVerificationLead {
   readonly id: string
@@ -182,6 +187,15 @@ function decodeRow(row: LeadRow): LeadRowDecode {
       evidence: evidence.data,
     },
   }
+}
+
+function leadToSettleOf({
+  vulnClass,
+  kisSnapshotId,
+  evidenceJson,
+}: Pick<LeadRow, 'vulnClass' | 'kisSnapshotId' | 'evidenceJson'>): LeadToSettle {
+  const evidence = evidenceShape.safeParse(jsonOf(evidenceJson))
+  return { vulnClass, kisSnapshotId, evidence: evidence.success ? evidence.data : 'malformed' }
 }
 
 function fromRow(row: LeadRow): StoredVerificationLead {
@@ -437,8 +451,8 @@ export class VerificationLeadsRepository {
   }
 
   /**
-   * Mark every not-yet-superseded lead on `(runId, origin, operationKey)` whose class the finding settles superseded by
-   * `findingId`; returns the count. `settles` decides per lead class: a lead of any other class stays open.
+   * Mark every not-yet-superseded lead on `(runId, origin, operationKey)` that the finding settles superseded by
+   * `findingId`; returns the count. `settles` decides per lead: one that claims anything else stays open.
    * BH16-04: matches the key as given AND its canonical lead form (`{orgId}` / `:orgId` -> `:id`, protocol `#<opId>`
    * kept), so a minted finding key supersedes leads saved by the rejection tap. A multiplexed key never matches an
    * opId-less or different-opId row on the same transport. A finding's key names no object selector, so it settles the
@@ -449,7 +463,7 @@ export class VerificationLeadsRepository {
     origin: string,
     operationKey: string,
     findingId: StoredFindingId,
-    settles: (leadVulnClass: string) => boolean,
+    settles: (lead: LeadToSettle) => boolean,
   ): number {
     if (!findingId.trim()) {
       throw new InvariantError(
@@ -462,7 +476,10 @@ export class VerificationLeadsRepository {
     return this.source.transaction(
       () => {
         const settled = this.db
-          .select({ id: t.id, vulnClass: t.vulnClass, operationKey: t.operationKey })
+          .select({
+            ...{ id: t.id, vulnClass: t.vulnClass, operationKey: t.operationKey },
+            ...{ kisSnapshotId: t.kisSnapshotId, evidenceJson: t.evidenceJson },
+          })
           .from(t)
           .where(
             and(
@@ -475,7 +492,7 @@ export class VerificationLeadsRepository {
           .filter(
             l =>
               (named.has(l.operationKey) || named.has(withoutObjectSelector(l.operationKey))) &&
-              settles(l.vulnClass),
+              settles(leadToSettleOf(l)),
           )
         for (const { id } of settled) {
           unwrapOrThrow(this.reviews.send(id, OnReview.Replace({ findingId })), no => new Error(no))

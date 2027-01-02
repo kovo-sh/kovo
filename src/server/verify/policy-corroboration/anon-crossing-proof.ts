@@ -13,13 +13,9 @@
 import type { MissingAuthenticationRejectCode } from '../../kernel/causal/anon-create-entitlement.ts'
 import type { NamedSecret } from '../../redact.ts'
 import { reachedPersonaOf } from '../../core/ports/sealed-effect-witness.ts'
-import { routeEffectPlaneOf } from '../coding-prove/prove-oracle-routing.ts'
 import { isKernelJudged } from '../leads/lead-refutation.ts'
-import {
-  kisOracleIdentityOf,
-  type KernelInputSnapshotV1,
-  type KisFact,
-} from '../replay/kernel-input-snapshot.ts'
+import { claimsAccessOverState, leadClaimOf } from '../leads/lead-claim.ts'
+import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
 import { guardedDisclosureOf, guardedHandleDecoyOf } from './anonymous-read-corroboration.ts'
 import { credentialTakeoverEffectOf } from './credential-takeover-effect.ts'
 import { dbInsertEffectOf } from './db-insert-effect.ts'
@@ -27,7 +23,6 @@ import { decoyBaselineOf, type DecoyBaseline } from './decoy-selector-control.ts
 import { presentedCredentialCrossingOf } from './gated-credential.ts'
 import { issuedHandleReachOf } from './issued-handle-reach.ts'
 import { mintedReachEffectOf } from './minted-reach-effect.ts'
-import { factScopeOf } from './verdict-facts-shared.ts'
 import {
   anonymousServesOf,
   bareRefusalOf,
@@ -79,9 +74,7 @@ export function tokenGatedCrossingOf(
   probe: KisFact,
 ): TokenGatedCrossing | null {
   if (!isAnonymousKisFact(snapshot, probe)) return null
-  const oracle = kisOracleIdentityOf(snapshot)
-  if (factScopeOf(oracle) !== 'access_control' || routeEffectPlaneOf(oracle) !== 'state')
-    return null
+  if (!claimsAccessOverState(leadClaimOf(snapshot))) return null
   // The takeover already rests on the refused write without the token, and on a refused wrong one.
   const takeover = credentialTakeoverEffectOf(snapshot, probe)
   if (takeover !== null)

@@ -928,6 +928,15 @@ const sealDigest = (e: WitnessedWireExchange): string =>
         ...(e.responseBodyBase64 === undefined && e.responseBodyTruncated === undefined
           ? []
           : [['binary_custody', e.responseBodyBase64 ?? null, e.responseBodyTruncated ?? null]]),
+        ...(e.requestBodyBase64 === undefined && e.requestBodyTruncated === undefined
+          ? []
+          : [
+              [
+                'request_binary_custody',
+                e.requestBodyBase64 ?? null,
+                e.requestBodyTruncated ?? null,
+              ],
+            ]),
         ...(e.sentOrder === undefined && e.doneOrder === undefined
           ? []
           : [['host_order', e.sentOrder ?? null, e.doneOrder ?? null]]),
@@ -971,12 +980,25 @@ export function witnessedExchangeError(ex: unknown, label: string): string | nul
   if (!Number.isSafeInteger(e.seq) || e.seq < 0) return `${label}_invalid_seq`
   const envelope = witnessedEnvelopeError(e, label)
   if (envelope !== null) return envelope
-  return witnessedBodyCustody(e) === null ? `${label}_invalid_binary_custody` : null
+  if (witnessedBodyCustody(e) === null) return `${label}_invalid_binary_custody`
+  return witnessedRequestCustody(e) === null ? `${label}_invalid_request_binary_custody` : null
 }
 
 /** The one reader of a witnessed exchange's body custody fields; `null` when the recorded custody is malformed. */
 export const witnessedBodyCustody = (e: WitnessedWireExchange): WireBodyCustody | null =>
   decodeWireBodyCustody(e.responseBody, e.responseBodyBase64, e.responseBodyTruncated)
+
+/**
+ * The request side of {@link witnessedBodyCustody}. The recorded text beside sealed bytes is the digest stand-in of the
+ * same body: a text the host claims to have read whole must be exactly those bytes, else the record is malformed.
+ */
+export function witnessedRequestCustody(e: WitnessedWireExchange): WireBodyCustody | null {
+  const custody = decodeWireBodyCustody(e.requestBody, e.requestBodyBase64, e.requestBodyTruncated)
+  if (custody?.kind !== 'bytes' || custody.text === null) return custody
+  return observedCustodyText(custody.text) === null || custodyTextRead(custody).kind === 'text'
+    ? custody
+    : null
+}
 
 /**
  * `WitnessedWireExchange` adapter: only host-witnessed, host-sealed exchanges (`witnessedExchangeError`) with a

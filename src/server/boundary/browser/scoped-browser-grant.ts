@@ -31,7 +31,7 @@ import type {
   BrowserJsChunk,
   BrowserVisitResult,
 } from './scoped-browser-types.ts'
-import { openBrowserScratchVisit, type BrowserScratchVisit } from './har-scratch-sink.ts'
+import { openBrowserScratchVisit } from './har-scratch-sink.ts'
 import { isXhrRecord, type BrowserQuiesceOf } from './wire-tap.ts'
 import type { BrowserRequestGuard } from './wire-tap-request-guard.ts'
 import type {
@@ -58,6 +58,8 @@ export interface ScopedBrowserVisitOptions extends RuntimeBrowserVisitOptions {
   readonly universe: LoginUniverse
   /** Pre-send per-request WireTap guard of this visit (the render sweep's safety fence); never defaulted. */
   readonly requestGuard: BrowserRequestGuard
+  /** The run's counters: what the visit attested, how its page settled, and how much of a cut list was left out. */
+  readonly onCounter: (name: string, delta?: number) => void
 }
 
 /** Options of one live page lease; every field is required (no silent default guard, admission or signal). */
@@ -369,8 +371,7 @@ export function bindScopedBrowserGrant(options: ScopedBrowserGrantOptions): Scop
 
   const project = (
     r: BrowserVisitResult,
-    scratch: BrowserScratchVisit | null,
-    onCounter: RuntimeBrowserScratch['onCounter'],
+    onCounter: ScopedBrowserVisitOptions['onCounter'],
   ): RuntimeBrowserVisitResult => {
     const xhr = r.xhrRequests.filter(isXhrRecord)
     const inScope = xhr.filter(x => allowed.has(x.origin))
@@ -382,12 +383,12 @@ export function bindScopedBrowserGrant(options: ScopedBrowserGrantOptions): Scop
       channel: c.channel,
     }))
     const runtimeAttested = callbacks.filter(c => c.runtimeOrigin !== null).length
-    if (runtimeAttested > 0) onCounter?.(RUNTIME_ORIGIN_ATTESTED_COUNTER, runtimeAttested)
+    if (runtimeAttested > 0) onCounter(RUNTIME_ORIGIN_ATTESTED_COUNTER, runtimeAttested)
     const callbacksOmitted = attestationCallbacksOmitted(r.attestation)
-    if (callbacksOmitted > 0) onCounter?.(ATTESTATION_CALLBACKS_TRUNCATED_COUNTER, callbacksOmitted)
+    if (callbacksOmitted > 0) onCounter(ATTESTATION_CALLBACKS_TRUNCATED_COUNTER, callbacksOmitted)
     const sinkTagsOmitted = r.attestation?.sinkTagsOmitted ?? 0
-    if (sinkTagsOmitted > 0) onCounter?.(ATTESTATION_SINK_TAGS_TRUNCATED_COUNTER, sinkTagsOmitted)
-    if (onCounter) emitHydrationTelemetry(r.hydration, onCounter)
+    if (sinkTagsOmitted > 0) onCounter(ATTESTATION_SINK_TAGS_TRUNCATED_COUNTER, sinkTagsOmitted)
+    emitHydrationTelemetry(r.hydration, onCounter)
     // The visit's own WireTap-attested top-level document load (walked before egress sanitization), grant-scrubbed.
     const documentLoad = r.documentLoad ? scrubDocumentLoad(r.documentLoad, scrub) : undefined
     return {
@@ -406,8 +407,6 @@ export function bindScopedBrowserGrant(options: ScopedBrowserGrantOptions): Scop
         status: x.status,
         ...(x.mediaType ? { mediaType: x.mediaType } : {}),
         ...(x.bodyPreview !== undefined ? { bodyPreview: scrub(x.bodyPreview) } : {}),
-        // Scrubbed request template (operation key, protocol header values, body template) of the captured frame.
-        ...scratch?.takeRequestTemplate(x.method, scrub(x.url)),
       })),
       console: r.consoleMessages.map(m => ({ type: m.type, text: scrub(m.text) })),
       steps: [],
@@ -431,8 +430,6 @@ export function bindScopedBrowserGrant(options: ScopedBrowserGrantOptions): Scop
       ...(documentLoad ? { documentLoad } : {}),
       hydration: hydrationOutcomeOf(r, scrub),
       ...(r.subresources ? { subresources: scrubSubresources(r.subresources, scrub) } : {}),
-      // The visit's `<visitId>.meta.json` sidecar joins its JSONL to every exchange id the broker recorded for it.
-      ...(scratch ? { har: scratch.close(r.exchangeIds) } : {}),
     }
   }
 
@@ -457,40 +454,26 @@ export function bindScopedBrowserGrant(options: ScopedBrowserGrantOptions): Scop
       scopePolicy: base.scopePolicy,
       ...(credentialed !== null ? { persona: credentialed } : {}),
     }
-    const scratch = opts.scratch
-      ? openBrowserScratchVisit(opts.scratch, { scrub, onCounter: opts.scratch.onCounter })
-      : null
-    const chunks = opts.scratch
-      ? openJsChunkArchiveSink(opts.scratch, persona, allowed, scrub)
-      : null
-    try {
-      await using lease = await pool.open(scope, signal)
-      const result = await lease.browser.visitPage(
-        {
-          // The run the visit's hops, jar, operation ledger rows and events are scoped to.
-          runId: base.scopePolicy?.runId ?? null,
-          origin: url.origin,
-          // The fragment rides the navigation (client-side routers and fragment-fed DOM sinks read it).
-          pathAndQuery: `${url.pathname}${url.search}${url.hash}`,
-          ...(credentialed !== null ? { persona: credentialed } : {}),
-          ...(timeoutMs ? { timeoutMs } : {}),
-          ...(attestationNonce !== null ? { attestationNonce } : {}),
-          ...(opts.quiesceOf ? { quiesceOf: opts.quiesceOf } : {}),
-          ...(opts.universe.kind === 'fork' ? { forkDial: opts.universe.dial } : {}),
-          requestGuard: opts.requestGuard,
-          ...(scratch ? { onCapturedFrame: scratch.onFrame } : {}),
-          ...(chunks ? { onJsChunk: chunks.onChunk } : {}),
-          ...(options.onExchange ? { onExchange: options.onExchange } : {}),
-        },
-        grant,
-        lease.signal,
-      )
-      chunks?.settle()
-      return project(result, scratch, opts.scratch?.onCounter)
-    } finally {
-      // Releases the JSONL fd on the error path too (no-op once `project` closed it); never masks the visit error.
-      scratch?.release()
-    }
+    await using lease = await pool.open(scope, signal)
+    const result = await lease.browser.visitPage(
+      {
+        // The run the visit's hops, jar, operation ledger rows and events are scoped to.
+        runId: base.scopePolicy?.runId ?? null,
+        origin: url.origin,
+        // The fragment rides the navigation (client-side routers and fragment-fed DOM sinks read it).
+        pathAndQuery: `${url.pathname}${url.search}${url.hash}`,
+        ...(credentialed !== null ? { persona: credentialed } : {}),
+        ...(timeoutMs ? { timeoutMs } : {}),
+        ...(attestationNonce !== null ? { attestationNonce } : {}),
+        ...(opts.quiesceOf ? { quiesceOf: opts.quiesceOf } : {}),
+        ...(opts.universe.kind === 'fork' ? { forkDial: opts.universe.dial } : {}),
+        requestGuard: opts.requestGuard,
+        ...(options.onExchange ? { onExchange: options.onExchange } : {}),
+      },
+      grant,
+      lease.signal,
+    )
+    return project(result, opts.onCounter)
   }
 
   const openLivePage = async (

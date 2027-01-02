@@ -13,6 +13,7 @@ import { randomBytes } from 'node:crypto'
 import { describe, it, type TestContext } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { promisify } from 'node:util'
+import { labForkIds } from '../src/server/core/ids/lab-ids.ts'
 import type { ForkStatementJournalSpec } from '../src/server/core/ports/guest-witness-ports.ts'
 import type { DockerRunner } from '../src/server/lab-proxy.ts'
 import type { DbConnection } from '../src/server/runtime/lab/db-plant.ts'
@@ -164,7 +165,10 @@ describe('MySQL general_log', () => {
   })
 
   it('a server without an admin login stays listed and reads unattested', async () => {
-    const lifetime = openForkLifetime('fork-a', async () => ({ kind: 'gone', faults: [] }))
+    const lifetime = openForkLifetime(labForkIds.of('fork-a'), async () => ({
+      kind: 'gone',
+      faults: [],
+    }))
     const exec = {
       run: () => assert.fail('nothing to ask'),
       listSqliteFiles: noSqliteSearch,
@@ -186,7 +190,10 @@ describe('MySQL general_log', () => {
   })
 
   it('a bound journal reads nothing once its fork is torn down', async () => {
-    const lifetime = openForkLifetime('fork-a', async () => ({ kind: 'gone', faults: [] }))
+    const lifetime = openForkLifetime(labForkIds.of('fork-a'), async () => ({
+      kind: 'gone',
+      faults: [],
+    }))
     const exec = {
       run: async () => '',
       listSqliteFiles: noSqliteSearch,

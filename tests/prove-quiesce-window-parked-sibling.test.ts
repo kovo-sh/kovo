@@ -12,6 +12,7 @@
  *
  * Defensive QA verification only: benign loopback requests against a host-owned fixture.
  */
+import { runSessionAssignment } from '../src/server/core/ids/broker-assignment.ts'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { brandPhase1AbortSignal } from '../src/server/core/lifecycle/phase-signals.ts'
 import assert from 'node:assert/strict'
@@ -215,7 +216,7 @@ describe('origin-quiesce window: siblings parked behind an exclusive hold (live 
       { runId, assignmentId: w0.assignmentId, origin: fixture.origin },
       null,
     )
-    const hold = { workerId: w0.assignmentId, leaseToken }
+    const hold = { assignmentId: runSessionAssignment(w0.assignmentId), leaseToken }
     const inFlight: Promise<EngineHttpResponse>[] = []
     const round = await w0Round(w0, fixture.origin, hold, async () => {
       for (const s of siblings) inFlight.push(s.send('POST', '/api/reset'))
@@ -300,7 +301,7 @@ describe('origin-quiesce window: siblings refused at the barrier leave no trace'
     const round = await w0Round(
       w0,
       fixture.origin,
-      { workerId: w0.assignmentId, leaseToken },
+      { assignmentId: runSessionAssignment(w0.assignmentId), leaseToken },
       async () => {
         const parked = w1.send('POST', '/api/reset')
         await untilParked(entered, 1)

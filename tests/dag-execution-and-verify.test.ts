@@ -20,6 +20,7 @@ import * as runLifecycle from '../src/server/orchestration/execution-run-lifecyc
 import * as scheduling from '../src/server/orchestration/execution-scheduling.ts'
 import * as wake from '../src/server/orchestration/execution-wake.ts'
 import { proofReceiptMode } from '../src/server/proof-receipt.ts'
+import { hiddenText } from '../src/server/core/redact/hidden-text.ts'
 import { recordVerificationOrRetestFailure } from '../src/server/run-actor.ts'
 import { withLabExclusiveLease } from '../src/server/runtime/lab/lab-exclusive-lease.ts'
 import * as execVerify from '../src/server/verify/inline/exec-verify.ts'
@@ -293,8 +294,8 @@ describe('an aborted Verify Fix retest is canceled, never failed', () => {
         run,
         { ...claimed, id, lease },
         'retest',
-        'Verify Fix retest failed',
-        'boom',
+        hiddenText`Verify Fix retest failed`,
+        hiddenText`boom`,
       )
     fail('stale-lease')
     assert.equal(store.worker(retestId).status, 'running')

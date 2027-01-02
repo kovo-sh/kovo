@@ -1,4 +1,4 @@
-import type { BrowserBuiltinCheck, CsrfBind } from '../../../replay-spec.ts'
+import type { BrowserBuiltinCheck } from '../../../replay-spec.ts'
 import type {
   BrowserCspTelemetry,
   RuntimeBrowserBindingAttachment,
@@ -14,7 +14,6 @@ import type { RuntimeForkDial } from '../../core/ports/kovo-scan-runtime-http.ts
 import type { VisitExchangeSink } from './wire-tap-page-response.ts'
 import type { BrokerExchangeResult } from '../transport/broker.ts'
 import type { SecondOrderStore } from '../transport/canary-broker.ts'
-import type { NamedSecret } from '../../redact.ts'
 import type { HostCdpSession } from './browser-witness-cdp.ts'
 import type { CommittedDocumentUrl } from './frame-committed-url-tracker.ts'
 import type { ObservedDialog } from './scoped-browser-attestor.ts'
@@ -34,17 +33,9 @@ export type BrowserJsChunk = WireTapJsChunk
  */
 export type BrowserHarvestMode = 'read_only' | 'safe_interactive'
 
-export interface BrowserSameSiteFetchRequest {
-  origin: string
-  pathAndQuery: string
-  method?: 'GET' | 'HEAD' | 'OPTIONS'
-  credentials?: 'include' | 'same-origin' | 'omit'
-}
-
 /** Passive CDN/static hydration scope. Active probing never uses this allowance. */
 export interface AssetOriginScope {
   origins?: readonly string[]
-  allowlist?: (origin: string) => boolean
 }
 
 export type BrowserInteractiveAction =
@@ -115,39 +106,23 @@ export interface BrowserVisitRequest {
   origin: string
   pathAndQuery: string
   persona?: string
-  session?: string
-  sessionGroupRole?: 'setup' | 'control' | 'probe' | 'cleanup'
-  csrfBind?: CsrfBind
   /** The scan the visit belongs to; `null` only for a visit outside any scan. */
   runId: string | null
-  assignmentId?: string
-  traceId?: string
   /** The one lab fork every hop of the visit dials (`BrokerHttpRequest.forkDial`); absent = the live target. */
   forkDial?: RuntimeForkDial
   /** Origin quiesce admission of every subrequest (a proof round's held leases); absent = the visit runs for no round. */
   quiesceOf?: BrowserQuiesceOf
   /** Pre-send per-request WireTap guard (a render sweep's safety fence); an unfenced visit names `unguarded`. */
   requestGuard: BrowserRequestGuard
-  checkKind?: 'dom_xss' | 'postmessage' | 'client_storage' | 'xhr_leak'
-  canaryToken?: string
   /** Optional host-minted per-probe nonce for host CDP binding execution attestation (C-8). */
   attestationNonce?: string
-  selector?: string
-  postMessageOrigin?: string
-  postMessagePayload?: unknown
-  sameSiteFetch?: BrowserSameSiteFetchRequest
   actions?: BrowserInteractiveAction[]
   enableSinkHook?: boolean
   timeoutMs?: number
   /** Caller-requested extra dwell after structural hydration quiescence (absent = none), within the visit budget. */
   waitAfterLoadMs?: number
-  secrets?: readonly NamedSecret[]
   /** Per-visit passive asset hydration origins (merged with ScopedBrowserOptions.assetOrigins). */
   assetOrigins?: readonly string[]
-  /** Defaults to true: never click form submits or destructive controls. */
-  readOnlyMode?: boolean
-  /** Defaults to `read_only`; `safe_interactive` is honored at Tier >= 2 only (pooled visits). */
-  harvestMode?: BrowserHarvestMode
   /** Structural sink for captured operation-bearing wire frames (request body/headers + response body). */
   onCapturedFrame?: (frame: BrowserCapturedFrame) => void
   /** Structural sink for same-grant script chunks (route/action discovery). */
@@ -205,39 +180,6 @@ export interface BrowserPostMessageSummary {
   hasOnMessage: boolean
   handlers: BrowserPostMessageHandlerPreview[]
   observedEvents: number
-  /** True only when the untrusted-origin canary message produced an observed effect (canary newly in DOM / sink). */
-  canaryHandledWithoutOriginCheck: boolean
-}
-
-export interface BrowserSelectorResult {
-  selector: string
-  matched: boolean
-  count: number
-  textPreview: string
-  /** The in-page preview window cut the matched text (the host redacts a clipped preview fail closed). */
-  textPreviewTruncated: boolean
-}
-
-export interface BrowserFetchResult {
-  url: string
-  origin: string
-  method: string
-  credentials: string
-  ok: boolean
-  status: number | null
-  contentType: string | null
-  bodyPreview: string
-  bodyBytes: number
-  error: string | null
-}
-
-export interface BrowserRedirectSummary {
-  initialUrl: string
-  finalUrl: string
-  redirected: boolean
-  finalOrigin: string
-  redirectOrigins: string[]
-  blockedRedirectAttempt: boolean
 }
 
 export interface BrowserExecutionAttestation {
@@ -359,23 +301,12 @@ export interface BrowserVisitFacts {
   cookieNames: string[]
   localStorageKeys: string[]
   sessionStorageKeys: string[]
-  canaryCheck: {
-    token: string | null
-    triggered: boolean
-    detail: string | null
-    attested?: boolean
-    nonce?: string | null
-  }
   /** Host-minted CDP-binding execution attestation (C-8). */
   attestation?: BrowserExecutionAttestation
   /** Verified trace sinks backed strictly by host-attested binding callbacks (never unverified sentinels). */
   attestedSinks?: string[]
   domSinkTraces: BrowserDomSinkTrace[]
   actionResults?: BrowserActionOutcome[]
-  builtinResults?: Record<string, Record<string, unknown>>
-  selectorResult?: BrowserSelectorResult | null
-  fetchResult?: BrowserFetchResult | null
-  redirectSummary?: BrowserRedirectSummary
   /** Present when a capped list (links/forms/xhr/requests/blocked origins) dropped items: never a silent loss. */
   listTruncation?: BrowserListTruncation
   exchangeIds: string[]
@@ -536,7 +467,6 @@ export interface ScopedBrowserOptions {
   storage?: SecondOrderStore
   /** Passive CDN/static GET hydration allowlist (active probing stays on target origins). */
   assetOrigins?: readonly string[]
-  assetOriginAllowlist?: (origin: string) => boolean
   /** Optional injectable DNS resolver for deterministic EgressGateway loopback proxy tests. */
   proxyResolveHost?: (hostname: string) => Promise<string[]>
 }

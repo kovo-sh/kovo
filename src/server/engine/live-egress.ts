@@ -96,7 +96,6 @@ import {
   hostCookieCustodyBrokerFields,
   hostCustodyFactStamps,
 } from '../boundary/transport/broker-host-cookie-custody.ts'
-import { factRequestHeadersWithRawCookie } from './live-egress-cookie-custody.ts'
 import { currentWireSecrets } from '../boundary/transport/broker-exact-wire-view.ts'
 import type { WireTemplateCatalog } from './wire-template-catalog.ts'
 import { sendEgressDispatch, wsConversationCustody } from './live-egress-dispatch.ts'
@@ -123,6 +122,7 @@ import type {
   RuntimeHostExecMint,
   RuntimeHttpRequest,
 } from '../core/ports/kovo-scan-runtime-http.ts'
+import type { BrokerAssignmentId } from '../core/ids/broker-assignment.ts'
 import { workerAssignmentIdOf } from './coding-swarm/seam-worker-identity.ts'
 
 import {
@@ -297,7 +297,10 @@ export function toBrokerRequest(
   req: V9EngineHttpRequest,
   onRaw: (raw: RawResponseCapture) => void,
   timeoutMs?: number,
-): { brokerReq: BrokerHttpRequest & { readonly assignmentId: string }; usePersona: boolean } {
+): {
+  brokerReq: BrokerHttpRequest & { readonly assignmentId: BrokerAssignmentId }
+  usePersona: boolean
+} {
   const persona = req.principalId ? e.grant.personas?.get(req.principalId) : undefined
   const usePersona = Boolean(req.principalId && persona)
   const method = normalizeHttpMethod(req.method)
@@ -379,7 +382,7 @@ export function toBrokerRequest(
       runId: e.run.id,
       // A held lease's hops present its worker (the barrier rejects a token under another worker) and its token.
       ...(req.quiesce
-        ? { assignmentId: req.quiesce.workerId, leaseToken: req.quiesce.leaseToken }
+        ? { assignmentId: req.quiesce.assignmentId, leaseToken: req.quiesce.leaseToken }
         : { assignmentId: workerAssignmentIdOf(e.assignmentId, req.caller) }),
       scopeRevision: e.run.scopeRevision,
       secrets: e.secrets,
@@ -388,14 +391,13 @@ export function toBrokerRequest(
   }
 }
 
-/** Send-seam hooks; quarantine telemetry carries the attested worker identity (one worker = one assignment). */
+/** Send-seam hooks; a quarantine is reported under the run session's assignment. */
 const hostBreakerHooks = (e: V9EgressCtx): HostBreakerHooks => ({
   aborted: () => e.host.signal.aborted,
   emitQuarantined: (msg, detail) => {
     try {
       e.host.storage.event(e.run.id, 'host.quarantined', msg, {
         assignmentId: e.assignmentId,
-        workerId: e.assignmentId,
         ...detail,
       })
     } catch {
@@ -446,7 +448,7 @@ export function createV9BrokerWebSocketTransport(e: V9EgressCtx): V9WebSocketTra
               // The jar key `toBrokerRequest` gives the round's HTTP hops: the held lease's worker, else the caller's.
               assignmentId:
                 quiesce.kind === 'round_lease'
-                  ? quiesce.hold.workerId
+                  ? quiesce.hold.assignmentId
                   : workerAssignmentIdOf(e.assignmentId, caller),
               origin: wire.origin,
               path: wire.pathAndQuery,
@@ -499,7 +501,7 @@ function recordV9Exchange(
   req: V9EngineHttpRequest,
   usePersona: boolean,
   sent: Pick<BrokerHttpRequest, 'headers' | 'pathAndQuery' | 'csrfBind'> & {
-    readonly assignmentId: string
+    readonly assignmentId: BrokerAssignmentId
   },
   wire: BrokerExchangeResult,
   raw: RawResponseCapture | null,
@@ -605,11 +607,8 @@ function recordV9Exchange(
     // C10V13-P0-1: the actor's declared routing headers as the broker's scrubbed outbound headers carried them.
     ...hostCustodyFactStamps(
       req.hostCookieCustody,
-      factRequestHeadersWithRawCookie(
-        factWireRequestHeaders(req, callerHeaders, plane),
-        raw?.requestCookie,
-        req.hostCookieCustody !== undefined,
-      ),
+      factWireRequestHeaders(req, callerHeaders, plane),
+      raw?.requestCookie,
       // The answer as the wire spelled it: a binary body's `factBody` masks what looks like a credential.
       { status: res.status, body: res.bodyTruncated ? '' : traceBody },
     ),

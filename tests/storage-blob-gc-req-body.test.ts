@@ -359,6 +359,7 @@ test('live-seam browser onExchange persists visit write exchanges with their req
     await runtime!.visitPage('anon', `${labOrigin}/form`, {
       universe: CANONICAL_LOGIN,
       requestGuard: UNGUARDED_REQUESTS,
+      onCounter: () => undefined,
       signal: undefined,
     })
     assert.deepEqual(visitExchangeIds, recorded, 'recorder ids land on the visit exchangeIds')
@@ -394,7 +395,6 @@ function chromiumAsking(
     ...{ localStorageKeys: [], sessionStorageKeys: [] },
     postMessageListeners: {
       ...{ count: 0, hasOnMessage: false, handlers: [], observedEvents: 0 },
-      canaryHandledWithoutOriginCheck: false,
     },
   }
   const page: PlaywrightPage = {

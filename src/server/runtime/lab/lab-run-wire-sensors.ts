@@ -18,9 +18,10 @@
  * label sweep may already have removed them, and a forced remove of a gone container is a no-op) and then close every
  * host stream, exactly once per run. A run is recorded before its sinkhole starts, so a failed start is reaped too.
  */
+import type { LabRunId } from '../../../shared/brands.ts'
+import { textOf } from '../../core/ids/lab-ids.ts'
 import type { WorkerPortabilityPlan } from '../sandbox/container-runtime-profile.ts'
 import { planLabDbTap, startLabDbTap } from './lab-db-tap-sidecar.ts'
-import type { LabRunId } from './lab-run-id.ts'
 import type { ForkPgResolverPlan } from './lab-fork-pg-bridge.ts'
 import type { LabDbTap, LabDbTapPlan } from './lab-db-tap-sidecar.ts'
 import { labNetSinkholeIp, startLabNetSinkhole } from './lab-net-sinkhole-sidecar.ts'
@@ -135,6 +136,7 @@ export class LabRunWireSensors {
     this.#runs.set(input.runId, armed)
     const sinkhole = await startLabNetSinkhole(docker, {
       ...input,
+      runId: textOf(input.runId), // what the containers of the lab are labelled with
       onContainerNamed: name => {
         armed.containers.push(name)
         input.onContainerNamed(name)
@@ -191,6 +193,7 @@ export class LabRunWireSensors {
     if (engine !== null && log !== null) armed.statementLogs.set(engine, log)
     const tap = await startLabDbTap(docker, {
       ...input,
+      runId: textOf(input.runId),
       networkName: armed.networkName,
       protocol: input.plan.protocol,
       sensorDir: armed.sensorDir,

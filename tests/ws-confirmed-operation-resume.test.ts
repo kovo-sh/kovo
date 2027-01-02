@@ -32,6 +32,7 @@ import { stubWorkerBackend } from './helpers/worker-backend-stub.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { placeRun } from './helpers/place-run.ts'
 import { sourceDirOf } from './helpers/source-repo.ts'
+import { sealedClaim } from './helpers/sealed-claim.ts'
 
 /** Confirm one `bola` finding on `method pathAndQuery`; the live ledger's operations and the ones a resume reads back. */
 async function confirmOn(t: TestContext, method: string, pathAndQuery: string, sent = '') {
@@ -122,11 +123,13 @@ async function confirmOn(t: TestContext, method: string, pathAndQuery: string, s
 const settles = (proved: readonly LedgerOperation[], route: string, oracle = 'bola'): boolean => {
   const { method, path } = splitLeadOperationKey(route)
   const operationKey = canonicalLeadOperationKey(method, path)
-  return proved.some(c => confirmationCovers(c, { origin: c.origin, operationKey }, oracle))
+  return proved.some(c =>
+    confirmationCovers(c, { origin: c.origin, operationKey }, sealedClaim(oracle)),
+  )
 }
 
 const coversWire = (proved: readonly LedgerOperation[], operationKey: string): boolean =>
-  proved.some(c => confirmationCovers(c, { origin: c.origin, operationKey }, 'bola'))
+  proved.some(c => confirmationCovers(c, { origin: c.origin, operationKey }, sealedClaim('bola')))
 
 test('a confirmed WebSocket operation reads back as the live ledger holds it', async t => {
   const { live, resumed } = await confirmOn(t, 'WS', '/ws/rooms/7?title=x')
@@ -180,7 +183,7 @@ test('a Socket.IO call confirmed over a socket keeps its opId on read-back', () 
   const [proved, ...others] = committedOperationsOf(receipt, [probe])
   assert.deepEqual([proved, others], [{ origin, operationKey, vulnClass: 'bola' }, []])
   const handshake = canonicalLeadOperationKey('GET', '/socket.io/', opId)
-  assert.ok(confirmationCovers(proved!, { origin, operationKey: handshake }, 'bola'))
+  assert.ok(confirmationCovers(proved!, { origin, operationKey: handshake }, sealedClaim('bola')))
   const other = canonicalLeadOperationKey('GET', '/socket.io/', 'ns:/|event:leave')
-  assert.ok(!confirmationCovers(proved!, { origin, operationKey: other }, 'bola'))
+  assert.ok(!confirmationCovers(proved!, { origin, operationKey: other }, sealedClaim('bola')))
 })

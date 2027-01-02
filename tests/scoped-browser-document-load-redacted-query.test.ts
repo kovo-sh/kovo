@@ -74,6 +74,7 @@ describe('documentLoad custody for a credential-shaped document query (real Chro
     return runtime.visitPage('anonymous', `${origin}${path}`, {
       universe: CANONICAL_LOGIN,
       requestGuard: UNGUARDED_REQUESTS,
+      onCounter: () => undefined,
       timeoutMs: 15_000,
       signal: undefined,
     })

@@ -59,8 +59,8 @@ import { projectLabVendorRoutes } from './boundary/custody/lab-vendor-routes.ts'
 import { isPrivacySwitchOn } from '../domain/env-switch.ts'
 import type { LabGateway } from '../domain/lab-gateway.ts'
 import type { LabVendorRoutes } from '../domain/lab-vendor-routes.ts'
-import type { HiddenText } from './core/redact/hidden-text.ts'
-import { redact, type NamedSecret } from './redact.ts'
+import { hiddenText, type HiddenText } from './core/redact/hidden-text.ts'
+import type { NamedSecret } from './redact.ts'
 import {
   RunActor,
   pauseRunsForKillSwitch,
@@ -130,7 +130,7 @@ import { isExecutionRunTrackedActive } from './orchestration/run-actor-helpers.t
 import { ExecutionPersonaCustody } from './orchestration/execution-persona-custody.ts'
 import { sealGrantEgress } from './orchestration/run-egress-seal.ts'
 import { requireOwnAddresses } from './orchestration/run-own-addresses.ts'
-import { currentRunSecrets } from './orchestration/run-secrets.ts'
+import { currentRunSecrets, shownRunError } from './orchestration/run-secrets.ts'
 import { lookupRunTokenTelemetry, type RunTelemetryLookup } from './runtime/llm/token-telemetry.ts'
 
 type Active = ExecAdmittedJob
@@ -583,12 +583,12 @@ export class Execution {
         await runRunSession(graph, prepared, source, repoDir.value)
       } catch (error) {
         if (!currentCoordinator(this, run.id, task)) return
-        const msg = redact(error instanceof Error ? error.message : String(error)).slice(0, 300)
+        const msg = shownRunError(this.storage, run, error, 300)
         // First no more requests, then the disk: the wake below forces what the run stored.
         this.storage.lostAnswers.endBeforeForcing(run.id, () => this.storage.transaction(() => {
           const current = this.storage.run(run.id)
           this.storage.setStatus(current, 'failed')
-          this.storage.event(run.id, 'threat_model.failed', `Threat modeling failed: ${msg}`)
+          this.storage.event(run.id, 'threat_model.failed', hiddenText`Threat modeling failed: ${msg}`)
           this.storage.writeReport(this.storage.run(run.id), true)
         }))
       } finally {

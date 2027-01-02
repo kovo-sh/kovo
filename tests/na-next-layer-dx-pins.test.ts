@@ -65,6 +65,8 @@ describe('file_boundary: upload, then extract', () => {
     t: TestContext,
     build: 'vulnerable' | 'hardened',
     call: { readonly oracle: string; readonly mode?: string; readonly script: string },
+    /** `broker`: the production spine sends and seals each request; `stub_send`: no broker holds the sent bytes. */
+    spine: 'stub_send' | 'broker' = 'stub_send',
   ) {
     const mount = mintLabFsSentinel({ baseDir: tmpdir() })
     t.after(() => removeLabFsSentinel(mount))
@@ -102,6 +104,22 @@ describe('file_boundary: upload, then extract', () => {
       }
       answer(200, { extracted: true })
     })
+    const fsSentinels = labFsSentinelPortOf(mount, 'unused')
+    if (spine === 'broker') {
+      const rt = await createSeamScanRuntime({
+        target: origin,
+        personas: {
+          alice: {
+            headers: { authorization: 'Bearer DUMMY_CRED_TOKEN_001' },
+            tenant: 't-a',
+            role: 'member',
+          },
+        },
+        fsSentinel: { kind: 'mounted_lab', port: fsSentinels },
+      })
+      t.after(() => rt.dispose())
+      return rt.kernel.runProofScript(call)
+    }
     const host = createCodingProveHost({
       ...proveHostTestPorts(),
       runId: `next-dx-${build}`,
@@ -109,7 +127,7 @@ describe('file_boundary: upload, then extract', () => {
       personas: attestedPersonas([
         { id: 'alice', tenant: 't-a', role: 'member', authenticated: true, routingHeaders: {} },
       ]),
-      fsSentinels: labFsSentinelPortOf(mount, 'unused'),
+      fsSentinels,
       send: async (_persona: string, req: RuntimeHttpRequest) => {
         const staged = stageOutboundHeaders({})
         const wire = req.multipartParts && sealedBodyOf(req, staged)
@@ -146,7 +164,8 @@ describe('file_boundary: upload, then extract', () => {
     }
     assert.doesNotMatch(example, /kovo\.setup/)
     assert.match(route?.note ?? '', /own fsSnapshot window[\s\S]*never both uploads in kovo\.setup/)
-    assert.match(route?.note ?? '', /multipart upload reject request_unrecorded/)
+    assert.match(route?.note ?? '', /as a FormData file part \(raw ZIP \/ TAR bytes;/)
+    assert.match(route?.note ?? '', /a browser page upload rejects request_unrecorded/)
   })
 
   for (const [name, call] of [
@@ -167,19 +186,26 @@ describe('file_boundary: upload, then extract', () => {
     })
   }
 
-  it('raw archive bytes in a multipart upload reject as the note says', async t => {
-    const json = "{ method: 'POST', json: { zip } }"
-    assert.ok(example.includes(json))
-    const script = example.replace(
+  const json = "{ method: 'POST', json: { zip } }"
+  const rawUpload = {
+    oracle: 'file_boundary',
+    mode: 'archive_slip',
+    script: example.replace(
       json,
       "{ method: 'POST', body: (() => { const f = new FormData(); " +
         "f.append('file', new Blob([Buffer.from(zip, 'base64')]), 'a.zip'); return f })() }",
-    )
-    const out = await prove(t, 'vulnerable', {
-      oracle: 'file_boundary',
-      mode: 'archive_slip',
-      script,
-    })
+    ),
+  }
+  it('raw archive bytes in a user.fetch multipart upload settle as the note says', async t => {
+    assert.ok(example.includes(json))
+    const out = await prove(t, 'vulnerable', rawUpload, 'broker')
+    assert.equal(out.confirmed, true, JSON.stringify(out))
+    const clean = await prove(t, 'hardened', rawUpload, 'broker')
+    assert.equal(clean.confirmed, false, JSON.stringify(clean))
+    assert.match(clean.reasonCode ?? '', /no_out_of_root_write/, JSON.stringify(clean))
+  })
+  it('upload bytes the broker never sealed (as a browser page sends them) still reject', async t => {
+    const out = await prove(t, 'vulnerable', rawUpload)
     assert.equal(out.confirmed, false, JSON.stringify(out))
     assert.equal(out.reasonCode, 'request_unrecorded', JSON.stringify(out))
   })

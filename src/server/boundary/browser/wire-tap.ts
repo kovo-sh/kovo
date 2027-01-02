@@ -23,6 +23,7 @@ import { classifyApqTier1Negotiation, evaluateReadOnlyPrivilegedGuard } from '..
 import type { OperationBoundaryOutcome } from '../../core/discovery/operation-ledger-types.ts'
 import { headerCI } from '../../core/http/header-read.ts'
 import { brokerRoundIdOf } from '../../broker-session-isolation.ts'
+import type { BrokerAssignmentId } from '../../core/ids/broker-assignment.ts'
 import { egressUniverseOf } from '../../core/ids/exchange-universe.ts'
 import type { HopCustody, RuntimeForkDial, RuntimeHopRound } from '../../core/ports/kovo-scan-runtime-http.ts'
 import { asRawCallerHeaders, type RawCallerHeaders } from '../../core/http/header-planes.ts'
@@ -190,9 +191,9 @@ export interface WireTapBrokerScope {
   readonly jarIsolation?: 'isolated'
 }
 
-/** A held broker quiesce lease: the barrier worker that opened it + its explicit token (never ambient state). */
+/** A held broker quiesce lease: the assignment that opened it + its explicit token (never ambient state). */
 export interface BrowserQuiesceHold {
-  readonly workerId: string
+  readonly assignmentId: BrokerAssignmentId
   readonly leaseToken: string
 }
 

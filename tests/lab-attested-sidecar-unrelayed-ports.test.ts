@@ -200,7 +200,7 @@ it(
     const { peers, peerTransports } = out.plan.relayed
     const base = scratch(t, '/var/tmp')
     const clone = await openCloneRelays({
-      ...{ runId: 'run-ports', forkId: 'f1', socketBaseDir: base, env: {}, emit: () => undefined },
+      ...{ runId: 'run-ports', vmId: 'f1', socketBaseDir: base, env: {}, emit: () => undefined },
       ...{ overlayDir: join(scratch(t, '/var/tmp'), 'o'), sinkholeIp: null, ext: null },
       ...{ peers, peerTransports },
     })

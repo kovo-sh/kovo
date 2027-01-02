@@ -48,6 +48,8 @@ declare const policyCorroboratedVerdictTag: unique symbol
 declare const statePlaneIdTag: unique symbol
 declare const identityLaneIdTag: unique symbol
 declare const forkIdTag: unique symbol
+declare const labRunIdTag: unique symbol
+declare const labForkIdTag: unique symbol
 declare const s0EpochIdTag: unique symbol
 declare const admittedJobTag: unique symbol
 
@@ -67,6 +69,13 @@ export type StatePlaneId = string & { readonly [statePlaneIdTag]: true }
 export type IdentityLaneId = string & { readonly [identityLaneIdTag]: true }
 /** AuthZ kernel: id of the one disposable lab fork a proof round ran on. Reserved tag, owner as `StatePlaneId`. */
 export type ForkId = string & { readonly [forkIdTag]: true }
+/**
+ * The id a lab was started under, and the id of one private copy of a lab. Neither is text: it fits nowhere a scan id or a
+ * name does, and no scan id fits where it is asked for. Only `src/server/core/ids/lab-ids.ts` makes and prints them. An
+ * attested proof round names its copy to the kernel by `ForkId`, which is text.
+ */
+export type LabRunId = { readonly [labRunIdTag]: true }
+export type LabForkId = { readonly [labForkIdTag]: true }
 /** AuthZ kernel: id of the frozen pre-run `S_0` snapshot a fork was cloned from. Reserved tag, owner as `StatePlaneId`. */
 export type S0EpochId = string & { readonly [s0EpochIdTag]: true }
 
@@ -151,9 +160,13 @@ export type RawCallerHeaders = Readonly<Record<string, string>> & {
  * Only `src/server/boundary/transport/broker-outbound-request-plane.ts` mints it.
  */
 export type SentRequestHeaders = OpaqueSentRequestHeaders
-/** An interface: unlike an object type alias, TypeScript never takes it for a plain record. */
+/**
+ * An interface: unlike an object type alias, TypeScript never takes it for a plain record. The mark with a text key does
+ * the same for a copy (`{ ...sent }`). It exists for the compiler only: nothing writes it.
+ */
 interface OpaqueSentRequestHeaders {
   readonly [sentHeadersTag]: true
+  readonly 'sent headers: read them with sentHeaderFields': true
 }
 
 /** Every header line in wire order, names case-preserved and never folded (duplicates stay visible). */

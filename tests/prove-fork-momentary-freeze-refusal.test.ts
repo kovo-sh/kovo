@@ -8,6 +8,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it, type TestContext } from 'node:test'
+import { labForkIds } from '../src/server/core/ids/lab-ids.ts'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import type { DockerRunner } from '../src/server/lab-proxy.ts'
 import { hostForkIo } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
@@ -128,7 +129,11 @@ function labOf(t: TestContext, { docker }: Engine, onClosed: () => void = () => 
     launch: async () =>
       pooledLaunch(
         {
-          ...{ forkId: 'kovo_fork_1', backend: 'opaque_s0', origin: 'http://127.0.0.1:4999' },
+          ...{
+            forkId: labForkIds.of('kovo_fork_1'),
+            backend: 'opaque_s0',
+            origin: 'http://127.0.0.1:4999',
+          },
           containerName: 'kovo-lab-fork-1',
           sql: testForkSql({ engine: 'sqlite', container: 'app-a', file: ':memory:' }),
           fsSentinel: { kind: 'not_armed' },

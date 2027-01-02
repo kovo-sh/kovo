@@ -11,6 +11,8 @@
  *
  * Between `restored_paused` and `gated` a busy host may lose the QMP connection around `cont` ({@link resumeCpus}).
  */
+import type { LabForkId } from '../../../../shared/brands.ts'
+import { textOf } from '../../../core/ids/lab-ids.ts'
 import { randomUUID } from 'node:crypto'
 import { channel } from 'node:diagnostics_channel'
 import { connect } from 'node:net'
@@ -94,7 +96,7 @@ export type ClonePhase = 'restored_paused' | 'gated' | 'serving'
 
 interface CloneBase<P extends ClonePhase> {
   readonly phase: P
-  readonly forkId: string
+  readonly forkId: LabForkId
   /** The clone's QEMU, as `measureVmClonePrivateBytes` reads it. */
   readonly process: { readonly pid: number; readonly vmToken: string }
   /** End the VM and remove everything it owned; idempotent, and rejects when something is left. */
@@ -126,7 +128,7 @@ export interface RestoreCloneInput {
   readonly template: VmTemplate
   /** The `S_0` this fork is asked for: another template never serves it. */
   readonly binding: TemplateBinding
-  readonly forkId: string
+  readonly forkId: LabForkId
   readonly target: VmHealthBudget
   readonly signal: AbortSignal
 }
@@ -168,7 +170,7 @@ async function runStateOf(qmp: QmpLiveSession): Promise<unknown> {
 async function resumeCpus(
   qmp: QmpLiveSession,
   scope: RunScope,
-  clone: { readonly forkId: string; readonly qmpSocket: string },
+  clone: { readonly forkId: LabForkId; readonly qmpSocket: string },
   signal: AbortSignal,
 ): Promise<void> {
   const first = await qmp.execute('cont', {})
@@ -261,16 +263,17 @@ async function restore(
 ): Promise<PausedClone> {
   const templateCheck = timing.lap()
   const { ports, template, forkId, target, signal } = input
+  const vmId = textOf(forkId) // what names its VM in the lab's record, to its relays and to its engine
   const { host } = ports
   const { guest, identity } = template
   const files = templateFiles(template.dir)
   const cloneGenId = randomUUID()
-  const vm = claimVm(scope, ports, forkId)
+  const vm = claimVm(scope, ports, vmId)
   const { overlayDir, socketDir: socketBaseDir, vmToken } = vm
   const overlayDisk = join(overlayDir, 'disk.qcow2')
   await createOverlayDisk(host.qemuImg, { path: overlayDisk, backing: files.disk }, signal)
   const overlay = timing.lap()
-  const relays = await ports.openRelays({ forkId, socketBaseDir, overlayDir })
+  const relays = await ports.openRelays({ vmId, socketBaseDir, overlayDir })
   // `launchVm` registers the end of the VM's processes after this, so they are gone before their sockets are.
   scope.defer(() => relays.close())
   const relaysMs = timing.lap()
@@ -310,7 +313,7 @@ async function restore(
   ): Promise<ServingClone> => {
     const { socketDir } = relays
     const engine = await openGuestEngine(scope, {
-      ...{ cloneId: forkId, agent, appHostPort, socketDir, env: ports.env },
+      ...{ cloneId: vmId, agent, appHostPort, socketDir, env: ports.env },
     })
     const stepMs: CloneRestoreStepMs = {
       ...{ templateCheck, overlay, relays: relaysMs, launch, load },
@@ -327,7 +330,7 @@ async function restore(
       ...{ ...base, phase: 'serving', gates, engine, agent },
       appOrigin: engine.appOrigin,
       entropy: {
-        ...{ kind: 'template_clone', templateId, cloneId: forkId },
+        ...{ kind: 'template_clone', templateId, cloneId: vmId },
         vmgenidUuid: gates.cloneGenId,
       },
       heap: attestCleanS0Heap({ kind: 'snapshot_clone', gates }),

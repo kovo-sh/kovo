@@ -17,6 +17,7 @@
  * Real seams: `createCodingProveHost` (`prove-host-dispatch` -> `prove-fork-universe` -> recording transport ->
  * `prove-prior-run-grants` -> untouched tenancy kernel) over an in-memory per-universe target and a fake `LabForkPort`.
  */
+import { labForkIds } from '../src/server/core/ids/lab-ids.ts'
 import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import { UNTRACKED_DISPOSABLE_OBJECTS } from '../src/server/boundary/transport/run-disposable-objects.ts'
 import assert from 'node:assert/strict'
@@ -132,7 +133,7 @@ function forkUniverseOf(forkId: string, dispose: () => Promise<void>): LabForkUn
   } as const
   return pooledFork(
     {
-      forkId,
+      forkId: labForkIds.of(forkId),
       backend: 'sqlite_s0',
       origin: `http://127.0.0.1:${41000 + Number(forkId.slice(-2))}`,
       containerName: connection.container,

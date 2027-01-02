@@ -27,6 +27,10 @@ import {
   readCompleteBrokerBody,
   responseBodyCaptureProjection,
 } from './broker-response-custody.ts'
+import {
+  emitRequestBinaryCustodyEvent,
+  projectRequestBinaryCustody,
+} from './broker-request-custody.ts'
 import { clipWireHeaders } from '../egress/wire-header-value.ts'
 import { attestWireCustody, projectRequestBody } from './broker-wire-custody.ts'
 import { type HopWireAuthInput, projectHopWireAuth } from './broker-arm-identity.ts'
@@ -306,18 +310,29 @@ export abstract class BrokerExchangeProjectionBase extends BrokerExchangeHopCust
       response.bodyTruncated === true,
     )
     const bodyBytes = response.bodyBytes ?? Buffer.byteLength(rawBody)
+    const canaries = [
+      ...(req.roundMints ?? []),
+      ...[...(grant.personas?.values() ?? [])].flatMap(p => p.canaryMarkers ?? []),
+    ]
     const custody = projectResponseBodyCustody(response.rawBytes, {
       rawBody,
       safeBody,
       effectiveSecrets,
-      canaries: [
-        ...(req.roundMints ?? []),
-        ...[...(grant.personas?.values() ?? [])].flatMap(p => p.canaryMarkers ?? []),
-      ],
+      canaries,
       clipped: response.bodyTruncated === true,
     })
     const store = this.options.storage ?? grant.storage
     emitBinaryCustodyEvents(store, runKey, custody, bodyBytes)
+    const requestBinaryCustody = projectRequestBinaryCustody(
+      {
+        hasParts: (req.multipartParts?.length ?? 0) > 0,
+        body: s.wireRequestBody,
+        headers: outboundHeaders,
+      },
+      effectiveSecrets,
+      canaries,
+    )
+    emitRequestBinaryCustodyEvent(store, runKey, requestBinaryCustody)
     const wire = attestWireCustody(store, runKey, {
       outboundHeaders,
       attestedHeaderNames: s.wireCredentialProvenance.vaultHeaderNames,
@@ -409,6 +424,7 @@ export abstract class BrokerExchangeProjectionBase extends BrokerExchangeHopCust
       ...(custody.outcome === 'preserved' || custody.outcome === 'masked'
         ? { rawResponseBodyBase64: custody.rawResponseBodyBase64 }
         : {}),
+      ...(requestBinaryCustody ? { requestBinaryCustody } : {}),
       ...(response.locationCount !== undefined ? { locationCount: response.locationCount } : {}),
       headerTruncated: response.headerTruncated === true || responsePlane.clippedNames.size > 0,
       reqBody: projectRequestBody(

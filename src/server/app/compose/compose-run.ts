@@ -10,6 +10,7 @@
 import { createContractScope, parseRunTag, parseTripNonce } from '../../core/contracts/index.ts'
 import type { ContractScope, TripAuth } from '../../core/contracts/index.ts'
 import { runtimeConfigEnv } from '../../core/config/index.ts'
+import { carriedAssignment } from '../../core/ids/broker-assignment.ts'
 import { parseRunId } from '../../core/ids/custody-ids.ts'
 import { brandPhase1AbortSignal } from '../../core/lifecycle/phase-signals.ts'
 import { disposeRunFactorSteps } from '../../boundary/auth/factor-custody.ts'
@@ -173,11 +174,12 @@ export function composeRun(deps: RunComposeDeps, run: Run): LiveRunGraph {
   const capturedWireVault = resolveRunCapturedWireVault(runId)
   // A host-made identity read belongs to the run session's own assignment, whichever worker's hop asked for it.
   let sessionAssignment: Assignment | null = null
-  deps.broker.bindRunHostExchanges(runId, read => {
+  deps.broker.bindRunHostExchanges(runId, ({ attribution: { workerId, ...told }, ...read }) => {
     const assignmentId = sessionAssignment?.id
-    return assignmentId === undefined
-      ? null
-      : recordWireExchange(storage, { run, assignmentId, ...read }).id
+    if (assignmentId === undefined) return null
+    const sentAs = workerId === undefined ? {} : { workerId: carriedAssignment(workerId) }
+    const attribution = { ...told, ...sentAs }
+    return recordWireExchange(storage, { run, assignmentId, ...read, attribution }).id
   })
   const graph: LiveRunGraph = {
     runId,

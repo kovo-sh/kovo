@@ -4,11 +4,13 @@
  * bodies, never the script view), plus broker binary custody, broker wire-auth custody (HMAC credential atoms) and the
  * round's host event-order stamps.
  */
+import { requestCustodyWireFields } from '../../../boundary/transport/broker-request-custody.ts'
 import { createHostVerifiedExchangeWitness } from '../../../kernel/index.ts'
 import {
   sealWitnessedWireExchange,
   type WitnessedWireExchange,
 } from '../../../kernel/wire-leaves.ts'
+import { factRequestBinaryOf } from '../../fact-request-custody.ts'
 import {
   kernelBodySourceOf,
   kernelOrderOf,
@@ -49,6 +51,8 @@ export function sealRoundExchange(
     // Broker HMAC credential atoms off the fact log (sealed with the hop): kernels compare bindings without plaintext.
     wireAuthCustody: custodyInSession(ex, roundWireAuthCustodyOf(core, exchangeId)),
     requestBody: wire.requestBody ?? '',
+    // The bytes of a binary `user.fetch` upload, off the same fact (a page's upload has none and stays unread).
+    ...requestCustodyWireFields(factRequestBinaryOf(fact)),
     // Broker binary custody recorded off the send port (never script bytes): byte-exact kernels read it first.
     ...(responseBinary
       ? {

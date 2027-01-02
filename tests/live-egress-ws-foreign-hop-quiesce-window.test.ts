@@ -8,6 +8,7 @@
  *
  * Defensive QA verification only: an in-process broker double, host-minted fixture facts, no network.
  */
+import { agentAssignment } from '../src/server/core/ids/broker-assignment.ts'
 import { type HostRuntime, liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { UNTRACKED_DISPOSABLE_OBJECTS } from '../src/server/boundary/transport/run-disposable-objects.ts'
 import assert from 'node:assert/strict'
@@ -388,6 +389,6 @@ test("a conversation presents its worker's assignment, the jar key of that worke
   }
   assert.equal(await assignmentOf(RUN_SESSION_CALLER, { kind: 'hop_lease' }), 'asg-sibling')
   assert.equal(await assignmentOf(worker, { kind: 'hop_lease' }), 'asg-sibling::w:w7')
-  const hold = { workerId: 'asg-sibling::w:w9', leaseToken: 'lease-1' }
-  assert.equal(await assignmentOf(worker, { kind: 'round_lease', hold }), hold.workerId)
+  const hold = { assignmentId: agentAssignment('asg-sibling', 'w9'), leaseToken: 'lease-1' }
+  assert.equal(await assignmentOf(worker, { kind: 'round_lease', hold }), hold.assignmentId)
 })

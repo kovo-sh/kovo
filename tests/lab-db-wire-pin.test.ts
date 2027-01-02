@@ -20,6 +20,7 @@ import { delimiter, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { PassThrough } from 'node:stream'
 import { after, describe, it, type TestContext } from 'node:test'
+import { labForkIds } from '../src/server/core/ids/lab-ids.ts'
 import { labForkDbSnapshots } from '../src/server/orchestration/run-fork-prewarm.ts'
 import {
   createLabDbExecutor,
@@ -344,7 +345,7 @@ describe('read sessions are gone before their database is removed', () => {
     useEnv(t, shim.env)
     const drained = published(t, 'drained_before_reset')
     let atReap: string[] = []
-    const lifetime = openForkLifetime('fork-1', async () => {
+    const lifetime = openForkLifetime(labForkIds.of('fork-1'), async () => {
       atReap = shim.exits()
       return { kind: 'gone', faults: [] }
     })
@@ -409,7 +410,10 @@ describe("a fork's MySQL-family clone attests no root password", () => {
     }
   }
   const forkPort = (t: TestContext, engine: 'mysql' | 'mariadb') => {
-    const lifetime = openForkLifetime('fork-1', async () => ({ kind: 'gone', faults: [] }))
+    const lifetime = openForkLifetime(labForkIds.of('fork-1'), async () => ({
+      kind: 'gone',
+      faults: [],
+    }))
     t.after(() => lifetime.close())
     const port = forkDbSnapshots([{ ...MYSQL, engine, container: 'fork-db' }], lifetime)
     return port.kind === 'bound' ? port : assert.fail('unbound')

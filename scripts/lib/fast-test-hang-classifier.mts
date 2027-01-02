@@ -15,6 +15,7 @@ import { pathToFileURL } from 'node:url'
 import {
   buildHermeticNodeTestArgs,
   buildHermeticTestEnv,
+  engineEnvOf,
   DEFAULT_TEST_NODE_OPTIONS,
   parseTapOutput,
   prepareHermeticTestDir,
@@ -144,7 +145,7 @@ export function runScopedFile(file: string, timeoutSec: number): Promise<FileRun
   const probePath = join(sandbox, 'handles.json')
   const env = buildHermeticTestEnv(sandbox, {
     nodeOptions: DEFAULT_TEST_NODE_OPTIONS,
-    extraEnv: { KOVO_FAST_TEST_HANDLE_PROBE: probePath },
+    extraEnv: { KOVO_FAST_TEST_HANDLE_PROBE: probePath, ...engineEnvOf(abs) },
   })
   const testFlags = ['--test-force-exit', `--test-reporter-destination=${tapPath}`]
   const args = [

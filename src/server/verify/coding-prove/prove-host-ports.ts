@@ -8,7 +8,7 @@ import { EXCHANGE_ID_HEADER } from '../../boundary/egress/gateway-headers.ts'
 import { randomBytes } from 'node:crypto'
 import type { Result } from '../../core/fx/result.ts'
 import { assertNever } from '../../run-status.ts'
-import { HostFactLog, type HostExchangeFact } from '../../host-fact-log.ts'
+import { HostFactLog, type HostExchangeFact, type HostFactLogOptions } from '../../host-fact-log.ts'
 import { createKernel, type BoundKernel } from '../../kernel/index.ts'
 import type { LabFsSentinelMount } from '../../runtime/lab/lab-runner-types.ts'
 import type { DbSnapshotPort } from '../../runtime/lab/db-row-snapshot.ts'
@@ -86,11 +86,15 @@ export const createProveHostKernel = (): BoundKernel => createKernel()
  * may not import `verify/compiler`, so they mint it here alongside the kernel. Stamped on the process's ONE shared host
  * order clock, the same clock the lab physical sensor journal stamps (P2-2A1). L9-05 K1: it signs under a fresh key that
  * never leaves it, as the live run log does, so a retest's custody facts attest exactly as the confirmed round's did.
+ * `authCustodyFacts`: the run accounts' sign-in facts; without them no login proof settles.
  */
-export const createProveHostFactLog = (): HostFactLog =>
+export const createProveHostFactLog = (
+  options: Pick<HostFactLogOptions, 'authCustodyFacts'> = {},
+): HostFactLog =>
   new HostFactLog({
     orderClock: processHostOrderClock(),
     signingKey: randomBytes(32).toString('hex'),
+    ...options,
   })
 
 /** Round-end disposal of a round-isolated `session` jar key (`explore:<n>`, `r1:<n>`, `r2:<n>`). */
@@ -444,6 +448,15 @@ export type ProvePlaneCapturePort =
       readonly ofClone: (forkId: string) => ProvePlaneCapturePort
     }
   | { readonly kind: 'unavailable'; readonly reason: string }
+
+/** The planes of one VM clone of the run's lab. A clone no plane observes reads `unavailable`, never the run's own. */
+export const clonePlaneCapturesOf = (
+  run: Extract<ProvePlaneCapturePort, { readonly kind: 'bound' }>,
+  cloneId: string,
+): ProvePlaneCapturePort =>
+  'ofClone' in run
+    ? run.ofClone(cloneId)
+    : { kind: 'unavailable', reason: 'vm_clone_planes_unserved' }
 
 /**
  * One checked-out fork as the prove host sees it: the lab's `LabForkUniverse` structurally, declared here so the

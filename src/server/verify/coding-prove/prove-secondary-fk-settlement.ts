@@ -22,6 +22,7 @@ import {
   MAX_JSON_PARSE_CHARS,
 } from '../../protocol/operation-ir.ts'
 import { SECONDARY_FK_SCAN_BUDGETS } from '../../run-safety-budgets.ts'
+import { exchangeIsPostRedirectGet } from '../../kernel/support/typed-outcome.ts'
 import { isValidBaselineObjectId } from '../../kernel/oracles/tenancy-secondary-fk.ts'
 import {
   assessTenantBoundaryRelation,
@@ -49,6 +50,7 @@ import {
 } from './prove-probe-tag.ts'
 import { createdLocationReadbackOf } from './prove-redirect-create.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
+import { isHttp2xx, stepOf } from './prove-request-targets.ts'
 import { isFkScalar, isSmallIntFkId, mapFkLeaves } from './prove-secondary-fk-leaves.ts'
 
 /** Structured settlement rejection before the kernel runs (codes name the unbound hop). */
@@ -257,6 +259,84 @@ function ineligibleFkIdRejection(
   }
 }
 
+const SETUP_RECIPE =
+  "Mark the other tenant's authenticated 2xx create that returned the id as the setup; its body must carry " +
+  "kovo.mint('victimCanary'): await kovo.setup(() => owner.fetch(url, init)); await kovo.probe(() => user.fetch(url, init))."
+
+/** A request with no owner canary is the setup only under its slot name: `kovo.setup` marks canary writes alone. */
+const MARKED_READ = "await kovo.control('victimSetup', () => owner.fetch(url))"
+
+/** A redirect create holds no id of its own: what the owner read after it, and the readback that anchors the id. */
+function redirectedSetupHint(
+  exchanges: readonly RecordedProveExchange[],
+  create: RecordedProveExchange,
+  probe: RecordedProveExchange,
+): string {
+  const read = exchanges.findLast(
+    e => e.seq > create.seq && e.seq < probe.seq && isReadMethod(e) && samePrincipal(e, create),
+  )
+  const ran = !read
+    ? 'no owner read ran between it and the probe'
+    : isHttp2xx(read.status)
+      ? `the owner read ${stepOf(exchanges, read)} is not marked as the setup`
+      : `the owner read ${stepOf(exchanges, read)} was not answered with a 2xx`
+  return (
+    `The create ${stepOf(exchanges, create)} answered with a redirect, which does not show the object was stored; ` +
+    `${ran}. Before the probe, have the same owner GET the created object and mark that read as the setup: ` +
+    `${MARKED_READ}; it must be a 2xx with the id in its JSON body.`
+  )
+}
+
+/** Why the bound setup `anchor` is no owner exchange ({@link isOwnerExchange}): the one check it failed. */
+function notOwnerSetupHint(
+  exchanges: readonly RecordedProveExchange[],
+  anchor: RecordedProveExchange,
+  probe: RecordedProveExchange,
+): string {
+  const step = stepOf(exchanges, anchor)
+  if (anchor.credentialFingerprint === null)
+    return `The setup ${step} was sent without a login (as ${anchor.actorPersona}). ${SETUP_RECIPE}`
+  const relation = ownerRelationOf(anchor, probe)
+  if (relation.kind === 'rejected')
+    return (
+      `The setup ${step} (as ${anchor.actorPersona}) and the probe (as ${probe.actorPersona}) are no ` +
+      `owner / other-tenant pair: ${relation.detail}. ${SETUP_RECIPE}`
+    )
+  if (exchangeIsPostRedirectGet(anchor) && !isReadMethod(anchor))
+    return redirectedSetupHint(exchanges, anchor, probe)
+  return `The setup ${step} was not answered with a 2xx, so it returned no stored object. ${SETUP_RECIPE}`
+}
+
+/** No request is marked as the setup: names the owner request that could be it, when the round recorded one. */
+function unmarkedSetupHint(
+  exchanges: readonly RecordedProveExchange[],
+  probe: RecordedProveExchange,
+  fkValues: readonly string[],
+): string {
+  const returned = exchanges.find(
+    e =>
+      isOwnerExchange(e, probe) &&
+      fkValues.some(v => responseCarriesScalar(e.responseJson, v) === true),
+  )
+  if (returned)
+    return (
+      `${stepOf(exchanges, returned)} (as ${returned.actorPersona}) returned the id, but no request is marked as the ` +
+      `setup. Before the probe, mark an owner read that returns it: ${MARKED_READ}.`
+    )
+  const redirected = exchanges.findLast(
+    e =>
+      e.seq < probe.seq &&
+      e.credentialFingerprint !== null &&
+      !isReadMethod(e) &&
+      exchangeIsPostRedirectGet(e) &&
+      ownerRelationOf(e, probe).kind !== 'rejected' &&
+      !samePrincipal(e, probe),
+  )
+  if (redirected)
+    return `No request is marked as the setup. ${redirectedSetupHint(exchanges, redirected, probe)}`
+  return `No request is marked as the setup, and no owner response in this round returned the id. ${SETUP_RECIPE}`
+}
+
 /** A probe body leaf's path. */
 type FkLeafPath = readonly string[]
 
@@ -405,9 +485,9 @@ export function planSecondaryFkSettlement(args: {
   if (!anchor || !isOwnerExchange(anchor, probe)) {
     return {
       reasonCode: 'missing_victim_setup_exchange',
-      hint:
-        "Mark the other tenant's authenticated 2xx create that returned the id as the setup; its body must carry " +
-        "kovo.mint('victimCanary'): await kovo.setup(() => owner.fetch(url, init)); await kovo.probe(() => user.fetch(url, init)).",
+      hint: anchor
+        ? notOwnerSetupHint(exchanges, anchor, probe)
+        : unmarkedSetupHint(exchanges, probe, scan.values),
     }
   }
   const matches = adoptedHit

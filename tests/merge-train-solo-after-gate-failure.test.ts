@@ -552,6 +552,33 @@ test('the batch pass rate is counted per claimed batch, through the real queue, 
   assert.deepEqual(batchPassRate(history, NOW), { p: 2 / 3, samples: 3 })
 })
 
+test('a head put back from a failed group gates alone, critical or not, until the branch has a new head', t => {
+  const putBack = (prevSha: string, more: object = {}) => ({
+    ...settleRow('neutral'),
+    ...{ prevStatus: 'GATE_ALONE', prevSha, sha: prevSha },
+    ...more,
+  })
+  const own = [putBack(sha(1))]
+  for (const priority of ['normal', 'critical'])
+    assert.equal(gatesSolo({ requeues: own, priority }), true, `${priority}: its own head`)
+  assert.equal(gatesSolo({ requeues: [...own, settleRow('released')] }), true, 'released since')
+  assert.equal(gatesSolo({ requeues: [putBack(sha(7))] }), false, 'an earlier head of the branch')
+  const waiting = { branch: 'agents/lead', sha: sha(1), preEnqueue: VERIFIED }
+  assert.equal(mayJoinRetest(waiting, PASSED_SINCE), true)
+  assert.equal(mayJoinRetest({ ...waiting, requeues: own }, PASSED_SINCE), false)
+  // One that had joined another batch's retest is counted with that batch.
+  const at = (min: number) => new Date(NOW - min * 60_000).toISOString()
+  const queued = (row: object) => ({
+    ...{ sha: sha(1), priority: 'normal', attempts: 0, updatedAt: at(1), failure: null },
+    ...{ state: 'queued', status: 'GATE_ALONE', requeues: [putBack(sha(1), row)] },
+  })
+  const rows = [
+    queued({ prevClaimedAt: at(9) }),
+    queued({ prevClaimedAt: at(5), prevJoinedBatch: at(9) }),
+  ]
+  assert.deepEqual(batchPassRate(rows, NOW), { p: 0, samples: 1 })
+})
+
 /** `fact`'s ticket while a live pass is to re-check it (this process owns the re-check). */
 const rechecking = ({ diagnostic }: { readonly diagnostic: string }) => ({
   kind: 'recheck_pending',

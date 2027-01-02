@@ -3,9 +3,19 @@
  * `node --test` file). Every `@ts-expect-error` pins one hole; each sits beside a positive control.
  */
 import type {
+  confirmationCovers,
+  settlesClaim,
+} from '../../src/server/verify/leads/confirmed-operation.ts'
+import type { LedgerOperation } from '../../src/server/verify/leads/lead-admission.ts'
+import type {
   ClaimOnOperation,
   claimOnOperationOf,
+  claimsAccessOverState,
+  claimScopeOf,
   LeadClaim,
+  publicServeBearingOfClaim,
+  questionOfClaim,
+  storedNameOf,
   StoredLeadOnOperation,
   storedLeadOnOperationOf,
 } from '../../src/server/verify/leads/lead-claim.ts'
@@ -36,6 +46,40 @@ export const textAsLead = names('GET /posts/:id', 'browser_exec')
 export const sourceless: LeadClaim = { kind: 'script_execution' }
 // @ts-expect-error the sources are a closed list
 export const vague: LeadClaim = { kind: 'script_execution', source: 'unknown' }
+
+// --- What a finding closes, and every question of a claim, is asked with the claim ---
+declare const covers: typeof confirmationCovers
+declare const settles: typeof settlesClaim
+declare const proved: LedgerOperation
+export const okCovers: boolean = covers(proved, proved, stored)
+// @ts-expect-error the name of a lead does not say where its script came from
+export const textCovers = covers(proved, proved, 'browser_exec')
+export const okSettles: boolean = settles('xss_dom', stored)
+// @ts-expect-error a finding settles a claim, never a name
+export const textSettles = settles('xss_dom', 'browser_exec')
+
+declare const overState: typeof claimsAccessOverState
+declare const scope: typeof claimScopeOf
+declare const question: typeof questionOfClaim
+declare const bearing: typeof publicServeBearingOfClaim
+declare const nameOf: typeof storedNameOf
+export const asked = [
+  overState(stored),
+  scope(stored),
+  question(stored),
+  bearing(stored),
+  nameOf(stored),
+]
+// @ts-expect-error asked of a claim
+export const textOverState = overState('browser_exec')
+// @ts-expect-error asked of a claim
+export const textScope = scope('browser_exec')
+// @ts-expect-error asked of a claim
+export const textQuestion = question('browser_exec')
+// @ts-expect-error asked of a claim
+export const textBearing = bearing('browser_exec')
+// @ts-expect-error asked of a claim
+export const textName = nameOf('browser_exec')
 
 export function whole(claim: LeadClaim): string {
   switch (claim.kind) {

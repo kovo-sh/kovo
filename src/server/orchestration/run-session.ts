@@ -89,6 +89,7 @@ import {
   type ProveDbSnapshotPort,
 } from '../verify/coding-prove/prove-host-ports.ts'
 import { runtimeConfigEnv } from '../core/config/index.ts'
+import { textOf } from '../core/ids/lab-ids.ts'
 import { createLabDbExecutor } from '../runtime/lab/db-plant-read-session.ts'
 import {
   discoverKovoLabDbConnections,
@@ -200,7 +201,7 @@ function runDbSnapshotBinding(
   const env = runtimeConfigEnv()
   const scope: KovoLabDbScope | null =
     lab !== undefined
-      ? { kind: 'kovo_lab', runId: lab.labRunId } // the label its containers carry, also when the run adopted it
+      ? { kind: 'kovo_lab', runId: textOf(lab.labRunId) } // the label its containers carry, also when the run adopted it
       : isAttachableOrigin(origin)
         ? { kind: 'attach_origin', runId, origin }
         : null
@@ -745,7 +746,8 @@ async function driveRunSession<R>(
       event: (kind, message, detail) => graph.storage.event(run.id, kind, message, detail),
     })
     // An adopted lab's forks launch under the run id it was booted with.
-    forkRunId = peekSharedLabRunner()?.oobPeerTopologyFor(run.id)?.labRunId ?? run.id
+    const lab = peekSharedLabRunner()?.oobPeerTopologyFor(run.id)?.labRunId
+    forkRunId = lab === undefined ? run.id : textOf(lab)
     stopLaunchLog = recordRunForkLaunches(forkRunId, (kind, message, detail) =>
       graph.storage.event(run.id, kind, message, detail),
     )

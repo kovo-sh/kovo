@@ -38,6 +38,7 @@ import type { CustodyExchange, CustodyPreWireHop } from './persona-auth-custody-
 import { type GlobalKillSwitch } from '../../kill-switch.ts'
 import { DERIVED_JWT_HANDLE_ADMITTED_EVENT, type WireBindingHmac } from './wire-auth-atoms.ts'
 import { observed } from './broker-helpers.ts'
+import { HostRequest } from './broker-host-request.ts'
 import { quiesceWorkerId } from './broker-origin-quiesce.ts'
 import { headerCI } from '../../core/http/header-read.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
@@ -469,17 +470,15 @@ export abstract class BrokerExchangeHopCustodyBase extends BrokerWsBase {
       url.pathname,
     )
     if (own === null) return
-    const readBack: BrokerHttpRequest = {
-      ...{ origin: url.origin, method: 'GET', pathAndQuery: own.path, personaHandle: handle },
-      ...{ followRedirects: false, hopCustody: req.hopCustody },
-      egress: { plane: 'auth_handshake', roundId: req.egress.roundId },
-      ...(req.runId !== undefined ? { runId: req.runId } : {}),
-      ...(req.assignmentId !== undefined ? { assignmentId: req.assignmentId } : {}),
-      ...(req.scopeRevision !== undefined ? { scopeRevision: req.scopeRevision } : {}),
-      ...(req.forkDial !== undefined ? { forkDial: req.forkDial } : {}), // read back where the write goes
-      ...(req.hostTokenAlone ? { hostTokenAlone: true } : {}), // and with the credential the write carries
-      ...(req.hostCrossSite ? { hostCrossSite: req.hostCrossSite } : {}),
-    }
+    const { request: readBack } = HostRequest.for({
+      ...{ sentFor: req, round: 'its_round', lane: 'none', hold: 'none', time: 'default' },
+      own: {
+        ...{ origin: url.origin, method: 'GET', pathAndQuery: own.path, personaHandle: handle },
+        followRedirects: false,
+        ...(req.hostTokenAlone ? { hostTokenAlone: true } : {}), // with the credential the write carries
+        ...(req.hostCrossSite ? { hostCrossSite: req.hostCrossSite } : {}),
+      },
+    })
     try {
       const options = { bypassConcurrency: true }
       const read = await this.executePreparedHttp(null, readBack, grant, signal, options)

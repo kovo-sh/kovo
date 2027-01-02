@@ -26,9 +26,11 @@ import { evidenceFactLog, type ProveEvidenceBinding } from './prove-host-ports.t
 import { roundHostOrder } from './prove-host-order.ts'
 import { roundHopCredentialCustody, roundRunAxisStamps } from './prove-prior-run-grants.ts'
 import { wireAuthCustodyPlane } from './prove-prior-run-custody.ts'
-import { credentialLineagesOf, sameCredential } from './prove-redirect-create.ts'
+import { prgReadbackHintOf } from './prove-missing-owner-diagnostic.ts'
+import { isSeedVictimMint } from './prove-mint-formats.ts'
+import { credentialLineagesOf, prgSetupsOf, sameCredential } from './prove-redirect-create.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
-import { attestedRedirectTarget, decodedRequestOf } from './prove-request-targets.ts'
+import { attestedRedirectTarget, decodedRequestOf, stepOf } from './prove-request-targets.ts'
 import type { RoundCredentialCustody } from './prove-round-credential-custody.ts'
 import type { RoundState } from './prove-round-state.ts'
 import { slotCallOf } from './prove-role-arity.ts'
@@ -176,6 +178,38 @@ const isRejection = (
   v: RecordedProveExchange | DerivedCopyBindingRejection | undefined,
 ): v is DerivedCopyBindingRejection => v !== undefined && 'reasonCode' in v
 
+/**
+ * No exchange of the round binds the owner seed: a redirect create nothing read back is a setup still missing its
+ * readback; a seed sent any other way names those steps; an unsent or unminted seed asks for the create itself.
+ */
+function unboundSeedRejection(
+  exchanges: readonly RecordedProveExchange[],
+  canaries: readonly ProveCanaryMint[],
+): DerivedCopyBindingRejection {
+  const seeds = canaries.filter(isSeedVictimMint)
+  const redirected = [...new Set(seeds.flatMap(m => prgSetupsOf(exchanges, m)))]
+  const stepsOf = (at: readonly RecordedProveExchange[]) =>
+    at.map(e => stepOf(exchanges, e)).join(', ')
+  if (redirected.length > 0) {
+    return {
+      reasonCode: 'missing_victim_setup_exchange',
+      hint:
+        `The create of O_b (${stepsOf(redirected)}) answered with a redirect, and no readback proved it: ` +
+        prgReadbackHintOf(redirected, exchanges, seeds),
+    }
+  }
+  const sends = exchanges.filter(e => seeds.some(m => e.usedHandles.includes(m.handle)))
+  const sent =
+    sends.length > 0
+      ? `The victimCanary was sent at ${stepsOf(sends)}, but none of these is an accepted principal_b create ` +
+        '(2xx, logged in, with a tenant; a 202 also needs an owner readback returning the canary before the probe). '
+      : ''
+  return {
+    reasonCode: 'missing_victim_canary',
+    hint: `${sent}Seed O_b as principal_b with kovo.mint('victimCanary') in the create body, sent inside kovo.setup(fn).`,
+  }
+}
+
 /** Resolve the `derived_copy` role tags to the claim's hops, or a fail-closed rejection. */
 export function planDerivedCopySettlement(args: {
   readonly exchanges: readonly RecordedProveExchange[]
@@ -183,12 +217,8 @@ export function planDerivedCopySettlement(args: {
 }): SecondaryFkSettlementPlan | DerivedCopyBindingRejection {
   const { exchanges, canaries } = args
   const seed = bindOwnerCanary(canaries, exchanges)
-  if (!seed?.ownerTenant || !seed.mintedInExchangeId) {
-    return {
-      reasonCode: 'missing_victim_canary',
-      hint: "Seed O_b as principal_b with kovo.mint('victimCanary') in the create body, sent inside kovo.setup(fn).",
-    }
-  }
+  if (!seed?.ownerTenant || !seed.mintedInExchangeId)
+    return unboundSeedRejection(exchanges, canaries)
   const probe = uniqueTagged(exchanges, 'probe')
   if (isRejection(probe)) return probe
   // DJ6-S3 / DJ6-G11: the kernel's own tenant boundary relation (owner = the seed mint's principal), from host-attested
@@ -224,7 +254,9 @@ export function planDerivedCopySettlement(args: {
   if (!anchor) {
     return {
       reasonCode: 'missing_victim_setup_exchange',
-      hint: 'The victimCanary mint is not bound to a recorded principal_b create of O_b.',
+      hint:
+        'The victimCanary belongs to a create this round did not record: send the principal_b create of O_b in this ' +
+        'round, inside kovo.setup(fn).',
     }
   }
   const afterRead = uniqueTagged(exchanges, 'afterRead', probe.actorPersona)

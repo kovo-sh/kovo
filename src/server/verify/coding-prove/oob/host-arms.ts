@@ -40,7 +40,7 @@ import {
   scalarLeaves,
   tryParseJson,
 } from '../support/json-leaves.ts'
-import { noCallbackAddressError, planOobEscalation } from './carrier-mint.ts'
+import { isRefusalTwinStep, noCallbackAddressError, planOobEscalation } from './carrier-mint.ts'
 import {
   OOB_EXTERNAL_BLIND_WEBHOOK_ONLY,
   type OobCarrierRung,
@@ -369,7 +369,8 @@ export interface OobEscalationPort {
 
 /**
  * Escalate a blind-webhook rejection of a probe flow that carried `probeCarrier`: walk the planned rungs, each a
- * fresh broker mint replayed in the probe's place then re-settled by the kernel; the first non-rejected verdict wins.
+ * fresh broker mint replayed in the probe's place then re-settled by the kernel; the first non-rejected verdict wins. A
+ * co-hosted `internal` rung is only sent: it is the refusal twin the `redirect` rung is settled with.
  */
 export async function escalateOobArms(
   port: OobEscalationPort,
@@ -397,6 +398,12 @@ export async function escalateOobArms(
       continue
     }
     port.onCounter('coding_prove.auto_armer.oob_escalation_sent')
+    // A refusal twin is judged beside the redirect that follows it. A refused one never calls back, so awaiting it here
+    // would spend the round's one drain window.
+    if (isRefusalTwinStep(step, att)) {
+      port.onCounter(`${counter}.refusal_twin_sent`)
+      continue
+    }
     const next = await port.attest(mint)
     // A rung whose own carrier base cannot route (`drain_rejected`) moves on to the next rung, like a rejection.
     if (next.kind === 'drain_rejected') {

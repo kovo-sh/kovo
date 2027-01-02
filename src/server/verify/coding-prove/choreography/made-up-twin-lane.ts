@@ -9,6 +9,7 @@ import type { ProveHostCore } from '../prove-host-core.ts'
 import type { HostPersonaSession } from '../prove-host-persona-sessions.ts'
 import type { RecordedProveExchange } from '../prove-rejection-diagnostics.ts'
 import type { RoundState } from '../prove-round-state.ts'
+import type { UnansweredPages } from './csrf-surface-custody.ts'
 import type {
   MadeUpTwinPage,
   UnusableTwinAnswer,
@@ -99,6 +100,18 @@ export const visitorAnswerOf = ({
   isSettledStatus(status) || status === 500
     ? { kind: 'answered', exchangeId }
     : { kind: 'unusable', answer: { kind: 'http_status', status } }
+
+/**
+ * {@link visitorAnswerOf} of a visitor's unsafe request, `missing` being the token pages that gave it no answer
+ * (`missingTokenPagesOf`): a `403` may then refuse the token it lacks. Any other status says what it always does.
+ */
+export const visitorWriteAnswerOf = (
+  e: Parameters<typeof visitorAnswerOf>[0],
+  missing: UnansweredPages | null,
+): VisitorAnswer =>
+  missing !== null && e.status === 403
+    ? { kind: 'unusable', answer: { kind: 'token_in_doubt', status: e.status, missing } }
+    : visitorAnswerOf(e)
 
 /**
  * Record what a visitor's request of `probe`'s page came to. An answer stands: neither a later request that is lost nor

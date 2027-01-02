@@ -1,21 +1,33 @@
 /**
  * The hop types of prove-host wire dispatch (`layer: verify`): one `kovo.http` hop prepared for the wire and its answered
- * send. `prove-host-dispatch.ts` builds, sends and records both.
+ * send, with what one send of it reads off it. `prove-host-dispatch.ts` builds, sends and records both.
  */
+import type { NoOriginTurn } from '../../boundary/transport/origin-quiesce-barrier.ts'
+import { mapResult, type Result } from '../../core/fx/result.ts'
 import type {
   RuntimeHostCookieCustody,
   RuntimeHttpResponse,
+  RuntimeRouteStamp,
 } from '../../core/ports/kovo-scan-runtime-http.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import type { HopRide } from './prove-auth-jar-account.ts'
 import type { HopJarBearer } from './prove-auth-jar-bearer.ts'
 import type { HopDial } from './prove-fork-universe.ts'
-import type { HopSecretDraw, HopWireForm } from './prove-hop-vault-secrets.ts'
+import {
+  NO_HOP_VAULT_SECRETS,
+  type HopSecretDraw,
+  type HopWireForm,
+} from './prove-hop-vault-secrets.ts'
+import type { ProveHostCore } from './prove-host-core.ts'
 import type { NonceRecipient, NonceRelease } from './prove-handle-subst.ts'
 import type { DbWriteBracketOpening } from './prove-db-row-bracket.ts'
 import type { HopPlantProvenance } from './prove-quiet-window.ts'
 import type { ProveHttpRequest } from './prove-sandbox-api.ts'
 import type { ProveWireBody } from './prove-http-body.ts'
+import type { ProveHopQuiesce } from './prove-round-quiesce.ts'
+import type { RoundState } from './prove-round-state.ts'
+import { atUnspentFactorStep } from './prove-step-up-factor-mint.ts'
+import { wireRouteOf } from './prove-wire-diff.ts'
 
 /** One `kovo.http` request resolved for the wire (handles substituted, scope pinned) but not yet sent. */
 export interface PreparedExchange {
@@ -76,4 +88,43 @@ export interface SentExchange {
   readonly wire: HopWireForm
   /** The sink nonces the hop released, recorded before it was handed to the transport. */
   readonly releases: readonly NonceRelease[]
+}
+
+/** The hop's surfaceable route; a decoy, fork replay or host cookie-custody readback is host-internal (no stamp). */
+export function routeStampOf(
+  state: RoundState,
+  p: PreparedExchange,
+): { readonly routeStamp?: RuntimeRouteStamp } {
+  const { kind } = p.hostCookieCustody
+  if (p.wireArm !== 'hop' || (kind !== 'none' && kind !== 'cookies_alone')) return {}
+  const { origin, pathname: path } = p.resolvedUrl
+  const wireRoute = wireRouteOf({ rawRequestUrl: p.rawReq.url, origin, path })
+  return { routeStamp: { round: state.round, wireRoute } }
+}
+
+/** What one send of a hop goes out with: its wire form, and the admission that was good when that form was drawn. */
+export interface DrawnSend {
+  readonly wire: HopWireForm
+  readonly admission: ProveHopQuiesce
+}
+
+/**
+ * The wire form a send of `p` carries now (a factor code whose step was spent meanwhile waits for the next one). `pause`
+ * may give the round's hold back and ask again, so `admissionOf` is read right before each draw: after a refusal no code
+ * is drawn.
+ */
+export async function drawHopWire(
+  core: ProveHostCore,
+  state: RoundState,
+  p: PreparedExchange,
+  admissionOf: () => Result<ProveHopQuiesce, NoOriginTurn>,
+  pause: (wait: () => Promise<void>) => Promise<void>,
+): Promise<Result<DrawnSend, NoOriginTurn>> {
+  const { secrets } = p
+  if (secrets.kind === 'none') {
+    const wire = { headers: p.resolvedHeaders, body: p.resolvedBody, secrets: NO_HOP_VAULT_SECRETS }
+    return mapResult(admissionOf(), admission => ({ admission, wire }))
+  }
+  const draw = () => mapResult(admissionOf(), admission => ({ admission, wire: secrets.draw(p) }))
+  return atUnspentFactorStep(core, state, p.signal, draw, pause)
 }

@@ -1,5 +1,6 @@
 /** How a test reads a sign-in or a renewal (`Result`): its value, or its failure as an error that `assert.rejects` can look at. */
 import { isErr, type Result } from '../../src/server/core/fx/result.ts'
+import type { GrantUnanswered } from '../../src/server/boundary/auth/persona-auth-types.ts'
 import type { SignInFailure } from '../../src/server/boundary/auth/sign-in-failure.ts'
 import type { SignInObservation } from '../../src/server/boundary/auth/sign-in-seen.ts'
 
@@ -33,7 +34,12 @@ export class SignInFailed extends Error {
   }
 }
 
-export function succeeded<T>(result: Result<T, SignInFailure>): T {
-  if (isErr(result)) throw new SignInFailed(result.error)
+export function succeeded<T>(result: Result<T, SignInFailure | GrantUnanswered>): T {
+  if (isErr(result)) {
+    const { error } = result
+    throw error.kind === 'grant_unanswered'
+      ? new Error(`${error.why.kind}: ${error.why.message}`)
+      : new SignInFailed(error)
+  }
   return result.value
 }

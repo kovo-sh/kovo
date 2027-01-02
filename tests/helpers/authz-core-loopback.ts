@@ -11,6 +11,7 @@ import { randomUUID } from 'node:crypto'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { after, before } from 'node:test'
+import { labForkIds, textOf } from '../../src/server/core/ids/lab-ids.ts'
 import type { SealedKisRow } from '../../src/server/verify/leads/lead-admission.ts'
 import { readKernelInputSnapshot } from '../../src/server/verify/replay/kernel-input-snapshot.ts'
 import {
@@ -28,6 +29,7 @@ import { forkableAtS0, remoteForkUniverse } from './forkable-at-s0.ts'
 import {
   createSeamScanRuntimeOnHost,
   createSeamScanSharedHost,
+  type SeamScanPersonaWire,
   type SeamScanRuntimeOptions,
   type SeamScanSharedHost,
 } from './seam-scan-runtime.ts'
@@ -153,6 +155,8 @@ export interface AuthzLoopbackRound {
   readonly listing?: Listing
   /** One fresh copy of another app on 127.0.0.1 (the finance-report app unless given). */
   readonly serve?: () => Promise<AppCopy>
+  /** More signed-in people beside Olga and Mia (none unless given; the app given by `serve` has to know them). */
+  readonly colleagues?: Readonly<Record<string, SeamScanPersonaWire>>
   /** Principals the operator's vault sign-ins attest (the in-process cell declares static personas, which attest none). */
   readonly attestedPrincipals?: readonly string[]
   /** The lab mail and webhook planes the app delivers into (the cell's own unless given). */
@@ -170,7 +174,7 @@ const clonesByNeed =
   async <N extends ForkNeed>(signal: AbortSignal, need: N): Promise<LabForkOutcome<N>> => {
     const out = await fork(signal, need)
     if (out.kind !== 'forked' || need.kind !== 'fresh_state') return out
-    const served = { ...out.fork, entropy: cloneOf(out.fork.forkId) }
+    const served = { ...out.fork, entropy: cloneOf(textOf(out.fork.forkId)) }
     return { kind: 'forked', fork: served } as LabForkOutcome<N>
   }
 
@@ -195,7 +199,12 @@ export async function openAuthzLab(round: AuthzLoopbackLab) {
       const forkId = `kovo_fork_${String(forks).padStart(16, '0')}`
       const container = `kovo-lab-fork-${forkId}`
       const launched = {
-        ...{ forkId, backend: 'sqlite_s0' as const, containerName: container, origin: copy.origin },
+        ...{
+          forkId: labForkIds.of(forkId),
+          backend: 'sqlite_s0' as const,
+          containerName: container,
+          origin: copy.origin,
+        },
         sql: testForkSql({ engine: 'sqlite', container, file: `/data/${forkId}.db` }),
         fsSentinel: { kind: 'not_armed' as const },
       }
@@ -214,7 +223,11 @@ export async function openAuthzLab(round: AuthzLoopbackLab) {
       ...(budgetUsd === undefined ? {} : { budgetUsd }),
       ...(workerShellPool === undefined ? {} : { workerShellPool }),
       ...(round.planeCaptures === undefined ? {} : { planeCaptures: round.planeCaptures }),
-      personas: { olga: persona('olga', 'owner'), mia: persona('mia', 'member') },
+      personas: {
+        olga: persona('olga', 'owner'),
+        mia: persona('mia', 'member'),
+        ...round.colleagues,
+      },
       forkUniverse:
         universe === 'live'
           ? remoteForkUniverse()

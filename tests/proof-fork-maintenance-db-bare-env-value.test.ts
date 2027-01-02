@@ -20,6 +20,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
+import { labRunIds } from '../src/server/core/ids/lab-ids.ts'
 import type { DockerRunner } from '../src/server/lab-proxy.ts'
 import { ContainerSupervisor, writeLabRunRecord } from '../src/server/lab-runner.ts'
 import type { DbConnection } from '../src/server/runtime/lab/db-plant.ts'
@@ -181,7 +182,7 @@ for (const user of ['postgres', 'app']) {
       ] as const) {
         const h = await bootedRun(t, { user, env: { ...env }, extraEnv: { ...extraEnv } })
         const outcome = await h.router
-          .portFor('run-pf')
+          .portFor(labRunIds.of('run-pf'))
           .fork(AbortSignal.timeout(4_000), FRESH_STATE)
         assert.equal(outcome.kind, 'forked', JSON.stringify(outcome))
         if (outcome.kind !== 'forked') return
@@ -217,7 +218,7 @@ for (const user of ['postgres', 'app']) {
           ['network', 'connect', forkNet, 'kovo-lab-proxy-0011aabb'],
         ])
         assert.deepEqual(h.ingress.routed, [`FORK ${outcome.fork.forkId} -> 10.89.0.10:3000`])
-        await h.router.disposeRun('run-pf')
+        await h.router.disposeRun(labRunIds.of('run-pf'))
         assert.deepEqual(h.engine.removedNetworks, [forkNet])
         assert.deepEqual([...h.engine.removedVolumes].sort(), [...h.engine.volumes].sort())
       }
@@ -235,13 +236,15 @@ test('an env naming the live server by any other spelling still launches only on
   ]
   for (const extra of spellings) {
     const h = await bootedRun(t, { user: 'app', env: { ...ENV_BASE, ...extra }, extraEnv: {} })
-    const outcome = await h.router.portFor('run-pf').fork(AbortSignal.timeout(4_000), FRESH_STATE)
+    const outcome = await h.router
+      .portFor(labRunIds.of('run-pf'))
+      .fork(AbortSignal.timeout(4_000), FRESH_STATE)
     assert.equal(outcome.kind, 'forked', JSON.stringify(extra))
     const [run] = h.engine.forkApps
     assert.deepEqual(flagValues(run ?? [], '--network'), h.engine.networks)
     for (const [k, v] of Object.entries(extra))
       assert.ok(envOf(run ?? []).includes(`${k}=${v}`), 'verbatim')
-    await h.router.disposeRun('run-pf')
+    await h.router.disposeRun(labRunIds.of('run-pf'))
   }
 })
 
@@ -256,14 +259,18 @@ test('negative: a primary sharing a PostgreSQL socket dir or live mount source i
     const mountArgs = ['--mount', mount]
     const h = await bootedRun(t, { user: 'app', env: ENV_BASE, extraEnv: {}, mountArgs })
     assert.deepEqual(
-      bareRefusal(await h.router.portFor('run-pf').fork(AbortSignal.timeout(4_000), FRESH_STATE)),
+      bareRefusal(
+        await h.router
+          .portFor(labRunIds.of('run-pf'))
+          .fork(AbortSignal.timeout(4_000), FRESH_STATE),
+      ),
       { kind: 'unavailable', reason },
       JSON.stringify(mountArgs),
     )
     assert.deepEqual(h.engine.networks, [], 'no fork bridge')
     assert.deepEqual(h.engine.forkApps, [], 'no fork launched')
     assert.deepEqual(h.engine.clones, [], 'no server clone')
-    await h.router.disposeRun('run-pf')
+    await h.router.disposeRun(labRunIds.of('run-pf'))
   }
   // Clean twin: an unrelated app data volume shares nothing with the live server.
   const twin = await bootedRun(t, {
@@ -272,7 +279,9 @@ test('negative: a primary sharing a PostgreSQL socket dir or live mount source i
     extraEnv: {},
     mountArgs: ['--mount', 'type=volume,source=kovo-lab-data-app-0011,target=/app/uploads'],
   })
-  const outcome = await twin.router.portFor('run-pf').fork(AbortSignal.timeout(4_000), FRESH_STATE)
+  const outcome = await twin.router
+    .portFor(labRunIds.of('run-pf'))
+    .fork(AbortSignal.timeout(4_000), FRESH_STATE)
   assert.equal(outcome.kind, 'forked')
-  await twin.router.disposeRun('run-pf')
+  await twin.router.disposeRun(labRunIds.of('run-pf'))
 })

@@ -1,10 +1,8 @@
 /**
  * Fail-closed pre-flight validation shared by every {@link ScopedBrowser} entry point (pooled and isolated visits):
- * visit path / scope checks, interactive action and same-site fetch
- * screening. Everything here runs BEFORE Playwright launches; the destructive-payload predicate stays owned by the
- * `scoped-browser.ts` facade and is passed in.
+ * visit path / scope checks and interactive action screening. Everything here runs BEFORE Playwright launches; the
+ * destructive-payload predicate stays owned by the `scoped-browser.ts` facade and is passed in.
  */
-import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import {
   toCanonicalOrigin,
   type CanonicalOrigin,
@@ -14,24 +12,13 @@ import { BrokerDenied } from '../transport/broker.ts'
 import type { Grant } from '../transport/broker.ts'
 import { validateSetInputFilesAction } from './scoped-browser-file-inputs.ts'
 import { validateSafeSelector } from './scoped-browser-request-policy.ts'
-import type {
-  BrowserInteractiveAction,
-  BrowserSameSiteFetchRequest,
-  BrowserVisitRequest,
-} from './scoped-browser-types.ts'
+import type { BrowserInteractiveAction, BrowserVisitRequest } from './scoped-browser-types.ts'
 
 /** Destructive-payload predicate owned by the `scoped-browser.ts` facade. */
 export type DestructiveInputCheck = (text: string) => boolean
 
 export const maxBrowserTimeoutMs = 30_000
 export const maxInteractiveActions = 20
-
-export interface ValidatedSameSiteFetch {
-  url: string
-  origin: string
-  method: 'GET' | 'HEAD' | 'OPTIONS'
-  credentials: 'include' | 'same-origin' | 'omit'
-}
 
 function isMalformedVisitPath(pathAndQuery: string): boolean {
   return (
@@ -155,35 +142,5 @@ export function validateVisitActions(
     } else if (action.type === 'set_input_files') {
       validateSetInputFilesAction(action, origin, grant, hasDestructiveInput)
     }
-  }
-}
-
-/** Read-only (GET/HEAD/OPTIONS), in-scope, same-origin `window.fetch` target validation. */
-export function validateSameSiteFetch(
-  target: BrowserSameSiteFetchRequest,
-  grant: Grant,
-  hasDestructiveInput: DestructiveInputCheck,
-): ValidatedSameSiteFetch {
-  const fetchOrigin = new URL(target.origin).origin
-  const fetchPath = target.pathAndQuery
-  const fetchMethod = (target.method ?? 'GET').toUpperCase() as 'GET' | 'HEAD' | 'OPTIONS'
-  if (!isReplaySafeReadMethod(fetchMethod)) {
-    grant.audit('denied', fetchOrigin)
-    throw new BrokerDenied('Browser sameSiteFetch only permits read-only GET/HEAD/OPTIONS methods.')
-  }
-  if (isMalformedVisitPath(fetchPath) || hasDestructiveInput(fetchPath)) {
-    grant.audit('denied', fetchOrigin)
-    throw new BrokerDenied('Invalid or blocked browser sameSiteFetch path.')
-  }
-  const fetchUrl = new URL(fetchPath, fetchOrigin)
-  if (fetchUrl.origin !== fetchOrigin || !grant.canRead(fetchOrigin)) {
-    grant.audit('denied', fetchOrigin)
-    throw new BrokerDenied('Browser sameSiteFetch target is outside approved scope.')
-  }
-  return {
-    url: fetchUrl.href,
-    origin: fetchOrigin,
-    method: fetchMethod,
-    credentials: target.credentials ?? 'include',
   }
 }

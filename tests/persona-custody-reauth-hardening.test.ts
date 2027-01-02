@@ -304,7 +304,10 @@ test('3. one shared re-auth flight heals the custody once; a joiner of another o
   const personaKey = personaSessionKeeperKey(runKey, 'member', null)
   const host = createCustodyHost({
     ...{ personaHandle: 'member', persona: undefined, callerSignal: undefined },
-    request: { hopCustody: 'host_choreography', origin: 'http://app-a.test' },
+    request: {
+      ...{ hopCustody: 'host_choreography', egress: { plane: 'script_http', roundId: null } },
+      ...{ origin: 'http://app-a.test', method: 'GET', pathAndQuery: '/' },
+    },
     send: async () => assert.fail('a broker-wide refresh never probes liveness'),
     registerSecret: () => {},
     event: () => {},
@@ -374,7 +377,10 @@ test('3b. a run-bound recover caller joining a broker-wide flight on the same ke
   const personaKey = personaSessionKeeperKey(runKey, 'member', null)
   const host = createCustodyHost({
     ...{ personaHandle: 'member', persona: undefined, callerSignal: undefined },
-    request: { hopCustody: 'host_choreography', origin: 'http://app-a.test' },
+    request: {
+      ...{ hopCustody: 'host_choreography', egress: { plane: 'script_http', roundId: null } },
+      ...{ origin: 'http://app-a.test', method: 'GET', pathAndQuery: '/' },
+    },
     send: async () => assert.fail('the joiner never runs its own recover task'),
     registerSecret: () => {},
     event: () => {},

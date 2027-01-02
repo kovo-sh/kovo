@@ -274,13 +274,15 @@ describe('Run workbench rendered geometry (Playwright)', () => {
     }
   })
 
-  it('two queued Verify Fix workers share one "Unplanned" group by plan step', { timeout: 60_000 * CI_MULT }, async t => {
+  it('two ended Verify Fix workers share one "Unplanned" group by plan step', { timeout: 60_000 * CI_MULT }, async t => {
     const seeded = h.seeded
     if (h.skip || !seeded) { t.skip(h.skip ?? 'not seeded'); return }
+    // Ended ones: the served scheduler starts a queued fix check within 2 s, also on a complete run. Both would then fail with
+    // the same words, and the list folds such a pair into one closed row.
     h.withDb(db => {
       const insert = db.prepare(
         `INSERT INTO assignments (id, run_id, step_id, phase, status, scope_revision, goal_revision, session_id, parent_fact_ids,
-           source_origins, title, objective, created_at) VALUES (?, ?, ?, 'retest', 'queued', 1, 1, ?, '[]', '[]', ?, 'Retest', ?)`,
+           source_origins, title, objective, created_at) VALUES (?, ?, ?, 'retest', 'complete', 1, 1, ?, '[]', '[]', ?, 'Retest', ?)`,
       )
       for (const i of [0, 1]) {
         const [id, title] = [`w-retest-${i}`, `Verify Fix ${i}`]

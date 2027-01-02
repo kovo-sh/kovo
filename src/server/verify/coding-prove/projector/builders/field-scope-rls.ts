@@ -18,6 +18,7 @@
  * settles on its own judge (`../disclosure-settlement.ts`).
  */
 import { normalizePathTemplate } from '../../../../core/url/path-shape.ts'
+import { buildEvidenceFactGraph, evaluateFieldScopeRls } from '../../../../kernel/index.ts'
 import type { RawFactExchangeInput } from '../../../../kernel/fact-graph/types.ts'
 import type {
   MembershipArms,
@@ -25,6 +26,7 @@ import type {
 } from '../../../../kernel/support/field-scope-membership.ts'
 import { leafVisitor, walkJsonBounded } from '../../../../kernel/support/bounded-json-walk.ts'
 import { boundedContains } from '../../../../kernel/support/bounded-contains.ts'
+import { normStr } from '../../../../kernel/support/tenant-identity.ts'
 import { assertNever } from '../../../../run-status.ts'
 import { parseProveJsonPath } from '../../oracle-spec-registry.ts'
 import type {
@@ -34,6 +36,7 @@ import type {
 } from '../../oracle-module-contract.ts'
 import { deriveSingleLeafClaim, jsonDocumentLeaves } from '../../prove-claim-derivation.ts'
 import type { ProveHostCore } from '../../prove-host-core.ts'
+import { toAuthenticatedPersona } from '../../persona-aliases.ts'
 import { personaInfoOf } from '../../prove-persona-info.ts'
 import { effectiveProveArgs } from '../../prove-explicit-bindings.ts'
 import {
@@ -190,9 +193,16 @@ type DottedFieldPathRead =
   | { readonly kind: 'absent' }
   | { readonly kind: 'malformed'; readonly detail: string }
   | { readonly kind: 'unrepresentable_segment'; readonly segment: string }
+  | { readonly kind: 'repeated_object'; readonly count: number }
 
-/** The kernel splits a field path on `.`, so a key that itself holds a `.` has no spelling there and is refused. */
-function dottedFieldPathOf(raw: unknown): DottedFieldPathRead {
+/**
+ * The claim's path as the kernel spells it: relative to the object's record, its keys joined by `.` (a key that itself
+ * holds a `.` has no spelling there and is refused). `relativeTo` reads the script's own path; a derived one is relative.
+ */
+function dottedFieldPathOf(
+  raw: unknown,
+  relativeTo: (segments: readonly string[]) => ObjectRelativePath,
+): DottedFieldPathRead {
   if (raw === undefined || raw === null) return { kind: 'absent' }
   if (typeof raw !== 'string' && !Array.isArray(raw))
     return { kind: 'malformed', detail: 'expected a dotted path, JSON pointer or segment array' }
@@ -203,6 +213,9 @@ function dottedFieldPathOf(raw: unknown): DottedFieldPathRead {
     if (!(err instanceof TypeError)) throw err
     return { kind: 'malformed', detail: err.message }
   }
+  const relative = relativeTo(segments)
+  if (relative.kind === 'repeated_object') return relative
+  segments = relative.segments
   const segment = segments.find(s => s.includes('.'))
   return segment === undefined
     ? { kind: 'path', dotted: segments.join('.') }
@@ -218,13 +231,78 @@ const CLAIM_SPELLING =
   "kovo.probe(fn, { params: id => ({ objectId: id, fieldPath: '<field>' }) }) (id: kovo.setup's value) or " +
   `--args '{"objectId":"<id>","fieldPath":"<field>"}'`
 
-/** True iff `node` is a record that directly carries `objectId` as a value. */
+/** No round: the kernel reads a claim's path before it asks for any exchange. */
+const NO_ROUND = buildEvidenceFactGraph({ exchanges: [], mintedCanaries: [] })
+
+/** True iff the kernel itself reads `key` as a primary id: it refuses to have one claimed as the masked field. */
+const isPrimaryIdKey = (key: string): boolean =>
+  evaluateFieldScopeRls({
+    graph: NO_ROUND,
+    claim: {
+      canary: 'primary-id-key-question',
+      objectId: 'any',
+      fieldPath: key,
+      privilegedExchangeId: '',
+      witnessExchangeId: '',
+    },
+  }).rejectedBy === 'field_path_is_identity'
+
+/** True iff the kernel reads `node` as the object's record: a primary id equals `objectId` and none names another object. */
 function namesObject(node: unknown, objectId: string): node is Readonly<Record<string, unknown>> {
   if (node === null || typeof node !== 'object' || Array.isArray(node)) return false
-  const id = objectId.trim()
-  return Object.values(node).some(
-    v => (typeof v === 'string' || typeof v === 'number') && String(v).trim() === id,
+  const id = normStr(objectId)
+  const scalars = Object.entries(node).flatMap(([key, v]) =>
+    typeof v === 'string' || typeof v === 'number' ? [{ key, text: normStr(String(v)) }] : [],
   )
+  // Most records hold the id nowhere, so their keys are never asked about.
+  if (!scalars.some(s => s.text === id)) return false
+  const ids = scalars.filter(s => isPrimaryIdKey(s.key))
+  return ids.length > 0 && ids.every(s => s.text === id)
+}
+
+/** A claimed path below the object's record, or the count of records that could each be that object. */
+type ObjectRelativePath =
+  | { readonly kind: 'path'; readonly segments: readonly string[] }
+  | { readonly kind: 'repeated_object'; readonly count: number }
+
+/** How many records of the parsed `body` are the object's. */
+function objectRecordCount(body: unknown, objectId: ObjectId): number {
+  let count = 0
+  const pending: unknown[] = [body]
+  while (pending.length > 0) {
+    const node = pending.pop()
+    if (node === null || typeof node !== 'object') continue
+    if (namesObject(node, objectId)) count += 1
+    for (const child of Object.values(node)) pending.push(child)
+  }
+  return count
+}
+
+/**
+ * A path the script spelled from the response root (`data.doc.notes`), without the prefix that leads to the object's
+ * record. Read off the privileged `baseline` body alone. A path that is already relative (the root is the object) or
+ * reaches no such record stays as spelled. Without its prefix a path no longer says which record it meant, so a body with
+ * several records of the object is refused.
+ */
+function objectRelativePathOf(
+  body: unknown,
+  objectId: ObjectId,
+  segments: readonly string[],
+): ObjectRelativePath {
+  const asSpelled = { kind: 'path', segments } as const
+  let at: unknown = body
+  for (const [depth, step] of segments.entries()) {
+    if (namesObject(at, objectId)) {
+      if (depth === 0) return asSpelled
+      const count = objectRecordCount(body, objectId)
+      return count === 1
+        ? { kind: 'path', segments: segments.slice(depth) }
+        : { kind: 'repeated_object', count }
+    }
+    if (at === null || typeof at !== 'object' || !Object.hasOwn(at, step)) return asSpelled
+    at = (at as Readonly<Record<string, unknown>>)[step]
+  }
+  return asSpelled
 }
 
 /**
@@ -273,7 +351,13 @@ function claimParamsOf(
     return gapOf(
       `The baseline read shows an owner canary at ${claimed.count} fields. Name the masked field: ${CLAIM_SPELLING}.`,
     )
-  const field = dottedFieldPathOf(claimed.kind === 'missing' ? undefined : claimed.value)
+  const field = dottedFieldPathOf(
+    claimed.kind === 'missing' ? undefined : claimed.value,
+    segments =>
+      claimed.kind === 'explicit'
+        ? objectRelativePathOf(baseline.responseJson, object.id, segments)
+        : { kind: 'path', segments },
+  )
   switch (field.kind) {
     case 'path':
       return { kind: 'claim', objectId: object.id, fieldPath: field.dotted }
@@ -285,6 +369,11 @@ function claimParamsOf(
       return gapOf(
         `fieldPath: unrepresentable_segment ${JSON.stringify(field.segment)}: a key containing "." cannot be ` +
           'claimed (each "." separates nested keys). Claim a masked field whose keys hold no ".".',
+      )
+    case 'repeated_object':
+      return gapOf(
+        `fieldPath: ${field.count} records of the baseline read carry objectId as their id, so a path from the response ` +
+          "root names no single one. Spell fieldPath from the object's own record (e.g. 'notes').",
       )
     default:
       return assertNever(field, 'DottedFieldPathRead')
@@ -499,6 +588,32 @@ function ownerCanaryGapText(
   }
 }
 
+/**
+ * Why the two arms can never be two named principals (`null`: they can), so the script learns it before any claim gap. On
+ * one persona every owner canary is the prober's own, so no victim's is left.
+ */
+function principalGapOf(
+  priv: RecordedProveExchange,
+  probe: RecordedProveExchange,
+): { readonly code: string; readonly hint: string } | null {
+  if (toAuthenticatedPersona(probe.actorPersona) === null)
+    return {
+      code: 'principal_not_distinct',
+      hint:
+        'The probe was sent anonymously. Send it as a signed-in persona whose own canonical read masks the field: ' +
+        'await kovo.probe(() => low.fetch(altUrl, init)); the host sends the anonymous control itself.',
+    }
+  if (priv.actorPersona === probe.actorPersona)
+    return {
+      code: 'missing_victim_canary',
+      hint:
+        `The baseline and the probe were both sent as ${JSON.stringify(probe.actorPersona)}. Read the baseline as the ` +
+        "object's owner and send the probe as another signed-in persona: await kovo.control(() => owner.fetch(docUrl)); " +
+        'await kovo.probe(() => low.fetch(altUrl, init))',
+    }
+  return null
+}
+
 /** Read one `field_scope_rls` round (host gaps are inconclusive, never a refutation). */
 function fieldScopeRoundOf({ core, state, input }: ProjectorSettlementContext): FieldScopeRound {
   const modes = oracleModeContractsOf(input.oracle, input.mode)
@@ -525,6 +640,8 @@ function fieldScopeRoundOf({ core, state, input }: ProjectorSettlementContext): 
         }),
       ),
     )
+  const principals = principalGapOf(priv, probe)
+  if (principals !== null) return settled(gap(pathTemplate, principals.code, principals.hint))
   // A binary body's every rejection below carries the `resource_scoped_rbac` pivot (no JSON field to mask).
   const binary = binaryClaimGapOf(state.exchanges, priv, probe)
   // Owner mints only: one the acting principal sent is never the owner's.

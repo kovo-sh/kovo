@@ -28,7 +28,7 @@ import {
 } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
 import type { ForkLedger } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
 import { createLabNetworkPeerAttestor } from '../src/server/runtime/lab/lab-proxy-egress-sink.ts'
-import type { LabRunId } from '../src/server/runtime/lab/lab-run-id.ts'
+import { labRunIds } from '../src/server/core/ids/lab-ids.ts'
 import type { LabPeerNetworks } from '../src/server/runtime/lab/lab-proxy-egress-sink.ts'
 import type { RunArtifact } from '../src/server/runtime/sandbox/container-supervisor-contract.ts'
 import {
@@ -47,7 +47,8 @@ const SUPERVISOR = new URL('../src/server/runtime/sandbox/container-supervisor.t
   .href
 const PID = 4242
 const PID_NS = 'pid:[4026531836]'
-const RUN = 'run-ledger-a' as LabRunId
+const RUN = 'run-ledger-a'
+const LAB = labRunIds.of(RUN)
 
 const container = (name: string): RunArtifact => ({ kind: 'container', name, scope: 'fork' })
 const volume = (name: string): RunArtifact => ({ kind: 'volume', name, scope: 'fork' })
@@ -159,7 +160,7 @@ describe('run artifact ledger', () => {
         else h.supervisor.releaseArtifact(RUN, container(`fork-${i}`), 'retained')
       }),
     )
-    const state = h.supervisor.getActiveRun(RUN)
+    const state = h.supervisor.getActiveRun(LAB)
     assert.ok(state)
     state.containerNames = ['app-2']
     h.supervisor.persistState(RUN)

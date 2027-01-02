@@ -2,6 +2,7 @@
  * The seam's brokered WebSocket request (split out of `live-egress.ts`): its port types and the one call that hands a
  * planned `kovo.ws` conversation to `RequestBroker.probeWebsocket` under the run's custody.
  */
+import type { BrowserQuiesceHold } from '../boundary/browser/wire-tap.ts'
 import type {
   BrokerWebsocketRequest,
   BrokerWebsocketResult,
@@ -25,11 +26,8 @@ import { wsHostHooksOf, type WsHostHooks } from '../verify/coding-prove/prove-ws
 import { isPersonaOwnedHeader, personaVaultHeaderNames } from './exchange-custody-helpers.ts'
 import { assertV9BrokerAdmissible } from './live-seam-helpers.ts'
 
-/** A held broker quiesce lease: the barrier worker that opened it + its explicit token (never ambient state). */
-export interface V9QuiesceHold {
-  readonly workerId: string
-  readonly leaseToken: string
-}
+/** A held broker quiesce lease: a page's hops and a script's re-enter the same one. */
+export type V9QuiesceHold = BrowserQuiesceHold
 export interface V9WebSocketRequest extends WsHostHooks {
   readonly runId: string
   /** The assignment the round's HTTP hops present: it keys the session jar the conversation shares with them. */
@@ -157,7 +155,14 @@ export async function executeV9BrokerWebSocket(
       ...(req.maxBytes !== undefined ? { maxBytes: req.maxBytes } : {}),
       ...(req.timeoutMs !== undefined ? { timeoutMs: req.timeoutMs } : {}),
       // A proof round's WS hop re-enters its held lease (never waits on its own exclusive hold).
-      ...(req.quiesce.kind === 'round_lease' ? { quiesceHold: req.quiesce.hold } : {}),
+      ...(req.quiesce.kind === 'round_lease'
+        ? {
+            quiesceHold: {
+              workerId: req.quiesce.hold.assignmentId,
+              leaseToken: req.quiesce.hold.leaseToken,
+            },
+          }
+        : {}),
       ...wsHostHooksOf(req),
       custody: {
         kind: 'run',

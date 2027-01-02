@@ -105,6 +105,7 @@ import type {
 } from './prove-reject-facts-types.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundState } from './prove-round-state.ts'
+import { sendableOf } from './prove-sendable-request.ts'
 import {
   foreignPeerReplayPort,
   liveTenantOf,
@@ -285,7 +286,9 @@ async function anonReplay(
   state: RoundState,
   src: RecordedProveExchange,
 ): ReturnType<ControlSend> {
-  const { csrf: _ownerBinding, body, ...verbatim } = replayRequestOf(src)
+  const source = sendableOf(src)
+  if (isErr(source)) return source
+  const { csrf: _ownerBinding, body, ...verbatim } = replayRequestOf(source.value)
   const headers = probeAnonReplayHeaders(core, src).headers
   const count = (name: string) => core.onCounter?.(name)
   const plane = isReplaySafeReadMethod(src.method)
@@ -319,7 +322,9 @@ function outsiderExportSend(
   outsider: string,
   trigger: RecordedProveExchange,
 ): ControlSend | null {
-  const { method, url, csrf } = replayRequestOf(trigger)
+  const source = sendableOf(trigger)
+  if (isErr(source)) return () => Promise.resolve(source)
+  const { method, url, csrf } = replayRequestOf(source.value)
   const wire = replayProveWireBody(trigger)
   const callerBytes =
     Object.keys(probeAnonReplayHeaders(core, trigger).headers).length > 0 ||

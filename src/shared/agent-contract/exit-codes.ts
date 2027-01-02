@@ -5,7 +5,8 @@
  *
  * The `kovo scan --fail-on` CI contract is preserved: `0` = clean, `1` = error / abnormal stop, `2` = reportable
  * findings at or above the `--fail-on` threshold (here `findings_or_reproduced`, which also covers a reproduced lead), and
- * `3` = the run waits for a person, which must stop a build.
+ * `3` = the run waits for a person, which must stop a build. A scan that a signal stopped ends with `interrupted`, whatever
+ * it had found.
  *
  * The installed CLI holds the same table (`packages/cli/src/agent-envelope.mjs`); a test compares the two.
  */

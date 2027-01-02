@@ -143,11 +143,10 @@ const outcomeOf = (
 
 /** The scan's own model groups the findings; without a usable profile the saved groups stand, with the reason. */
 function scanClusteringMode(run: AdvisoryRun, signal: AbortSignal): AdvisoryClusteringMode {
-  try {
-    return { kind: 'model', ask: advisoryModelCall(run, signal) }
-  } catch (err) {
-    return { kind: 'model', ask: () => Promise.reject(err) }
-  }
+  const ask = advisoryModelCall(run, signal)
+  return ask.ok
+    ? { kind: 'model', ask: ask.value }
+    : { kind: 'no_usable_model', failure: ask.error }
 }
 
 /** `--advisory-out` scan hook: one bundle per root cause of a settled run; `fix` also asks for a verified patch each. */

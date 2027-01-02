@@ -25,6 +25,7 @@ import { assertNever } from '../../run-status.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundState } from './prove-round-state.ts'
+import { sendableOf } from './prove-sendable-request.ts'
 
 /** The round's recording replay of one exchange with literal `[from, to]` swaps (`sendReplay`). */
 export type ReadbackReplay = (
@@ -244,11 +245,14 @@ export async function sendCookieAblatedReadbackBracket(
   return bracketAfter(negative, () =>
     sendArm(
       'liveness_replay',
-      () =>
-        sendOnHostJar(core, state, readback.actorPersona, replayRequestOf(readback), {
+      async () => {
+        const source = sendableOf(readback)
+        if (isErr(source)) return source
+        return sendOnHostJar(core, state, readback.actorPersona, replayRequestOf(source.value), {
           sessionKey: carrierJar,
           cookieCustody: { kind: 'raw_cookie' },
-        }),
+        })
+      },
       onCounter,
     ),
   )

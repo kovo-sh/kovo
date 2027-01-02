@@ -17,6 +17,7 @@ import type { HopCookieBinding } from './broker-hop-cookie-merge.ts'
 import { parseSetCookieHeaderEntries } from './broker-jar-cookies.ts'
 import type { BrokerHttpRequest } from './broker-types.ts'
 import type { JarIsolationScope } from './broker-jar-key.ts'
+import { HostRequest } from './broker-host-request.ts'
 import { PERSONA_LIVENESS_PROBE_CLASS } from './persona-custody-host.ts'
 import {
   type IdentityAnswer,
@@ -59,7 +60,10 @@ export const ridesOwnSession = (req: BrokerHttpRequest): boolean =>
 /** What makes a host read ride the login and the jar of `req`. */
 const ownSessionScopeOf = (
   req: BrokerHttpRequest & JarIsolationScope,
-): Partial<BrokerHttpRequest & JarIsolationScope> => ({
+): Pick<
+  BrokerHttpRequest & JarIsolationScope,
+  'session' | 'sessionGroupRole' | 'jarIsolation' | 'forkFromRound'
+> => ({
   ...(req.session !== undefined ? { session: req.session } : {}),
   ...(req.sessionGroupRole !== undefined ? { sessionGroupRole: req.sessionGroupRole } : {}),
   ...(req.jarIsolation !== undefined ? { jarIsolation: req.jarIsolation } : {}),
@@ -78,26 +82,22 @@ export const probeOnOwnSession = (
     ? probe
     : { ...probe, ...ownSessionScopeOf(req), discardResponseCookies: true }
 
-/** The host's one `GET` of `page` as `req`'s persona, in the very jar it rides. */
+/** The host's one `GET` of `page` as `req`'s persona, in the very jar it rides; `extra`: what else the read says. */
 export function identityReadRequest(
   req: BrokerHttpRequest & JarIsolationScope,
   page: Pick<BrokerHttpRequest, 'origin' | 'pathAndQuery'>,
-): BrokerHttpRequest & JarIsolationScope {
-  return {
-    ...{ ...page, method: 'GET', followRedirects: false, disableAutoReauth: true },
-    ...{ probeClass: PERSONA_LIVENESS_PROBE_CLASS, hopCustody: req.hopCustody },
-    egress: { plane: 'auth_handshake', roundId: req.egress.roundId },
-    ...(req.persona !== undefined ? { persona: req.persona } : {}),
-    ...(req.personaHandle !== undefined ? { personaHandle: req.personaHandle } : {}),
-    ...ownSessionScopeOf(req),
-    ...(req.runId !== undefined ? { runId: req.runId } : {}),
-    ...(req.assignmentId !== undefined ? { assignmentId: req.assignmentId } : {}),
-    ...(req.scopeRevision !== undefined ? { scopeRevision: req.scopeRevision } : {}),
-    ...(req.lane !== undefined ? { lane: req.lane } : {}),
-    ...(req.leaseToken !== undefined ? { leaseToken: req.leaseToken } : {}),
-    ...(req.timeoutMs !== undefined ? { timeoutMs: req.timeoutMs } : {}),
-    ...(req.forkDial !== undefined ? { forkDial: req.forkDial } : {}),
-  }
+  extra: Pick<BrokerHttpRequest, 'headers' | 'discardResponseCookies'>,
+): HostRequest {
+  return HostRequest.for({
+    ...{ sentFor: req, round: 'its_round', lane: 'its_lane', hold: 'its_hold', time: 'its_time' },
+    own: {
+      ...{ ...page, method: 'GET', followRedirects: false, disableAutoReauth: true },
+      probeClass: PERSONA_LIVENESS_PROBE_CLASS,
+      ...(req.persona !== undefined ? { persona: req.persona } : {}),
+      ...(req.personaHandle !== undefined ? { personaHandle: req.personaHandle } : {}),
+      ...{ ...ownSessionScopeOf(req), ...extra },
+    },
+  })
 }
 
 /** A cookie a proof hop may carry, by the exact value it asks about. */

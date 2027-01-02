@@ -19,12 +19,14 @@
  */
 import { isLoopbackLiteral } from '../../../core/ports/floor-and-load.ts'
 import type { HostExchangeFact } from '../../../host-fact-log.ts'
-import type {
-  OobAddressClass,
-  OobTriggerEvidence,
-  OobTriggerHopFact,
+import {
+  isHttpProtocol,
+  type OobAddressClass,
+  type OobTriggerEvidence,
+  type OobTriggerHopFact,
 } from '../../../kernel/support/oob-custody-trigger.ts'
 import { assertNever } from '../../../run-status.ts'
+import { OOB_CUSTODY_GRACE_DEFAULT_MS } from '../../../run-safety-budgets.ts'
 import type { InternalSentinelPort, ProveOobMint } from '../prove-host-ports.ts'
 import {
   type OobCarrierArm,
@@ -328,18 +330,40 @@ export function oobTriggerLineageFact(lineage: OobTriggerLineage): string {
 /**
  * The control-watch time (ms > 0) an assembled OOB round still needs before it can settle: an asymmetric stored
  * trigger's control silence (`control_silence_pending`), or the causal leaf's latency coverage (the broker watch must
- * outlive the probe's first callback by that callback's own latency, else `oob_control_window_too_short`); else null.
+ * outlive the probe's first callback by that callback's own latency, else `oob_control_window_too_short`); once that
+ * is covered, the full grace past the probe's first HTTP(S) callback when it drew an internal hit or a 3xx hop ({@link
+ * internalSentinelWatchMs}); else null. The shorter wait is asked first: `drainOobRound` skips a wait its registered
+ * window no longer covers, and a grace it cannot give must not cost a readback its latency coverage.
  */
 export function pendingControlWatchMs(settled: {
   readonly input: OobCustodyInput
   readonly lineage: OobTriggerLineage
 }): number | null {
   const { probe } = settled.input
-  const ms =
+  const lineageMs =
     settled.lineage.kind === 'control_silence_pending'
       ? settled.lineage.waitMs
       : probe.startedAtMs + 2 * probeLatencyMs(probe) - probe.observedUntilMs
-  return Number.isFinite(ms) && ms > 0 ? Math.ceil(ms) : null
+  const ms =
+    Number.isFinite(lineageMs) && lineageMs > 0 ? lineageMs : internalSentinelWatchMs(settled.input)
+  return ms !== null && ms > 0 ? Math.ceil(ms) : null
+}
+
+/**
+ * Watch time left until the probe's first HTTP(S) callback + grace, or null when no internal hit / 3xx hop was served:
+ * the kernel credits an internal hit to the probe alone only once the control stayed watched that long (its
+ * control-first rule), else `oob_internal_control_overlap`. Its rule reads HTTP(S) callbacks only, never raw TCP.
+ */
+function internalSentinelWatchMs({ probe, boundary }: OobCustodyInput): number | null {
+  const receipts = boundary?.imdsReceipts ?? []
+  if (!receipts.some(r => r.receiptKind === 'internal_hit' || r.receiptKind === 'redirect_served'))
+    return null
+  const httpHits = probe.oobHits
+    .filter(h => h.hmacVerified && isHttpProtocol(h.protocol.toLowerCase()))
+    .map(h => h.receivedAtMs)
+    .filter(ms => ms >= probe.startedAtMs)
+  if (httpHits.length === 0) return null
+  return Math.min(...httpHits) + OOB_CUSTODY_GRACE_DEFAULT_MS - probe.observedUntilMs
 }
 
 /** The per-round trigger-lineage counter (`stored_trigger_bound` only when the kernel input was re-anchored). */
@@ -416,16 +440,20 @@ const CONFIRMABLE_OOB_PATHS =
 
 /** Fix of a control watch that also holds an internal-service receipt (`oob_internal_control_overlap`). */
 export const INTERNAL_CONTROL_OVERLAP_HINT =
-  "An internal-service hit landed inside the control's watch, which stays open past the probe: a blind internal or " +
-  `redirect hit cannot confirm, and splitting or reordering the blocks does not change that. ${CONFIRMABLE_OOB_PATHS}`
+  "An internal-service hit landed inside the control's watch and could not be credited to the probe alone: that needs " +
+  'the inert control to finish before the probe is sent, and the broker to watch it for ' +
+  `${OOB_CUSTODY_GRACE_DEFAULT_MS / 1_000}s past the probe's first HTTP callback (the host waits for that only inside ` +
+  "the round's one drain window). A redirect served on the probe's own callback is never credited, however long the " +
+  `watch. ${CONFIRMABLE_OOB_PATHS}`
 
 /** Fix of a callback only an external listener saw; the metadata carrier is named only where this run can mint it. */
 export const externalOnlyHint = (sentinel: InternalSentinelPort): string =>
   internalSentinelFact(sentinel) + (sentinel.kind === 'bound' ? ` ${CONFIRMABLE_OOB_PATHS}` : '')
 
-/** The host-verified address class the kernel read (`oob_internal_address_class_unattested`), as raw facts. */
+/** The host-verified address class the kernel read (`oob_internal_address_class_unattested`), and what still confirms. */
 export const addressClassFact = (c: OobAddressClass | null | undefined): string =>
-  `externalIsPrivate=${c?.externalIsPrivate ?? null}, internalIsPrivate=${c?.internalIsPrivate ?? null}.`
+  `externalIsPrivate=${c?.externalIsPrivate ?? null}, internalIsPrivate=${c?.internalIsPrivate ?? null}. ` +
+  CONFIRMABLE_OOB_PATHS
 
 /** The 4xx probe-rejection fact (`''` unless the kernel's probe exchange drew a 4xx), naming the carried URL scheme. */
 function probeRejectionFact(

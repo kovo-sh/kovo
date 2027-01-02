@@ -18,13 +18,14 @@ import { captureHostGapSnapshot, type RejectedRoundGap } from '../replay/kis-hos
 import type { ProveHostCore } from './prove-host-core.ts'
 import { roundHostNsSpan, roundHostOrder } from './prove-host-order.ts'
 import { factHostPersonaOf } from './prove-host-persona-attribution.ts'
-import { activeDialOf } from './prove-fork-round-ledger.ts'
-import { evidenceFactLog, type ProvePlaneCapturePort } from './prove-host-ports.ts'
+import { activeDialOf, dialedCloneOf } from './prove-fork-round-ledger.ts'
 import {
-  isNonMutatingHop,
-  projectKernelExchange,
-  universeStampOf,
-} from './prove-prior-run-grants.ts'
+  clonePlaneCapturesOf,
+  evidenceFactLog,
+  type ProvePlaneCapturePort,
+} from './prove-host-ports.ts'
+import { projectKernelExchange, universeStampOf } from './prove-prior-run-grants.ts'
+import { isNonMutatingHop } from './graphql-read-wire-attestation.ts'
 import type { RoundState } from './prove-round-state.ts'
 import { carriesBodyTruncatedMark } from './prove-web-response.ts'
 
@@ -39,8 +40,7 @@ export const sendOrderPortsOf = (
 
 /** The VM clone the round's wire is on, or was on last (`null`: the live target, or a fork the host engine booted). */
 function roundCloneOf({ fork }: Pick<RoundState, 'fork'>): string | null {
-  const dial = activeDialOf(fork)
-  if (dial.kind === 'fork') return dial.fork.templateId === null ? null : dial.fork.forkId
+  if (activeDialOf(fork).kind === 'fork') return dialedCloneOf(fork)
   switch (fork.universe.kind) {
     case 'fork_scope':
     case 'fork_spent': {
@@ -68,13 +68,17 @@ export function roundPlaneCapturesOf(
 ): RoundPlaneCaptures {
   const clone = roundCloneOf(state)
   if (clone === null || run.kind === 'unavailable') return { of: 'run', captures: run }
-  return {
-    of: 'clone',
-    captures:
-      'ofClone' in run
-        ? run.ofClone(clone)
-        : { kind: 'unavailable', reason: 'vm_clone_planes_unserved' },
-  }
+  return { of: 'clone', captures: clonePlaneCapturesOf(run, clone) }
+}
+
+/** Count a read of the round's mails and webhooks that failed because no plane observes the VM clone it ran on. */
+export function countUnreadClonePlane(
+  core: Pick<ProveHostCore, 'planeCaptures' | 'onCounter'>,
+  state: Pick<RoundState, 'fork'>,
+): void {
+  const { of, captures } = roundPlaneCapturesOf(core, state)
+  if (of === 'clone' && captures.kind === 'unavailable')
+    core.onCounter?.('coding_prove.host_gap.clone_plane_unread')
 }
 
 type BoundCaptures = Extract<ProvePlaneCapturePort, { readonly kind: 'bound' }>['port']
@@ -148,6 +152,7 @@ export function sealedDeliveriesOf(
 ): readonly SealedDeliveryFact[] {
   const log = evidenceFactLog(core.evidence)
   const { captures } = roundPlaneCapturesOf(core, state)
+  countUnreadClonePlane(core, state)
   if (log === undefined || captures.kind === 'unavailable') return []
   const deliveries = (['smtp_delivery', 'webhook_delivery'] as const).flatMap(kind => {
     const { status, records } = captures.port.sensors.envelopeFor(kind)

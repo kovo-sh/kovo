@@ -24,7 +24,7 @@ import {
   isAccessFamily,
   type ProofFamily,
 } from '../../verify/coding-prove/oracle-spec-row-helpers.ts'
-import { proofFamiliesOf } from '../../verify/coding-prove/prove-oracle-routing.ts'
+import { proofFamiliesOf, routesOfLabel } from '../../verify/coding-prove/prove-oracle-routing.ts'
 import { statusBucketOf } from './kovo-run-render.ts'
 import { settlesOperation, type ProveDisposition } from './prove-rejection-disposition.ts'
 import { assertNever } from './seam-contracts.ts'
@@ -40,6 +40,8 @@ export type WireAnomalyKind =
   | 'foreign_canary'
   | 'redirect_canary'
   | 'vertical_canary'
+  /** The target called back a host token an explored request carried. */
+  | 'oob_callback'
   | 'unexplored_template'
 
 /** Where an anomaly's wire evidence lives: an explore round (replayed `--from w<N>:r<M>`) or a browser capture line. */
@@ -121,12 +123,14 @@ function statusSplitsOf(
 type AnomalyRetirement =
   | { readonly kind: 'any_confirmation' }
   | { readonly kind: 'access_confirmation' }
+  | { readonly kind: 'confirmation_by'; readonly route: string }
   | { readonly kind: 'never' }
 
 /**
- * A difference between personas is an access-control question, so only an access-control
- * confirmation ({@link isAccessFamily}) answers it; any
- * confirmation shows an unexplored template was explored; a host canary that crossed principals is never answered.
+ * A difference between personas is an access-control question, so only an access-control confirmation
+ * ({@link isAccessFamily}) answers it; any confirmation shows an unexplored template was explored; a host canary that
+ * crossed principals is never answered. A callback is answered by the callback route's own confirmation alone: another
+ * injection there says nothing of it.
  */
 const ANOMALY_RETIREMENT = {
   authentication_split: { kind: 'access_confirmation' },
@@ -136,21 +140,26 @@ const ANOMALY_RETIREMENT = {
   foreign_canary: { kind: 'never' },
   redirect_canary: { kind: 'never' },
   vertical_canary: { kind: 'never' },
+  oob_callback: { kind: 'confirmation_by', route: 'oob_custody' },
 } as const satisfies Readonly<Record<WireAnomalyKind, AnomalyRetirement>>
 
 /** The verdict one oracle settled an operation with (`settlesOperation`), and what that oracle's verdicts answer. */
 interface SettledVerdict {
   readonly verdict: 'confirmed' | 'not_applicable'
   readonly families: readonly ProofFamily[]
+  /** The canonical oracle routes the verdict's label speaks for. */
+  readonly routes: readonly string[]
 }
 
-function retiredBy(kind: WireAnomalyKind, { verdict, families }: SettledVerdict): boolean {
+function retiredBy(kind: WireAnomalyKind, { verdict, families, routes }: SettledVerdict): boolean {
   const r: AnomalyRetirement = ANOMALY_RETIREMENT[kind]
   switch (r.kind) {
     case 'any_confirmation':
       return verdict === 'confirmed'
     case 'access_confirmation':
       return verdict === 'confirmed' && families.some(isAccessFamily)
+    case 'confirmation_by':
+      return verdict === 'confirmed' && routes.includes(r.route)
     case 'never':
       return false
     default:
@@ -209,11 +218,13 @@ function isOpenOn(kind: WireAnomalyKind, o: SurfaceOperationRecord): boolean {
     case 'authentication_split':
     case 'principal_split':
       return !isPublicRead(o)
-    // A write two personas carried out is no read, and a canary that crossed principals stays one whoever else is served.
+    // A write two personas carried out is no read; a canary that crossed principals, and a callback, stay one whoever else
+    // is served.
     case 'multi_persona_write':
     case 'foreign_canary':
     case 'redirect_canary':
     case 'vertical_canary':
+    case 'oob_callback':
       return true
     case 'unexplored_template':
       // Answered by the first request sent there. A browser frame alone does not say whether a read is public.
@@ -248,7 +259,8 @@ export class RouteLedgerSettlement {
     const at = { origin: d.origin ?? this.target, route }
     const key = `${at.origin} ${route}`
     const verdict = d.kind === 'confirmed' ? 'confirmed' : 'not_applicable'
-    const settled: SettledVerdict = { verdict, families: proofFamiliesOf(oracle) }
+    const routes = routesOfLabel(oracle).map(r => r.canonical)
+    const settled: SettledVerdict = { verdict, families: proofFamiliesOf(oracle), routes }
     const { oracles } = this.settledOps.get(key) ?? { oracles: new Map<string, SettledVerdict>() }
     this.settledOps.set(key, { at, oracles })
     // A later confirmation still upgrades the same oracle's `not_applicable`; it is never downgraded.
@@ -378,6 +390,7 @@ export function servedAnomalously(kind: WireAnomalyKind): boolean {
     case 'foreign_canary':
     case 'redirect_canary':
     case 'vertical_canary':
+    case 'oob_callback':
       return true
     case 'authentication_split':
     case 'principal_split':

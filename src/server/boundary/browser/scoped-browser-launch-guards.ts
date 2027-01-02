@@ -232,7 +232,6 @@ export const postMessageInstrumentationScript = `
     observedEvents: 0,
     domCanaryTriggered: false,
     sinkTraces: [],
-    unreadSinks: 0,
   };
   Object.defineProperty(window, '__kovoBrowserProbe', {
     value: state,
@@ -242,7 +241,7 @@ export const postMessageInstrumentationScript = `
   });
 
   // Advisory evidence only: the raw handler source (bounded, truncation recorded). Whether a handler validates
-  // event.origin is left to the reader; the canary verdict comes from observed effects in the probe snapshot.
+  // event.origin is left to the reader.
   const inspectHandler = (fn) => {
     let src;
     try {
@@ -301,8 +300,7 @@ export function buildDomSinkHookScript(canaryToken: string | null): string {
     try {
       text = String(typeof raw === 'string' ? raw : JSON.stringify(raw ?? ''));
     } catch {
-      probe.unreadSinks += 1; // a cycle or a BigInt: the sink still gets it, the report says it was not read
-      return;
+      return; // a cycle or a BigInt leaves no trace; the sink still gets it
     }
     const preview = text.slice(0, ${DOM_SINK_TRACE_PREVIEW_CHARS});
     const containsCanary = Boolean(canary && text.includes(canary));

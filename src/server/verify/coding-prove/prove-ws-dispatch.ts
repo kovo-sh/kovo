@@ -39,7 +39,7 @@ import {
   type HopDialSource,
 } from './prove-fork-universe.ts'
 import { UNREAD_FORK_SESSION } from './prove-fork-round-ledger.ts'
-import { roundHopQuiesceOf } from './prove-round-quiesce.ts'
+import { admitRoundHop } from './prove-round-quiesce.ts'
 import { UNPLANTED_HOP } from './prove-quiet-window.ts'
 import {
   blankSecretsExcept,
@@ -61,6 +61,7 @@ import {
   noAnswer,
   type NoAnswer,
   noAnswerError,
+  noTurnAnswer,
   proveSendFailureOf,
 } from './prove-transport-error.ts'
 import {
@@ -183,13 +184,14 @@ async function sendConversation(
   const { persona, wirePersona, exchangeId, req, dial, planes } = planned
   const signal = effectiveRoundSignal(state.signal)
   try {
-    const quiesce = await roundHopQuiesceOf(core, state, req.origin, signal, UNPLANTED_HOP, dial)
+    const admission = await admitRoundHop(core, state, req.origin, signal, UNPLANTED_HOP, dial)
+    if (isErr(admission)) return err(noTurnAnswer(admission.error, 'ws'))
     const sentOrder = nextHostTick(state)
     const recipient = nonceRecipientOf(core, persona)
     const releases = recordNonceRelease(state, planes, recipient, 'ws', core.onCounter)
     const fork = wsForkDialOf(dial)
     const { session, caller } = state
-    const res = await wsSend(wirePersona, req, quiesce, exchangeId, session, fork, caller)
+    const res = await wsSend(wirePersona, req, admission.value, exchangeId, session, fork, caller)
     return ok({ exchangeId, req, res, sentOrder, dial, releases })
   } catch (cause) {
     return err(proveSendFailureOf(cause, 'ws'))

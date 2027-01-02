@@ -68,6 +68,8 @@ import {
 import { resolveOracleRoute } from './prove-oracle-routing.ts'
 import { probeSlotOf } from './prove-probe-tag.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
+import { type SendableRequest, sendableOf } from './prove-sendable-request.ts'
+import { noAnswerError } from './prove-transport-error.ts'
 import { replayableReadOf } from './prove-replayable-read.ts'
 import {
   inferPathTemplate,
@@ -404,17 +406,22 @@ async function replayOnFreshJar(
   login: LoginTemplate,
   swaps: readonly HandleSwap[],
 ): Promise<RecordedProveExchange | null> {
+  const source = sentAgain(login.request.exchange)
   const send = hostJarBeside(core, state, login)
   const token = await refreshLoginToken(login, send)
-  return token === null ? null : send(loginRequestOf(login, [...token, ...swaps]))
+  return token === null ? null : send(loginRequestOf(source, [...token, ...swaps]))
 }
 
-/** The recorded request of `login` with `swaps`; one that cannot be built ends the settlement unjudged. */
+/** `ex` to be sent again; one that is not ends the settlement unjudged, before anything is sent for it. */
+const sentAgain = (ex: RecordedProveExchange): SendableRequest =>
+  unwrapOrThrow(sendableOf(ex), noAnswerError)
+
+/** The recorded request of a login with `swaps`; one that cannot be built ends the settlement unjudged. */
 const loginRequestOf = (
-  login: LoginTemplate,
+  login: SendableRequest,
   swaps: readonly HandleSwap[],
 ): ReturnType<typeof replayRequestOf> =>
-  unwrapOrThrow(swappedRequestOf(login.request.exchange, swaps), replayFailureError)
+  unwrapOrThrow(swappedRequestOf(login, swaps), replayFailureError)
 
 function hostJarBeside(core: ProveHostCore, state: RoundState, login: LoginTemplate) {
   const send = openHostReplayJar(core, state, login.request.exchange.exchangeId)
@@ -460,6 +467,8 @@ async function proveTakeover(
   const { login, loginBefore, ownerMe, oldLogin, token } = arms
   if (token !== null) core.onCounter?.(`${TAKEOVER_COUNTER}.token_origin.${token.origin}`)
 
+  const meRequest = replayRequestOf(sentAgain(ownerMe))
+  const loginSource = sentAgain(login.request.exchange)
   const controls = await senderControlsOf(ctx, claim, arms)
   if (typeof controls === 'string') return unsealed(controls)
   const { actorMe, refusedWrite } = controls
@@ -470,12 +479,11 @@ async function proveTakeover(
   const isRevoked = again !== null && isRefused(again)
 
   const send = hostJarBeside(core, state, login)
-  const meRequest = replayRequestOf(ownerMe)
   // The page read comes before the signed-out read: whatever cookie it leaves is no part of the sign-in.
   const loginToken = await refreshLoginToken(login, send)
   if (loginToken === null) return unsealed('login_token_unread')
   const signedOut = await send(meRequest)
-  const postLogin = await send(loginRequestOf(login, loginToken))
+  const postLogin = await send(loginRequestOf(loginSource, loginToken))
   const enrolledMe = await send(meRequest)
   const seal = sealAuthJarTransition(core, state, {
     before: signedOut,

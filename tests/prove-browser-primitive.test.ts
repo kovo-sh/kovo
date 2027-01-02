@@ -141,12 +141,10 @@ function driver(stats: DriverStats): BrowserHandle {
           hasOnMessage: false,
           handlers: [],
           observedEvents: 0,
-          canaryHandledWithoutOriginCheck: false,
         },
         cookieNames: ['sid'],
         localStorageKeys: [],
         sessionStorageKeys: [],
-        canaryCheck: { token: null, triggered: false, detail: null },
         ...(req.attestationNonce
           ? {
               attestation: {
@@ -200,6 +198,7 @@ function harness(t: TestContext, maxConcurrent = 2, signal?: AbortSignal) {
       ...opts,
       universe: CANONICAL_LOGIN,
       requestGuard: UNGUARDED_REQUESTS,
+      onCounter: () => undefined,
       signal,
     })
   const host = codingHost(counters, withRenderedLivePages(runtime))
@@ -295,6 +294,7 @@ describe('browser pages and visits over the ScopedBrowser grant binder', () => {
       runtime.visitPage('alice', 'http://127.0.0.1:1/app', {
         universe: CANONICAL_LOGIN,
         requestGuard: UNGUARDED_REQUESTS,
+        onCounter: () => undefined,
         signal: undefined,
       }),
       /off-scope origin/,
@@ -326,6 +326,7 @@ describe('browser pages and visits over the ScopedBrowser grant binder', () => {
       runtime.visitPage('alice', `${origin}/slow`, {
         universe: CANONICAL_LOGIN,
         requestGuard: UNGUARDED_REQUESTS,
+        onCounter: () => undefined,
         timeoutMs: 100,
         signal: undefined,
       }),

@@ -61,6 +61,7 @@ import type { WebauthnMintRecord } from './prove-webauthn-mint.ts'
 import { foldStatus, outcomeIsOk } from '../../protocol/wire-outcome.ts'
 import { machineCode, type RoundOutcomeArm } from './settlement-result.ts'
 import { type NonceEgressLedger, wireSwapMint } from './prove-handle-subst.ts'
+import { scrubMints } from './prove-mint-scrub.ts'
 import type { ProveConsoleBuffer } from './prove-console.ts'
 import type { ProveRoundClock } from './prove-realm-microtasks.ts'
 import { newRoundOrderClock, type RoundOrderClock } from './prove-host-order.ts'
@@ -363,6 +364,8 @@ export interface RoundState {
   asyncFsControlHoldMs: number
   /** Whether a phase resolved by the two-write tie-break of a sentinel read: the round may settle as that read alone. */
   usedStagedSentinelRead: boolean
+  /** Whether the script armed a `setTimeout`: it may have waited for the app by itself. */
+  hasArmedTimer: boolean
   /** The finished attempts of the same proof, oldest first (the round runner fills it; an explore round has none). */
   earlierRounds: readonly EarlierRound[]
   /** Which vault credentials the round's session reads present (`prove-vault-atom-isolation.ts`). */
@@ -532,6 +535,7 @@ export const newRoundExecLedgers = (): Pick<
   | 'bracketPeer'
   | 'asyncFsControlHoldMs'
   | 'usedStagedSentinelRead'
+  | 'hasArmedTimer'
   | 'vaultAtomReads'
   | 'standingSettlement'
   | 'earlierRounds'
@@ -562,6 +566,7 @@ export const newRoundExecLedgers = (): Pick<
   bracketPeer: 'deferrable',
   asyncFsControlHoldMs: 0,
   usedStagedSentinelRead: false,
+  hasArmedTimer: false,
   vaultAtomReads: { kind: 'whole_login' },
   standingSettlement: null,
   earlierRounds: [],
@@ -665,8 +670,8 @@ export type RoundExecutionResult = RoundOutcomeArm & {
   readonly primitiveMiss?: CausalPrimitiveMiss | undefined
   /** `browser_csrf` rejections only: the cross-site request the round judged (a confirmation's receipt holds its own). */
   readonly navigatedTarget?: ProofNavigatedTarget | undefined
-  /** A `query_differential` `true_arm_error` only: how the target answered the mutated input (`mutatedInputOf`). */
-  readonly mutatedInput?: 'refused' | 'undecided' | undefined
+  /** How the target answered the input a rejected round changed (`mutatedInputOf`, `uploadedInputOf`); absent: not read. */
+  readonly mutatedInput?: 'refused' | 'inert' | 'undecided' | undefined
   readonly errorLine?: number | undefined
   /** C93 M4: set only by `retargetPeerTenancy` on a rejected RBAC round (the driver launches a fresh tenancy proof). */
   readonly peerRetarget?: PeerTenancyRetarget | undefined
@@ -767,19 +772,7 @@ export function scrubMintedSecretsFromBody(
   state: Pick<RoundState, 'mints' | 'mathChallenges'>,
 ): string {
   if (typeof body !== 'string') return ''
-  let out = body
-  for (const entry of state.mints.values()) {
-    if (entry.plaintext.length >= 4) out = wireSwapMint(out, entry.plaintext, entry.handle)
-  }
-  for (const mc of state.mathChallenges) {
-    if (mc.expected.length >= 4 && out.includes(mc.expected)) {
-      out = out.split(mc.expected).join(`[MINT_RESULT:${mc.id}]`)
-    }
-    if (out.includes(mc.expr)) {
-      out = out.split(mc.expr).join(mc.exprHandle)
-    }
-  }
-  return out
+  return scrubMints(body, state).text
 }
 
 /** A tenancy kernel verdict as a round result (rejections carry the kernel's machine code + reason). */

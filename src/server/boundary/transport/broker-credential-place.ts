@@ -110,7 +110,7 @@ export async function askPlace({
     }
     const { probe, hopOf } = firstHopRead(io, page, as === 'nothing' ? 'signed_out' : 'persona')
     try {
-      const sent = await send(as, probe)
+      const sent = await send(as, probe.request)
       if (isErr(sent)) {
         const { refusal } = sent.error
         if (refusal.kind !== 'no_turn') throw heldBackError(sent.error)

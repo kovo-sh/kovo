@@ -7,6 +7,7 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import { runSettleGraceMs } from '../core/budgets/run-safety-budgets-deadline.ts'
 import { runtimeConfigEnv } from '../core/config/index.ts'
 import { tryRecordEvent } from '../core/fx/try-store.ts'
+import { runSessionAssignment } from '../core/ids/broker-assignment.ts'
 import { isSeamCounter } from '../core/ports/run-graph.ts'
 import { uncoveredOriginsOf } from '../core/scope/uncovered-origins.ts'
 import type { RuntimeSourceLead } from '../core/ports/kovo-scan-runtime.ts'
@@ -40,9 +41,8 @@ import {
   seedHostMintLedgerFromGrant,
 } from '../verify/coding-prove/support/host-tenancy-helpers.ts'
 import {
-  deriveVaultAuthCustodyFacts,
+  authCustodyFactsOfGrant,
   deriveVaultProberIdentities,
-  mergeAuthCustodyFacts,
 } from '../boundary/auth/vault-auth-custody-facts.ts'
 import {
   brokerFailureDetailOf,
@@ -53,7 +53,6 @@ import { sessionScopeKey } from '../core/auth/principal-binding.ts'
 import { carriesBrokerCutMark } from '../core/http/stream-horizon.ts'
 import { projectLabGateway } from '../boundary/custody/lab-gateway.ts'
 import { projectLabDataStores, projectLabNotes } from '../boundary/custody/lab-vendor-routes.ts'
-import { deriveObservedAuthCustodyFacts } from '../boundary/auth/observed-custody-manifest.ts'
 import { bindProberIdentityPort } from '../verify/fact-log-prober-identity.ts'
 import {
   bindLiveSeamBrowser,
@@ -105,7 +104,7 @@ import { createWorkerShellPool, type WorkerShellPool } from './worker-shell-pool
 import { resolveSwarmContextBudget } from './swarm-worker.ts'
 import { proveArtifactStorageRow } from '../verify/coding-prove/prove-artifact.ts'
 import { bindHostReceiptPersistence } from './coding-swarm/seam-host-receipt.ts'
-import { runEndOf } from './coding-swarm/run-end.ts'
+import { CUT_OFF_BY_SERVER_STOP, runEndOf } from './coding-swarm/run-end.ts'
 import { sessionTargetLogs } from './coding-swarm/seam-logs-port.ts'
 import {
   assertNever,
@@ -288,17 +287,11 @@ export function buildV9LiveSeam(
   // The run's ONE fact log binds the operator's vault login custody (custody-gated oracles settle on it).
   // Browser-login personas add their login-capture custody (traced minters + value-flow sign-in target).
   const grantPersonas = grant.personas ?? new Map()
-  const loginCaptureFacts = [...grantPersonas.values()].map(persona =>
-    deriveObservedAuthCustodyFacts({ manifest: persona.custodyManifest ?? null, exchanges: [] }),
-  )
   const factLog = createHostFactLog({
     // P8B-1: exchanges stamp the ONE host-order clock the lab sensor journal stamps (cross-plane binds).
     orderClock: runHostOrderClock(host.runtime),
     signingKey: session.labSensors.signingKey, // W0-C: the run's fresh 256-bit key signs every exchange
-    authCustodyFacts: mergeAuthCustodyFacts([
-      deriveVaultAuthCustodyFacts(grantPersonas),
-      ...loginCaptureFacts,
-    ]),
+    authCustodyFacts: authCustodyFactsOfGrant(grantPersonas),
   })
   // PGI M3 (E2): the same vault custody per persona, bound beside the log as its prober identity port.
   bindProberIdentityPort(factLog, deriveVaultProberIdentities(grant.personas ?? new Map()))
@@ -352,7 +345,10 @@ export function buildV9LiveSeam(
         assignmentId: assignment.id,
         exchange,
         secrets,
-        attribution: { workerId: assignment.id, ...(forkId !== undefined ? { forkId } : {}) },
+        attribution: {
+          workerId: runSessionAssignment(assignment.id),
+          ...(forkId !== undefined ? { forkId } : {}),
+        },
       }).id,
     chargeUnrecorded: () => host.storage.chargeRequest(run.id, assignment.id),
   })
@@ -370,8 +366,17 @@ export function buildV9LiveSeam(
       !failClosed &&
       (!failedError || reason === 'budget_exhausted' || reason === 'timed_out' || hasProgress)
     // The store pauses a run at its request budget. The USD budget ends only the main part: what it found is judged now.
-    const { status, budgetUsd, spentUsd, reservedUsd, judgingUsd } = host.storage.run(run.id)
+    const { status, sessionEpoch, budgetUsd, spentUsd, reservedUsd, judgingUsd } = host.storage.run(
+      run.id,
+    )
     const isPaused = status === 'budget_paused'
+    // A pause, a stop or a revise changes the run row before it aborts the session. An abort that finds the row untouched is
+    // the server's own stop: the run waits for a resume, as after a crash. One whose time had run out is over.
+    const isCutOff =
+      host.signal.aborted &&
+      reason !== 'timed_out' &&
+      status === 'running' &&
+      sessionEpoch === run.sessionEpoch
     if (markComplete && reason === 'budget_exhausted' && !isPaused)
       onEvent(
         MAIN_PART_STOPPED_AT_BUDGET_EVENT,
@@ -383,7 +388,10 @@ export function buildV9LiveSeam(
         ),
         { spentUsd, reservedUsd, budgetUsd },
       )
-    if (end !== null && end.message !== null)
+    if (isCutOff) {
+      onEvent(MAIN_PART_ENDED_EARLY_EVENT, CUT_OFF_BY_SERVER_STOP, { reason: 'aborted' })
+      onEvent('interrupted', 'The Kovo server stopped. Resume to continue from saved evidence.', {})
+    } else if (end !== null && end.message !== null)
       onEvent(MAIN_PART_ENDED_EARLY_EVENT, end.message, { reason })
     const { confirmedPersisted: confirmed, probesSent: probes } = metrics
     reportGovernor()
@@ -395,22 +403,26 @@ export function buildV9LiveSeam(
         'Unattested browser visits dropped from the role-denial ledger.',
         { dropped },
       )
-    const outcome = !failedError
+    const settled = !failedError
       ? `Kovo Swarm ${end?.message ? 'ended early' : 'completed'} (${confirmed} confirmed finding(s), ${probes} probe(s), ${reason}).`
       : markComplete
         ? `Kovo Swarm finished with partial progress (${confirmed} confirmed, ${probes} probe(s)): ${failedError.slice(0, 180)}`
         : failedError
+    const outcome = !isCutOff
+      ? settled
+      : [CUT_OFF_BY_SERVER_STOP, failedError?.slice(0, 180)].filter(Boolean).join(' ')
+    const ended = !markComplete ? 'failed' : isPaused ? 'budget_paused' : 'complete'
     session.close({
-      workerStatus: markComplete ? 'complete' : 'failed',
+      workerStatus: markComplete && !isCutOff ? 'complete' : 'failed',
       workerOutcome: outcome,
       turnsUsed: turns,
-      partialReport: Boolean(failedError) || reason !== 'completed',
-      runStatus: !markComplete ? 'failed' : isPaused ? 'budget_paused' : 'complete',
+      partialReport: isCutOff || Boolean(failedError) || reason !== 'completed',
+      runStatus: isCutOff ? 'paused' : ended,
       threatModel: result ? 'rank_hosts' : null,
       sweep: {
         exchanges: recordedExchanges,
-        completed: !failedError && reason === 'completed',
-        terminationReason: failedError ? 'failed' : reason,
+        completed: !isCutOff && !failedError && reason === 'completed',
+        terminationReason: isCutOff ? 'aborted' : failedError ? 'failed' : reason,
       },
     })
   }

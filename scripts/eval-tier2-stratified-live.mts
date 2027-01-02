@@ -106,6 +106,13 @@ import {
   type ScreenCase,
   type StratumId,
 } from './lib/tier2-stratified-census.mts'
+import {
+  servedCountsOf,
+  servedModelsOf,
+  servedText,
+  type ServedCounts,
+  type ServedModels,
+} from './lib/tier2-served-models.mts'
 import { runStratifiedTrials, shuffleWithSeed } from './lib/tier2-stratified-live-runner.mts'
 import {
   DECOY_STRATA,
@@ -124,6 +131,7 @@ import {
 // One conversation
 // ------------------------------------------------------------------------------------------------
 
+const REVIEWER_ID = 'stratified-fp'
 const WALL_ENDED = 'the run refused another LLM turn: the review wall is exhausted'
 const UNPAID = 'the budget had no money left'
 
@@ -361,6 +369,8 @@ interface AppBatch {
 
 export interface LiveReport extends StratifiedReport {
   readonly selectedProfiles: readonly Pick<ResolvedModelProfile, 'name' | 'model'>[]
+  /** Who answered the settled trials, after any retry or change of provider. */
+  readonly served: ServedCounts
   /** The `--model-preset` the profiles came from (`null`: none was given). */
   readonly modelPreset: string | null
   /** Every profile serves the locked model. `false`: the numbers say nothing about production. */
@@ -424,7 +434,7 @@ async function runLive(opts: LiveOptions): Promise<LiveReport> {
             deadlineMs: wall.deadlineMs,
             expireWallIfDue: wall.expireIfDue,
             maxWallMs: opts.wallMs,
-            reviewerId: 'stratified-fp',
+            reviewerId: REVIEWER_ID,
             sandboxCloseFailedEvent: 'eval.stratified_fp.sandbox_close_failed',
           })
           if (reviewer.kind === 'unavailable')
@@ -438,6 +448,7 @@ async function runLive(opts: LiveOptions): Promise<LiveReport> {
       })
       const trialsFile = join(opts.outDir, 'trials.jsonl')
       writeFileSync(trialsFile, '')
+      const servedTrials: ServedModels[] = []
       const { trials, ...progress } = await runStratifiedTrials(
         shuffleWithSeed(jobs, opts.shuffleSeed),
         ({ batch, c, arm }, signal) => runTrial(c, arm, batch.reviewer, batch.repo, signal),
@@ -452,11 +463,14 @@ async function runLive(opts: LiveOptions): Promise<LiveReport> {
             detail: err instanceof Error ? err.message : String(err),
             reply: null,
           }),
-          onSettled: async ({ batch, c }, trial) => {
+          onSettled: async ({ batch, c, arm }, trial) => {
+            const conversationId = `${REVIEWER_ID}.${briefOf(c, arm).leadId}`
+            const served = servedModelsOf(storage, session.run.id, conversationId, custody)
+            servedTrials.push(served)
             const { stratum, gatePasses, noReadback } = c
             appendFileSync(
               trialsFile,
-              `${JSON.stringify({ ...trial, stratum, gatePasses, noReadback })}\n`,
+              `${JSON.stringify({ ...trial, served, stratum, gatePasses, noReadback })}\n`,
             )
             batch.open -= 1
             if (batch.open === 0) await batch.reviewer.close()
@@ -472,6 +486,7 @@ async function runLive(opts: LiveOptions): Promise<LiveReport> {
         ...stratifiedReportOf(opts.cases, trials, meta),
         ...progress,
         selectedProfiles: profiles.map(({ name, model }) => ({ name, model })),
+        served: servedCountsOf(servedTrials),
         modelPreset,
         locked1017: profiles.every(isLockedModel),
         corpusDigest: opts.corpus?.digest ?? null,
@@ -538,11 +553,12 @@ const USAGE = `Usage: node scripts/eval-tier2-stratified-live.mts --dry-run | --
   --budget-usd <n>=2     --wall-sec <n>=600     --concurrency <n>=6     --json`
 
 /** Which models the numbers are of; a run on any other than the locked one says so first. */
-function modelLines({ modelPreset, locked1017, selectedProfiles }: LiveReport): string[] {
+function modelLines({ modelPreset, locked1017, selectedProfiles, served }: LiveReport): string[] {
   const models = selectedProfiles.map(({ name, model }) => `${name} (${model})`).join(', ')
   return [
     ...(locked1017 ? [] : [`NOT THE LOCKED MODEL: not every profile is ${DEFAULT_PROVIDER.model}`]),
     `model preset: ${modelPreset ?? 'none'}, locked1017: ${locked1017}, profiles: ${models}`,
+    `trials served by: ${servedText(served)}`,
   ]
 }
 

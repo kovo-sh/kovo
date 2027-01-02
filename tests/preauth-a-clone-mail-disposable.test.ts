@@ -111,7 +111,7 @@ async function openLab(t: TestContext) {
     const overlayDir = join(dir, forkId)
     mkdirSync(overlayDir)
     const relays = await openCloneRelays({
-      ...{ runId: RUN_ID, forkId, socketBaseDir, overlayDir, sinkholeIp: null },
+      ...{ runId: RUN_ID, vmId: forkId, socketBaseDir, overlayDir, sinkholeIp: null },
       ...{ ext: { host: extHost, services }, peers: [], peerTransports: new Map() },
       ...{ env: {}, emit: () => undefined },
     })

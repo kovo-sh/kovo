@@ -1,4 +1,6 @@
+import type { LabRunId } from '../shared/brands.ts'
 import { isErr, tryResultAsync } from './core/fx/result.ts'
+import { textOf } from './core/ids/lab-ids.ts'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { existsSync, realpathSync, statSync } from 'node:fs'
 import { join } from 'node:path'
@@ -166,10 +168,10 @@ export class LabRunner extends LabRunnerBase {
    * them), and whether the lab egress sink relays callbacks to the broker.
    */
   oobPeerTopologyFor(runId: string):
-    | { labRunId: string; origins: readonly string[]; targetContainerIds: () => readonly string[]; egressRelay: 'bound' | 'absent' }
+    | { labRunId: LabRunId; origins: readonly string[]; targetContainerIds: () => readonly string[]; egressRelay: 'bound' | 'absent' }
     | undefined {
     const labRunId = this.labOf(runId)
-    const handle = this.getTarget(labRunId)
+    const handle = this.targetOf(labRunId)
     if (!handle) return undefined
     return {
       labRunId,
@@ -212,7 +214,7 @@ export class LabRunner extends LabRunnerBase {
    * else of a loopback `attachOrigin`'s compose project; any other origin is `null` (unbound). Caller disposes it.
    */
   targetLogReaderFor(runId: string, opts: targetLogs.TargetLogReaderOptions): targetLogs.TargetLogReaderPort | null {
-    const lab = this.getTarget(this.labOf(runId))
+    const lab = this.targetOf(this.labOf(runId))
     const target: targetLogs.TargetLogTarget | null = lab
       ? { kind: 'lab', serverContainer: lab.containerName, containers: lab.containerNames }
       : targetLogs.isAttachableOrigin(opts.attachOrigin) ? { kind: 'attach', origin: opts.attachOrigin } : null
@@ -238,7 +240,7 @@ export class LabRunner extends LabRunnerBase {
   }
 
   /** Per-run lab external services + resolver maps (a booted lab's forks use its adopter's); closed on stop and stopAll. */
-  private readonly extServices = new LabRunExtServices(labRunId => this.adoptersOf(labRunId))
+  private readonly extServices = new LabRunExtServices(id => this.adoptersOf(this.ownLabOf(id)))
   /** The run's read-only ext-host capture planes, or those of its VM clone `forkId` alone, else `unbound`. */
   extPlaneCapturesFor(runId: string, forkId: string | null = null): LabExtCloneCaptures {
     return forkId === null
@@ -279,7 +281,7 @@ export class LabRunner extends LabRunnerBase {
       const active = this.supervisor.getActiveRun(runId)
       const healthTimeoutMs = active?.labConfig.healthTimeoutMs ?? LAB_COLD_BOOT_DISCOVERY_MAX_MS
       const profile = this.profileOf(runId)
-      return labForkTemplateOf({ profile, target: this.getTarget(runId), proxy: active, healthTimeoutMs })
+      return labForkTemplateOf({ profile, target: this.targetOf(runId), proxy: active, healthTimeoutMs })
     },
     dbFronts: runId => dbNames => this.wireSensors.frontsOf(this.labOf(runId), dbNames),
     forkResolverFor: id => this.wireSensors.forkResolverFor(this.labOf(id)),
@@ -295,7 +297,7 @@ export class LabRunner extends LabRunnerBase {
     if (scope.kind === 'no_lab') return noLabForkPort()
     const lab = (): LabForkPort => this.forks.portFor(this.labOf(runId))
     if (scope.kind === 'lab') return lab()
-    const port = (): LabForkPort => (this.getTarget(this.labOf(runId)) ? lab() : this.attachForks.scopedPortFor(runId, scope))
+    const port = (): LabForkPort => (this.targetOf(this.labOf(runId)) ? lab() : this.attachForks.scopedPortFor(runId, scope))
     return { forkability: s => port().forkability(s), fork: (s, need) => port().fork(s, need), prewarm: s => port().prewarm(s) }
   }
   /** The attached stack's host-attested external sidecars (`KOVO_LAB_SENSORS_FILE` `bridgePeers`) an attach fork bridges. */
@@ -308,7 +310,7 @@ export class LabRunner extends LabRunnerBase {
 
   /** Per-run `kovo-net-sinkhole` + `kovo-db-tap` host streams; closed on stop, stopAll, and a failed boot. */
   private readonly wireSensors = new LabRunWireSensors(async (runId, names) => {
-    await reapLabLaunchContainers(this.supervisor, undefined, runId, names)
+    await reapLabLaunchContainers(this.supervisor, undefined, textOf(runId), names)
   })
   /** One object for every stop: a second one during a stop asks for nothing new. */
   private readonly wholeLab: LabStop = { takeDown: (id, removeContainers) => this.takeDown(id, removeContainers) }
@@ -347,7 +349,8 @@ export class LabRunner extends LabRunnerBase {
   }
 
   protected async launchServiceContainer(params: LaunchLabServiceParams): Promise<LaunchedLabService> {
-    const { runId, profile, networkName, sanitizedRepoDir, service, labConfig, isPrimary, storage, signal } = params
+    const { runId: lab, profile, networkName, sanitizedRepoDir, service, labConfig, isPrimary, storage, signal } = params
+    const runId = textOf(lab) // its containers, volumes and records carry the id as text
     const shortId = createHash('sha256').update(`${runId}:${service.name}:${randomUUID()}`).digest('hex').slice(0, 10)
     const safeSvc = service.name.replace(/[^a-z0-9_-]/g, '').slice(0, 20) || 'svc'
     const containerName = `kovo-lab-${safeSvc}-${shortId}`
@@ -434,7 +437,7 @@ export class LabRunner extends LabRunnerBase {
 
       imageName = assertSafeLabImageReference(imageName, `lab service "${service.name}"`)
 
-      const wire = this.wireSensors.launchPlanFor(runId, { kind: dbKind, isPrimary })
+      const wire = this.wireSensors.launchPlanFor(lab, { kind: dbKind, isPrimary })
       const runInput: LabContainerRunArgsInput = {
         containerName,
         networkName,
@@ -479,7 +482,7 @@ export class LabRunner extends LabRunnerBase {
         throw new Error(`Failed to resolve container id for lab container ${containerName}.`)
       }
       if (wire.tap.kind === 'tapped') await this.wireSensors.startTap(this.docker, {
-        runId, plan: wire.tap, service: service.name, aliases: labServiceNetworkAliases(service.name, service.networkAliases),
+        runId: lab, plan: wire.tap, service: service.name, aliases: labServiceNetworkAliases(service.name, service.networkAliases),
         port: internalPort, upstreamContainer: containerName, ownerLabels: this.supervisor.ownerExtraLabels(), signal,
         onContainerNamed: name => { writeAheadLabContainer(this.supervisor, runId, name); sensorContainers.push(name) },
       })

@@ -38,6 +38,7 @@ import {
 import type { StoredVerificationLead } from '../storage/repos/verification-leads.ts'
 import { confirmationCovers, leadOrigin } from '../verify/leads/confirmed-operation.ts'
 import type { LedgerOperation } from '../verify/leads/lead-admission.ts'
+import { leadClaimOf, type LeadClaim } from '../verify/leads/lead-claim.ts'
 import {
   createAttorneyBurstPacer,
   type AttorneyBurstPacer,
@@ -137,22 +138,17 @@ function abortWith(source: AbortSignal, target: AbortController): () => void {
   return () => source.removeEventListener('abort', onAbort)
 }
 
-/** `null`: the intake settled the lead without a review. */
-const effectKeyOf = (lead: StoredVerificationLead, { choice }: SettledChoice): string | null =>
-  choice.kind === 'argued'
-    ? canonicalSealedEffectKeyOf(lead, choice.settled.effect, choice.storedSink)
-    : null
-
 /** The first request of the conversation that judges the case. */
 const sizeOf = ({ brief }: BriefedCase): number => judgingRequestBytes(brief)
 
-/** Tier 1 proved the lead's operation, so no early review of it is wanted. */
+/** Tier 1 proved what the argued round of the lead claims on its operation, so no early review of it is wanted. */
 const isConfirmed = (
-  { origin, operationKey, oracle }: StoredVerificationLead,
+  { origin, operationKey }: StoredVerificationLead,
+  claim: LeadClaim,
   confirmed: readonly LedgerOperation[],
 ): boolean => {
   const operation = { origin: leadOrigin(origin), operationKey }
-  return confirmed.some(c => confirmationCovers(c, operation, oracle))
+  return confirmed.some(c => confirmationCovers(c, operation, claim))
 }
 
 /** When the next pass is due; each value outranks the ones before it. */
@@ -468,7 +464,7 @@ export function createStreamingTier2Coordinator(
       for (const sealed of cases) {
         yield
         const { lead } = sealed
-        if (isConfirmed(lead, session.confirmedOperations.operations())) {
+        if (isConfirmed(lead, sealed.entry.claim, session.confirmedOperations.operations())) {
           reviews.notNeeded(sealed)
           // Another question about the operation may have waited for this review.
           passes.reviewEnded()
@@ -513,10 +509,11 @@ export function createStreamingTier2Coordinator(
     const busy: StoredVerificationLead[] = []
     const argued = new Set(known.map(r => r.review.canonicalEffectKey))
     const next = leads.filter(lead => {
-      const choice = settledChoices.get(lead)
-      const key = choice === undefined ? null : effectKeyOf(lead, choice)
-      if (key === null || argued.has(key)) return false
-      if (isConfirmed(lead, confirmed)) return false
+      const choice = settledChoices.get(lead)?.choice
+      if (choice?.kind !== 'argued') return false // the intake settled the lead without a review
+      const { settled, storedSink, witness } = choice
+      if (argued.has(canonicalSealedEffectKeyOf(lead, settled.effect, storedSink))) return false
+      if (isConfirmed(lead, leadClaimOf(witness.snapshot), confirmed)) return false
       const operation = operationIdOf(lead)
       if (taken.has(operation)) {
         passes.leadWaits()
@@ -642,7 +639,7 @@ export function createStreamingTier2Coordinator(
     },
     onConfirmedOperation: () => {
       const confirmed = session.confirmedOperations.operations()
-      reviews.supersede(({ sealed }) => isConfirmed(sealed.lead, confirmed))
+      reviews.supersede(({ sealed }) => isConfirmed(sealed.lead, sealed.entry.claim, confirmed))
     },
     handOverHistory: () => {
       const passing = passes.stop()

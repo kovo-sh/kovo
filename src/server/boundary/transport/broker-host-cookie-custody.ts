@@ -295,15 +295,31 @@ export function forgedSessionBindingOf(
 }
 
 /**
- * The stamps of one answered hop over its `recorded` request headers, for every recorder (live egress and both retests).
+ * `base` with its `cookie` set to the raw outbound `Cookie` the broker captured (`null`: none was sent, so none is
+ * recorded). Only the fact log holds it: the kernel's cookie ablation reads it, every other surface stays masked.
+ */
+function withRawCookie(
+  base: Record<string, string>,
+  rawRequestCookie: string | null | undefined,
+): Record<string, string> {
+  if (rawRequestCookie === undefined) return base
+  const out = Object.fromEntries(Object.entries(base).filter(([k]) => k.toLowerCase() !== 'cookie'))
+  return rawRequestCookie === null ? out : { ...out, cookie: rawRequestCookie }
+}
+
+/**
+ * The stamps of one answered hop over its `masked` request headers, for every recorder (live egress and both retests). A
+ * hop under host custody records the raw `Cookie` it sent.
  * A capability is emitted only when this very answer served the secret. A forged hop records the credential line it
  * sent, which the broker masks everywhere else, and its attestation digests that exact token.
  */
 export function hostCustodyFactStamps(
   custody: RuntimeHostCookieCustody | undefined,
-  recorded: Record<string, string>,
+  masked: Record<string, string>,
+  rawRequestCookie: string | null | undefined,
   answer: { readonly status: number; readonly body: string },
 ) {
+  const recorded = custody === undefined ? masked : withRawCookie(masked, rawRequestCookie)
   switch (custody?.kind) {
     case 'capability_readback':
       return answer.status === 200 && answer.body.includes(custody.secret)

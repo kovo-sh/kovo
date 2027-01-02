@@ -48,7 +48,7 @@ function kept(...rounds: readonly [readonly Sent[], readonly Sent[]]): readonly 
         ...{ rawRequestBody: s.body ?? null, rawResponseBody: s.answer ?? '{"ok":true}' },
         responseHeaders: s.answerHeaders ?? {},
       })
-      const hop = new HostHop({ kind: 'stamped', sentOrder: 1, doneOrder: 2 })
+      const hop = new HostHop({ kind: 'stamped', sentOrder: 1, doneOrder: 2 }, 'can_be_sent')
       const row = withHostHop({ exchangeId, roleTag: s.role }, hop) as RecordedProveExchange
       if (!s.byHost) stampScriptCall(row, captureScriptCall(kept, 'proof.js', 'kovo.http'))
       return row

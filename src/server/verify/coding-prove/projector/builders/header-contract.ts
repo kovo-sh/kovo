@@ -20,6 +20,7 @@ import { captureHeaderContractSnapshot } from '../../../replay/kernel-input-snap
 import type { ProjectorSettle, ProjectorSettlementContext } from '../../oracle-module-contract.ts'
 import { CONTROL_SLOT, type ProveSlotMap } from '../../prove-explicit-binding-keys.ts'
 import { openRedirectScriptPageRound } from '../../prove-header-contract-settlement.ts'
+import { ANONYMOUS_PERSONA } from '../../persona-aliases.ts'
 import type { ProveHostCore } from '../../prove-host-core.ts'
 import { nonAuthzMintLedgerOf } from '../../prove-host-mints.ts'
 import { roundScriptPagesNavigated } from '../../prove-live-nav-arms.ts'
@@ -138,17 +139,26 @@ function hostAnonArmOf(
   )
 }
 
-/** A scripted control under any registry synonym of `control`, else the host's, is the arm; the kernel still proves it anonymous. */
+/**
+ * The control is the host's anonymous arm, or the scripted anonymous call the host adopted in its place. A scripted control
+ * that rode a credential can never be the anonymous one, so it fills no slot; the kernel still proves the arm anonymous.
+ */
 function corsSlotsOf(
   exchanges: readonly RecordedProveExchange[],
   contracts: RoleContracts,
 ): HeaderContractSlots {
-  const slots = soleRoleArms(exchanges, contracts, ['variant', 'control'])
-  if (slots.kind === 'ambiguous' || slots.arms.control !== undefined) return slots
-  return {
-    kind: 'sole',
-    arms: { variant: slots.arms.variant, control: hostAnonArmOf(exchanges) },
-  }
+  const credentialed = (e: RecordedProveExchange): boolean =>
+    e.actorPersona !== ANONYMOUS_PERSONA || e.credentialFingerprint !== null
+  const controls = soleRoleArms(
+    exchanges.filter(e => !credentialed(e)),
+    contracts,
+    ['control'],
+  )
+  if (controls.kind === 'ambiguous') return controls
+  const variants = soleRoleArms(exchanges, contracts, ['variant'])
+  if (variants.kind === 'ambiguous') return variants
+  const control = hostAnonArmOf(exchanges) ?? controls.arms.control
+  return { kind: 'sole', arms: { variant: variants.arms.variant, control } }
 }
 
 function modeOf(

@@ -8,8 +8,8 @@
 import type { MutatedInput } from '../../core/dedup/finding-fingerprint.ts'
 import { isExactOperation, isHttpMethod } from '../../core/url/exact-operation.ts'
 import {
+  namesDeclaredOracle,
   oracleNotRoutableHint,
-  resolveOracleRoute,
   routesOfLabel,
 } from '../../verify/coding-prove/prove-oracle-routing.ts'
 import { isMatchableCatchAllTemplate } from './catch-all-projection.ts'
@@ -67,7 +67,7 @@ export const KOVO_BOARD_USAGE =
   "kovo-board attach <lead#> --route 'METHOD /path' [--oracle <id>] [--param <name>] | " +
   'kovo-board acquit <lead#> --basis wire --round (r<N> | p<N>) <text> | ' +
   'kovo-board route METHOD[,METHOD] /path --at <file:line> ' +
-  '[--origin <origin>] [--param query|body|header:<name>]... [guard] ' +
+  '[--origin <origin>] [--param query|body|header:<name>[@<file:line>]]... [guard] ' +
   '(or - with stdin rows: METHOD[,METHOD] /path file:line [guard])'
 
 /** The `usageError` exit-2 shape of `tool-surface.ts` (not imported: `tool-surface.ts` imports this module). */
@@ -644,7 +644,7 @@ function leadFlagsOf(tail: readonly string[], sources: SourceRouteSink): LeadFla
     } else if (flag === '--oracle') {
       if (oracle !== null) return 'duplicate --oracle'
       if (value === '' || value.includes(' ')) return `--oracle '${value}' is not one oracle id`
-      if (resolveOracleRoute(value) === null) return unroutableOracleReason(value)
+      if (!namesDeclaredOracle(value)) return unroutableOracleReason(value)
       oracle = value
     } else if (flag === '--at') {
       ats.push(value)

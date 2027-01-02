@@ -14,15 +14,21 @@
  * the path: its own revert must reach the universe the write changed. Not covered: a write naming its subject only in
  * the body or through another record's id. A target that cannot fork keeps its live rounds. An approved origin the fork
  * does not serve is the live target too, and is judged like the primary one.
+ *
+ * Every refusal is also handed to the round's agent (`refusedWrites`), so the write stays open work of the run.
  */
 import type { PageClientMessage } from '../../boundary/browser/wire-tap-request-guard.ts'
+import { normalizeRouteShape } from '../../core/coverage/obligation-priority.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
+import { WS_EXCHANGE_METHOD } from '../../core/http/request-method.ts'
+import type { RefusedWriteForkFact } from '../../core/ports/kovo-scan-runtime.ts'
 import {
   liveHopConcern,
   liveHopRefusalMessage,
   type LiveHop,
   type LiveHopConcern,
 } from '../../protocol/live-hop-concern.ts'
+import { assertNever } from '../../../shared/run-status.ts'
 import { targetIsForkable } from './prove-fork-checkout.ts'
 import { KOVO_FORK_USAGE, type HopDial } from './prove-fork-universe.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
@@ -59,16 +65,60 @@ const wroteLive = ({ exchanges, fork }: Pick<RoundState, 'exchanges' | 'fork'>, 
 const concernOf = (core: ProveHostCore, hop: LiveHop) =>
   liveHopConcern(hop, path => addressesSharedRunPrincipal(core, path))
 
+/** The round a seal judges a hop of. */
+type SealedRound = Pick<RoundState, 'signal' | 'clock' | 'caller'>
+
+/** What a refused hop would have written to: its method and route shape, or an unread tunnel's authority. */
+function refusedOperationOf(hop: LiveHop): { readonly method: string; readonly route: string } {
+  switch (hop.kind) {
+    case 'http_request':
+      return { method: hop.method, route: normalizeRouteShape(hop.url.pathname) }
+    case 'ws_upgrade':
+      return { method: WS_EXCHANGE_METHOD, route: normalizeRouteShape(hop.url.pathname) }
+    case 'ws_c2s_frame':
+      return { method: WS_EXCHANGE_METHOD, route: normalizeRouteShape(hop.upgradeUrl.pathname) }
+    case 'opaque_tunnel':
+      return { method: 'CONNECT', route: hop.authority }
+    default:
+      return assertNever(hop, 'LiveHop')
+  }
+}
+
+/** Keep a refused hop as open work of the agent whose round sent it; a round the run itself started has none. */
+function keepRefusedWrite(
+  { forkUniverse }: ProveHostCore,
+  { caller }: SealedRound,
+  hop: LiveHop,
+): void {
+  switch (caller.kind) {
+    case 'run_session':
+      return
+    case 'swarm_worker':
+    case 'root_agent': {
+      const { method, route } = refusedOperationOf(hop)
+      const fork: RefusedWriteForkFact =
+        forkUniverse.kind === 'bound'
+          ? { kind: 'fork_available' }
+          : { kind: 'fork_unavailable', reason: forkUniverse.reason }
+      const refusal = { kind: 'live_principal_fork_required', plane: hop.plane } as const
+      return caller.refusedWrites.refusedWrite(method, route, fork, refusal)
+    }
+    default:
+      return assertNever(caller, 'RuntimeRoundCaller')
+  }
+}
+
 /** Refuse `hop`, whose `concern` keeps it off the live target, when the target can fork. */
 async function refuseOnForkable(
   core: ProveHostCore,
-  state: Pick<RoundState, 'signal' | 'clock'>,
+  state: SealedRound,
   hop: LiveHop,
   concern: LiveHopConcern | null,
   usage: string,
 ): Promise<void> {
   if (concern === null || !(await targetIsForkable(core, state))) return
   core.onCounter?.('coding_prove.fork.live_principal_write_refused')
+  keepRefusedWrite(core, state, hop)
   // The misuse error appends `. Usage: …`, so the sentence's own full stop goes.
   const sentence = liveHopRefusalMessage(concern, hop.plane)
   const message = sentence.endsWith('.') ? sentence.slice(0, -1) : sentence
@@ -96,7 +146,7 @@ const dialsTarget = (core: ProveHostCore, url: URL): boolean =>
  */
 export async function assertNoOpaqueLiveTunnel(
   core: ProveHostCore,
-  state: Pick<RoundState, 'signal' | 'clock'>,
+  state: SealedRound,
   url: URL,
   plane: LiveWritePlane,
 ): Promise<void> {
@@ -114,7 +164,7 @@ export async function assertNoOpaqueLiveTunnel(
  */
 export async function assertNoUnprovenLiveMessage(
   core: ProveHostCore,
-  state: Pick<RoundState, 'signal' | 'clock'>,
+  state: SealedRound,
   message: PageClientMessage,
   plane: LiveWritePlane,
 ): Promise<void> {
@@ -127,7 +177,7 @@ export async function assertNoUnprovenLiveMessage(
 /** Refuse `hop` when it would change a shared persona's own principal on the live side of a forkable target. */
 export async function assertNoLivePrincipalWrite(
   core: ProveHostCore,
-  state: Pick<RoundState, 'signal' | 'clock' | 'exchanges' | 'fork'>,
+  state: SealedRound & Pick<RoundState, 'exchanges' | 'fork'>,
   hop: { readonly dial: HopDial; readonly method: string; readonly url: URL },
   plane: LiveWritePlane = 'forkable',
 ): Promise<void> {
