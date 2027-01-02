@@ -4,6 +4,7 @@
  * the host WireTap + broker (persona custody, origin allowlist, exchange recording). Text that leaves the page is
  * scrubbed of grant secrets and wire placeholders; nothing here can forge a response or an attestation.
  */
+import type { SentMessages } from './page-sent-messages.ts'
 import type { LoginUniverse } from '../../broker-session-isolation.ts'
 import type { LiveExecWitness } from './scoped-browser-live-attest.ts'
 import type { PlaywrightLivePage as Page, PlaywrightLocator as Locator } from './launch.ts'
@@ -353,8 +354,8 @@ export interface LiveUnsentHop extends LiveRoundPendingHop {
 export interface LiveExposedSocketFrame {
   /** The sink nonces the script had handed the lease by then: the frame may carry any of them. */
   readonly nonces: readonly string[]
-  /** Those of them the page's client frames, this one included, spell when read in order as one text. */
-  readonly inPieces: readonly string[]
+  /** What the page had sent while the script was still typing each of them, never told before (no entry: nothing). */
+  readonly sentWhileTyped: ReadonlyMap<string, SentMessages>
   /** The socket's `http(s):` origin and path, its query left out (`null`: the host never saw it open). */
   readonly url: URL | null
   /**

@@ -26,7 +26,8 @@ export type SealedFamily =
   | CausalProofFamily
   | ProtocolStateOracleId
   | V8OracleFamilyId
-  | KisScenarioFamily
+  // A terminal call is sealed under its claim's own route name.
+  | Exclude<KisScenarioFamily, 'terminal'>
   | KisKernelFamily
   | 'matrix_sweep'
 

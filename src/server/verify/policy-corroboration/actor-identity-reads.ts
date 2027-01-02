@@ -1,9 +1,10 @@
 /**
  * Which recorded reads show who the application says a persona is (the probe's actor, the persona a reference of the
  * probed record names, a counterparty the capsule attests, or, with neither, any other recorded account): a profile, a session bootstrap, a settings document. Selected by structure and value alone, never by a route or a field name: a whole served read that names no
- * object (`isSelectorlessRead`) answering one document (a JSON record, never a listing, or any other text, e.g. a
- * server-rendered page), where either
- *   - it states one of the persona's attested identities (JSON: in a standalone record) and no other persona read it, or
+ * object (`isSelectorlessRead`) answering one document (a JSON record, a JSON listing of records, or any other text, e.g.
+ * a server-rendered page), where either
+ *   - it states one of the persona's attested identities (JSON: in a standalone record, or a distinctive one in every record
+ *     it lists: a directory of several users names them all, so it names nobody) and no other persona read it, or
  *   - another persona was answered a different document for the same request.
  * A read addressed by a query alone, or by the persona's own id, counts when its root record states the persona's own
  * identity (`selfReadAddressOf`); one a query addressed must also have been answered so to nobody else.
@@ -17,11 +18,12 @@ import { normalizeOrigin } from '../../core/dedup/finding-fingerprint.ts'
 import { isNumericSegment } from '../../core/url/id-segment-shape.ts'
 import { boundedContains } from '../../kernel/support/bounded-contains.ts'
 import { selfIdNorm } from '../../kernel/support/response-leaves.ts'
-import { parseJsonSafe } from '../../protocol/json-path-helpers.ts'
+import { isPlainObj, parseJsonSafe } from '../../protocol/json-path-helpers.ts'
 import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
 import { kisQueryPairsOf } from '../replay/kis-capsule-arms.ts'
 import { isJsonText } from '../replay/kis-wire-fidelity.ts'
 import { sameUniverse, stateUniverseOf } from './fork-universe-scope.ts'
+import { perFact } from './per-fact-memo.ts'
 import type { OwnerReference } from './pre-write-owner.ts'
 import {
   isSelectorlessRead,
@@ -51,6 +53,23 @@ const plainTextOf = ({ responseBody, responseJson, responseBinary }: KisFact): s
   return isJson ? null : responseBody
 }
 
+type JsonRecord = Readonly<Record<string, unknown>>
+
+const recordsIn = (node: unknown): readonly JsonRecord[] | null =>
+  Array.isArray(node) && node.every(isPlainObj) ? node : null
+
+/**
+ * The records a JSON answer lists: a top-level array's, or those of every array directly in its root record. `null` when it
+ * is neither a record nor an array of records alone. An empty array is a listing too: it says the persona holds none.
+ */
+const listingRecordsOf = perFact((f): readonly JsonRecord[] | null => {
+  const parsed = f.responseJson === undefined ? parseJsonSafe(f.responseBody) : null
+  const root: unknown = parsed?.ok === true ? parsed.value : f.responseJson
+  return isPlainObj(root)
+    ? Object.values(root).flatMap(value => recordsIn(value) ?? [])
+    : recordsIn(root)
+})
+
 const universeRankOf = (probe: KisFact, read: KisFact): number => {
   const universe = stateUniverseOf(read)
   if (sameUniverse(stateUniverseOf(probe), universe)) return 0
@@ -73,20 +92,21 @@ function identityReadsOf(
     f => normalizeOrigin(f.origin) === origin && requestKeyOf(f) !== probed,
   )
   const documents = elsewhere.filter(
-    f => isSelectorlessRead(f) && (standaloneRecordsOf(f).size > 0 || plainTextOf(f) !== null),
+    f => isSelectorlessRead(f) && (listingRecordsOf(f) !== null || plainTextOf(f) !== null),
   )
   const attested = namingIdentitiesOf(snapshot, persona)
-  // In running text a bare number is a count or a price as much as an id, so only a distinctive identity names anyone.
+  // In running text or a listing a bare number is a count or a price as much as an id: only a distinctive identity names.
   const distinctive = [...attested].filter(identity => !isNumericSegment(identity))
   const isOther = ({ actorPersona }: KisFact): boolean =>
     actorPersona === null || !sharesAccount(snapshot, persona, actorPersona)
   const namesPersona = (f: KisFact): boolean => {
     const text = plainTextOf(f)?.toLowerCase()
-    return text === undefined
-      ? [...standaloneRecordsOf(f).values()].some(record =>
-          Object.values(record).some(value => attested.has(selfIdNorm(value))),
-        )
-      : distinctive.some(identity => boundedContains(text, identity))
+    if (text !== undefined) return distinctive.some(identity => boundedContains(text, identity))
+    const states = (record: JsonRecord, identities: readonly string[]): boolean =>
+      Object.values(record).some(value => identities.includes(selfIdNorm(value)))
+    if ([...standaloneRecordsOf(f).values()].some(r => states(r, [...attested]))) return true
+    const listed = listingRecordsOf(f) ?? []
+    return listed.length > 0 && listed.every(r => states(r, distinctive))
   }
   const isPersonal = (own: KisFact): boolean => {
     const others = documents.filter(f => isOther(f) && requestKeyOf(f) === requestKeyOf(own))

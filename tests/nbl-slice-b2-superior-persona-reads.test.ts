@@ -120,6 +120,11 @@ describe('nobody is known on the other side of the probed object', () => {
     assert.deepEqual(caseOf([], SETTINGS, [me(LEAD)]).owners, [[LEAD, 'none_recorded', []]])
   })
 
+  test('TP: a listing whose every record names the account shows it', () => {
+    const listing = { ...me(LEAD), body: [me(LEAD).body] }
+    assert.deepEqual(caseOf([listing]).owners, [[LEAD, 'none_recorded', []]])
+  })
+
   test('TP: a recorded account the capsule lists no persona for is shown too', () => {
     const { snapshot, reads } = caseOf([me(ACTOR), me(LEAD)])
     const probe = { ...snapshot.facts.at(-1)!, actorPersona: ACTOR }
@@ -143,7 +148,7 @@ describe('nobody is known on the other side of the probed object', () => {
       ['another handle of the actor account', [me(ACTOR), me(ACTOR_TOKEN)]],
       ['an unauthenticated read', [me(ACTOR), { ...me(LEAD), anonymous: true }]],
       ['one answer for everyone', [ACTOR, LEAD].map(who => ({ who, path: '/me', body: shared }))],
-      ['a listing', [{ ...me(LEAD), body: [me(LEAD).body] }]],
+      ['a directory of several users', [{ ...me(LEAD), body: [me(LEAD).body, me(ACTOR).body] }]],
     ]
     for (const [name, hits] of cases) {
       const { owners, text } = caseOf(hits)

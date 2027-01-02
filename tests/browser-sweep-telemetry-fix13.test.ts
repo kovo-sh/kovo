@@ -182,6 +182,28 @@ describe('why a visit failed', () => {
     ended.abort(timeout)
     assert.equal(await causeOf(timeout, ended), 'round_aborted')
   })
+
+  it("logs the error's own first line beside the counted cause", async t => {
+    const warned = t.mock.method(console, 'warn', () => undefined)
+    const visitPage = () => Promise.reject(new Error('net::ERR_ABORTED\nCall log: hidden'))
+    const counters: string[] = []
+    const emitCounter = (name: string) => void counters.push(name)
+    await capturePrewriteTwins(
+      {
+        ...{ log: loadedLog(['/feed']), exchanges: [], emitCounter, attestationNonce: NONCE },
+        ...{ personas: ['alice', 'bob'], credentialOf: p => p, declaredPrivilegeOf: () => 'low' },
+        budget: { remainingMs: () => 30_000 },
+        port: scopedRenderSweepPort({ visitPage }, new AbortController().signal, emitCounter),
+      },
+      'alice',
+      'POST /comments',
+    )
+    assert.deepEqual(counters, [`${DROPPED}visit_failed.browser_error`])
+    assert.deepEqual(
+      warned.mock.calls.map(c => c.arguments),
+      [['[coding-prove] render visit failed (browser_error): net::ERR_ABORTED']],
+    )
+  })
 })
 
 describe('refused subresources of a swept page', () => {

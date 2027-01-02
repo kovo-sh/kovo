@@ -370,6 +370,142 @@ test('an exception excuses one part, and is only noted once the part is connecte
   assert.deepEqual(named(check(t, second, exceptions)).includes('unread Fork.journal'), true)
 })
 
+/** `ask` answers an `Answer`; `lost` is the field under test. */
+const asking = (body: string, answer = 'Answer'): Files => ({
+  'src/server/result.ts': `
+export type Ok<T> = { readonly ok: true; readonly value: T }
+export type Err<E> = { readonly ok: false; readonly error: E }
+export type Result<T, E> = Ok<T> | Err<E>
+`,
+  'src/server/ask.ts': `
+import type { Result } from './result.ts'
+export interface Answer { readonly status: number; readonly lost: number }
+export interface Port { readonly ask: (url: string) => Promise<${answer}> }
+export const answer: Answer = { status: 200, lost: 1 }
+export const use = async (port: Port) => { ${body} }
+export type Used = Result<string, string>
+`,
+})
+const STATUS_ONLY = `return (await port.ask('a')).status`
+/** Without the findings on \`Port.ask\` itself, which no fixture here fills. */
+const answerFindings = (t: TestContext, files: Files): readonly LivePartFinding[] =>
+  check(t, files).filter(f => f.kind === 'unread_answer')
+
+test('a plain field of an asynchronous answer that nobody reads fails', t => {
+  const files = asking(STATUS_ONLY)
+  const findings = answerFindings(t, files)
+  assert.deepEqual(findings, [
+    {
+      kind: 'unread_answer',
+      part: 'Answer.lost',
+      declared: 'src/server/ask.ts:3',
+      other: 'src/server/ask.ts:5',
+    },
+  ])
+  assert.equal(
+    renderLivePartFinding(findings[0]!),
+    'FAIL [unread-answer-field]: Answer.lost (src/server/ask.ts:3) is written at src/server/ask.ts:5 and ' +
+      'no product code reads it: read it or delete it',
+  )
+  const readInTest = `import { answer } from '../src/server/ask.ts'\nexport const n = answer.lost\n`
+  assert.equal(answerFindings(t, { ...files, 'tests/ask.test.ts': readInTest }).length, 1)
+})
+
+test('an answer field that nobody even writes fails too', t => {
+  const files = asking(STATUS_ONLY)
+  const text = files['src/server/ask.ts']!
+  const unwritten = text.replace('lost: number', 'lost?: number').replace(', lost: 1', '')
+  const findings = answerFindings(t, { ...files, 'src/server/ask.ts': unwritten })
+  assert.deepEqual(named(findings), ['unread_answer Answer.lost'])
+  assert.match(renderLivePartFinding(findings[0]!), /is declared, but no product code reads it/)
+})
+
+const ANSWER_READS: Readonly<Record<string, string>> = {
+  destructuring: `const { status, lost } = await port.ask('a'); return status + lost`,
+  'a spread into another type that is read': `
+  const view: { status: number; lost: number } = { ...(await port.ask('a')) }
+  return view.status + view.lost`,
+  JSON: `return JSON.stringify(await port.ask('a'))`,
+  'a race and a then that wraps the answer': `
+  const race = <T,>(work: Promise<T>): Promise<T> => Promise.race([work])
+  const settled = await race(port.ask('a')).then(
+    found => ({ kind: 'found' as const, found }),
+    (err: unknown) => ({ kind: 'error' as const, err }),
+  )
+  const all = new Map<string, Answer>()
+  if (settled.kind === 'found') {
+    all.set('a', settled.found)
+    return settled.found.status + settled.found.lost
+  }
+  return 0`,
+}
+for (const [name, body] of Object.entries(ANSWER_READS))
+  test(`an answer field is read through ${name}`, t =>
+    assert.deepEqual(answerFindings(t, asking(body)), []))
+
+test('an answer field handed to the script realm is read there', t => {
+  const files = (handed: string) => ({
+    ...asking(STATUS_ONLY),
+    'types/vm.d.ts': REALM_DTS,
+    'src/server/page.ts': `
+/// <reference path="../../types/vm.d.ts" />
+import { createContext } from 'node:vm'
+import type { Port } from './ask.ts'
+export const f = (port: Port) => createContext({ ask: ${handed} })
+`,
+  })
+  assert.deepEqual(answerFindings(t, files('port.ask')), [])
+  assert.deepEqual(named(answerFindings(t, files(`'none'`))), ['unread_answer Answer.lost'])
+})
+
+for (const answer of [
+  'Result<Answer, string>',
+  'readonly Answer[]',
+  'Answer | null',
+  'Result<readonly Answer[] | null, string>',
+])
+  test(`the fields of ${answer} are looked at`, t => {
+    const files = asking(`void (await port.ask('a')); return answer.status`, answer)
+    assert.deepEqual(named(answerFindings(t, files)).includes('unread_answer Answer.lost'), true)
+  })
+
+test('only the plain fields of an asynchronous answer itself are looked at', t => {
+  const files = (member: string, field: string): Files => ({
+    'src/server/ask.ts': `
+export interface Inner { readonly deep: number }
+export interface Answer { readonly status: number; ${field} }
+export interface Port { ${member} }
+export const use = async (port: Port) => { const a = await port.ask('a'); return a.status }
+`,
+  })
+  const asked = 'ask(url: string): Promise<Answer>'
+  const lost = 'readonly lost: number'
+  assert.deepEqual(named(answerFindings(t, files(asked, lost))), ['unread_answer Answer.lost'])
+  assert.deepEqual(answerFindings(t, files('ask(url: string): Answer', lost)), [])
+  assert.deepEqual(answerFindings(t, files(asked, `readonly kind: 'one'`)), [])
+  const nested = named(answerFindings(t, files(asked, 'readonly inner: Inner')))
+  assert.deepEqual(nested, ['unread_answer Answer.inner'])
+})
+
+test('check-unwired: --prod-only and the default mode (real process) exit 1 on an unread answer field', t => {
+  const root = tree(t, {
+    'src/server/ask.ts': `
+export interface Answer { readonly status: number; readonly lost: number }
+export interface Port { readonly ask: () => Promise<Answer> }
+const port: Port = { ask: async () => ({ status: 200, lost: 1 }) }
+export const status = async () => (await port.ask()).status
+`,
+  })
+  const script = resolve(import.meta.dirname, '../scripts/check-unwired.ts')
+  for (const mode of [[], ['--prod-only']]) {
+    const args = [script, '--root', root, ...mode]
+    const res = spawnSync(process.execPath, args, { encoding: 'utf8' })
+    assert.equal(res.status, 1, res.stdout + res.stderr)
+    assert.match(res.stderr, /\[unread-answer-field\]: Answer\.lost .* is written at/)
+    assert.doesNotMatch(res.stderr, /-live-part\]/)
+  }
+})
+
 test('check-unwired: --prod-only and the default mode (real process) exit 1 on a live part with a half missing', t => {
   const root = tree(t, {
     'src/server/session.ts':

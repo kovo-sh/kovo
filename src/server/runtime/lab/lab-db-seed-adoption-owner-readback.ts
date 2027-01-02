@@ -22,7 +22,7 @@ export interface OwnerReadbackRequest {
 export type OwnerReadbackVerdict =
   | { readonly kind: 'shown' }
   | { readonly kind: 'not_shown' }
-  | { readonly kind: 'denied'; readonly status: number }
+  | { readonly kind: 'denied' }
   | { readonly kind: 'unverifiable' }
 
 /** The operator's owner-readback declaration: none, or a host reader of one candidate row. */

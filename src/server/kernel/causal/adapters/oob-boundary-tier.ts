@@ -30,7 +30,9 @@
  * `oob-custody-trigger.ts` ones the legacy `oob-custody` oracle reads.
  */
 import { custodyWitness } from '../../support/custody-token.ts'
+import { isHttp2xx } from '../../fact-graph/predicates.ts'
 import { sameTargetExceptValue, type SealedRequestPlanes } from '../../support/evidence-binding.ts'
+import { renewedWithin } from '../../support/evidence-binding-types.ts'
 import { planesWitnessAbsence } from '../../support/plane-decode.ts'
 import {
   type ClockArm,
@@ -714,11 +716,14 @@ function credentialFree(a: CustodyArm): boolean {
  * host (`https://<token>.invalid`, RFC 6761; `namesInert`), is served when the target tried that upstream fetch and
  * answered its failure in a COMPLETE sealed response envelope: a wire `error` (5xx), a wire validation `refused`
  * (400 / 422), or a sealed 2xx whose decoded payload is empty (the relay the failed fetch left blank). Never an auth or
- * route rejection (401 / 403 / 404 / 405), an envelope-decoded denial, a partial `ok`, an unanswered, cut or
- * body-absent answer, nor any arm whose carrier names a routable URL.
+ * route rejection (401 / 403 / 404 / 405), a partial `ok`, an unanswered, cut or body-absent answer, nor any arm whose
+ * carrier names a routable URL. Never a refusal or error decoded from a 2xx envelope either: a rate limiter, a state
+ * conflict, an interstitial page or a partial write answers there too, before or without the fetch, and repeating the
+ * probe but for its URL (`_probe`) does not tell them apart.
  */
 export function inertControlFetchFailed(
   p: FactEvidenceProjection,
+  _probe: CustodyArm,
   trigger: CustodyArm,
   namesInert: boolean,
 ): boolean {
@@ -736,18 +741,41 @@ const TWIN_SHAPE = all(
     'control_twin_shape_unbound',
   ),
 )
-/** Both arms credential-free: no principal exists to bind, so the twin repeats origin and operation only. */
-const CREDENTIAL_FREE_TWIN_SHAPE = all(
+/** The principal is settled off the sealed custody (`oobTwinShape`), so the twin repeats origin and operation only. */
+const PRINCIPAL_SETTLED_TWIN_SHAPE = all(
   need(
     { kind: 'same', a: 'probe', b: 'ctrl', axis: ['origin', 'operation'] },
     'control_twin_shape_unbound',
   ),
 )
 
+/** Every wire atom is one the broker bound to the arm's own persona: a vault value or its proven companion renewal. */
+function personaAtomsOnly(a: CustodyArm): boolean {
+  const c = a.fact.wireAuthCustody
+  if (c === null || c.livenessAblatedAtomHmac !== null || c.hostPersonaBinding.kind !== 'persona')
+    return false
+  const b = c.hostPersonaBinding
+  const own = new Set<string>([...b.atomHmacs, ...(b.companionRenewal?.atomHmacs ?? [])])
+  return c.wireCredentialAtoms.length > 0 && c.wireCredentialAtoms.every(x => own.has(x.valueHmac))
+}
+
+/**
+ * One persona's two arms whose cookies differ only because the control's own served answer renewed them: both arms carry
+ * nothing but that persona's atoms, and every cookie the probe moved is the sole one the control's sealed `Set-Cookie`
+ * minted for it (`renewedWithin`). The caller holds the control strictly before the probe (`TWIN_FIRST`).
+ */
+const renewedPersonaTwin = (probe: CustodyArm, ctrl: CustodyArm): boolean =>
+  personaAtomsOnly(probe) &&
+  personaAtomsOnly(ctrl) &&
+  renewedWithin(ctrl.fact, probe.fact, isHttp2xx(ctrl.fact.status) ? 'renewed' : 'none')
+
 /**
  * The OOB control twin's shape obligation: a zero-credential probe paired with a zero-credential control twin binds
- * origin and operation (two anonymous sends share no credential atom to contrast); any credentialed side keeps the
- * sealed `principal` axis, so a credentialed probe beside an anonymous or mismatched control fails closed.
+ * origin and operation (two anonymous sends share no credential atom to contrast), and so does one persona's pair whose
+ * session the control's own answer renewed (`renewedPersonaTwin`); any other pair keeps the sealed `principal` axis, so
+ * a credentialed probe beside an anonymous or mismatched control fails closed.
  */
 export const oobTwinShape = (probe: CustodyArm, ctrl: CustodyArm): ObligationNode =>
-  credentialFree(probe) && credentialFree(ctrl) ? CREDENTIAL_FREE_TWIN_SHAPE : TWIN_SHAPE
+  (credentialFree(probe) && credentialFree(ctrl)) || renewedPersonaTwin(probe, ctrl)
+    ? PRINCIPAL_SETTLED_TWIN_SHAPE
+    : TWIN_SHAPE

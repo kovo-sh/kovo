@@ -2,22 +2,19 @@
  * `auth_state_machine` custody builder (`layer: verify`, synchronous, zero sends): the round's multi-step state-machine
  * arms -> the untouched kernel, through `judgeKernelWithKis`. The registry's `identity_binding` mode (route
  * alias `identity_binding`) settles first, explicitly, through its own projector. A legacy
- * single-hop `control` + `probe` round ({@link isMultiStepAuthRound}) reaches this builder only when it sent a host canary,
+ * single-hop `control` + `probe` round (`isMultiStepAuthRound`) reaches this builder only when it sent a host canary,
  * and settles as the `auth_bypass` round it is, over that canary (`projector/auth-bypass-settlement.ts`); the preparation
  * (`preparations/auth-state-machine.ts`) sends its host arms and hands every other one to the terminal settlement. Arms are read by role tag with the
  * registry's role synonyms (`roleAliases`; a step bound to several exchanges is an `ambiguous_role_slot` gap); settlement
  * params are the round's effective args (`--args` overlaid with `kovo.bind({ params })`).
  */
 import { normalizePathTemplate } from '../../../../core/url/path-shape.ts'
-import { buildEvidenceFactGraph } from '../../../../kernel/fact-graph/builder.ts'
 import { evaluateAuthStateMachineOracle } from '../../../../kernel/index.ts'
-import type { AuthStateMachineInput } from '../../../../kernel/oracles/auth-state-machine.ts'
 import { assertNever } from '../../../../run-status.ts'
 import type {
   PreparedSettlementContext,
   ProjectorSettle,
   TranscriptRound,
-  ProjectorSettlementContext,
 } from '../../oracle-module-contract.ts'
 import type { ArmedAuthContract } from '../../prove-auth-contract-arms.ts'
 import { effectiveProveArgs } from '../../prove-explicit-bindings.ts'
@@ -25,7 +22,7 @@ import {
   isIdentityBindingCall,
   settleIdentityBindingCall,
 } from '../../prove-identity-binding-settlement.ts'
-import { oracleModeContractsOf, roleArmOf, soleRoleArms } from '../../prove-oracle-routing.ts'
+import { oracleModeContractsOf, soleRoleArms } from '../../prove-oracle-routing.ts'
 import { readbackShapeRejectFactsOf } from '../../prove-readback-shape-diff.ts'
 import { withRejectFacts } from '../../prove-reject-facts-types.ts'
 import { roundRoleSlotGap } from '../../prove-role-arity.ts'
@@ -37,6 +34,13 @@ import {
 } from '../../prove-terminal-evidence.ts'
 import { settleAuthBypassRound } from '../auth-bypass-settlement.ts'
 import { judgeKernelWithKis } from '../kernel-kis-judge.ts'
+import { captureRecordedRound } from '../recorded-round-capture.ts'
+import {
+  authStateMachineCallOf,
+  authStateMachineInputOf,
+  authStateMachineResultOf,
+  type AuthStateMachineRound,
+} from '../../../replay/kis-recorded-call-capsules.ts'
 
 /** The round as recorded (`transcript`: its multi-step arms), or a single hop with its host causal arms sent. */
 export type AuthRoundEvidence =
@@ -56,26 +60,6 @@ export const settle: ProjectorSettle<AuthRoundEvidence> = ctx => {
     default:
       return assertNever(prepared, 'AuthRoundEvidence')
   }
-}
-
-/**
- * Whether the round carries multi-step state-machine signals (`baseline` / `afterRead` tags, the `state_transition` /
- * `denied_transition_readback` mode, or `flawedParameter`) or names the `identity_binding` mode; any other round is a
- * legacy single-hop `control` + `probe` auth-contract script.
- */
-export function isMultiStepAuthRound(
-  ctx: Pick<ProjectorSettlementContext, 'state' | 'input'>,
-): boolean {
-  if (isIdentityBindingCall(ctx.input)) return true
-  const { mode } = ctx.input
-  if (mode === 'state_transition' || mode === 'denied_transition_readback') return true
-  const contracts = oracleModeContractsOf(ctx.input.oracle, mode)
-  const bound = (role: string) => roleArmOf(ctx.state.exchanges, contracts, role).kind !== 'none'
-  return (
-    typeof effectiveProveArgs(ctx.state.bindings)['flawedParameter'] === 'string' ||
-    bound('baseline') ||
-    bound('afterRead')
-  )
 }
 
 /** How a transition whose readback was itself a write shows what it gained. */
@@ -134,11 +118,9 @@ function settleStateMachine({
       'auth_state_machine',
     )
   }
-  const custody: AuthStateMachineInput = {
-    graph: buildEvidenceFactGraph({
-      exchanges: envelope.factExchanges,
-      mintedCanaries: envelope.mintedCanaries,
-    }),
+  const round: AuthStateMachineRound = {
+    exchanges: envelope.factExchanges,
+    mintedCanaries: envelope.mintedCanaries,
     claim: {
       attackerPrincipal: baseline.actorPersona,
       baselineExchangeId: baseline.exchangeId,
@@ -151,9 +133,17 @@ function settleStateMachine({
   const resolvedPath = normalizePathTemplate(transition.path)
   const { verdict } = judgeKernelWithKis(core, {
     family: 'auth_state_machine',
-    evaluate: () => evaluateAuthStateMachineOracle(custody),
+    evaluate: () => evaluateAuthStateMachineOracle(authStateMachineInputOf(round)),
     veto: () => null,
-    capture: () => ({ kind: 'direct', probeIds: [transition.exchangeId] }),
+    capture: judged =>
+      captureRecordedRound(core, state, {
+        oracle: input.oracle,
+        input,
+        probeId: transition.exchangeId,
+        stands: judged.kind === 'standing',
+        call: () => authStateMachineCallOf(round),
+        result: authStateMachineResultOf(judged.verdict),
+      }),
   })
   if (!verdict.confirmed) {
     const code = machineCode('auth_state_machine_rejected', verdict.rejectedBy)

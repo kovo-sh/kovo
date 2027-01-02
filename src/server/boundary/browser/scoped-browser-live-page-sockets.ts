@@ -4,32 +4,30 @@
  * binary one as the bytes it is, which nobody here decodes. Only the exact secrets the host holds are cut out of the text: a
  * guess by key name could hide the very nonce the round looks for.
  *
- * An editor may send a nonce a few characters at a time while the script still types it, so no single frame shows it. The
- * page's client frames are therefore read as one text from the first one on ({@link SpelledNonces}), also while the script
- * has handed over only the start of the nonce and the round is told nothing yet.
+ * An editor may send a nonce a few characters at a time while the script still types it. No nonce is whole by then, so the
+ * round is told nothing yet: the size of those frames is kept and told with the first frame after it
+ * ({@link LiveExposedSocketFrame.sentWhileTyped}).
  */
 import { type NamedSecret, redactExactValues } from '../../redact.ts'
-import { spelledLength } from './scoped-browser-live-attest.ts'
+import { type SentMessages, sentAfter, sentMessage } from './page-sent-messages.ts'
+import type { LiveExecAttestation, NonceHandOver } from './scoped-browser-live-attest.ts'
 import type { LiveExposedSocketFrame, LiveRoundTap } from './scoped-browser-live-page-types.ts'
 import { type BrowserWsFrameTap, httpEquivalentOf } from './scoped-browser-ws-tap.ts'
 
-/** How far the page's client frames, read in order as one text, spell each nonce, other characters in between allowed. */
-class SpelledNonces {
-  readonly #reached = new Map<string, number>()
+/** The page's client frames by how much the script had typed when each was sent. */
+class SentByTypedLength {
+  readonly #sent = new Map<number, SentMessages>()
 
-  /**
-   * Read one frame after every frame before it. A frame spells no character the script had not handed over yet
-   * (`handed`), so earlier traffic counts for nothing; a binary one (`null`) may have held all that was.
-   */
-  read(handed: ReadonlyMap<string, number>, text: string | null): void {
-    for (const [nonce, length] of handed) {
-      const from = this.#reached.get(nonce) ?? 0
-      this.#reached.set(nonce, text === null ? length : spelledLength(nonce, text, from, length))
-    }
+  add(typedLength: number, message: SentMessages): void {
+    this.#sent.set(typedLength, sentAfter(this.#sent.get(typedLength), message))
   }
 
-  whole(nonce: string): boolean {
-    return this.#reached.get(nonce) === nonce.length
+  /** What was sent once the script had typed a part of the nonce, but not all of it (`undefined`: nothing). */
+  during({ from, to }: NonceHandOver): SentMessages | undefined {
+    let sent: SentMessages | undefined
+    for (const [typedLength, messages] of this.#sent)
+      if (typedLength > from && typedLength < to) sent = sentAfter(sent, messages)
+    return sent
   }
 }
 
@@ -37,18 +35,16 @@ class SpelledNonces {
 export function liveRoundSocketTap(lease: {
   readonly round: LiveRoundTap | null
   readonly ledger: BrowserWsFrameTap
-  /** The nonces the script handed the lease so far. */
-  readonly exposedNonces: () => readonly string[]
-  /** Every minted nonce with how many of its first characters the script may have handed the lease so far. */
-  readonly handedLengths: () => ReadonlyMap<string, number>
+  /** What the script typed into the lease and handed it so far. */
+  readonly witness: Pick<LiveExecAttestation, 'typedLength' | 'exposedNonces' | 'handOverOf'>
   readonly secrets: () => readonly NamedSecret[]
   /** Runs in the async context that opened the lease (its `kovo.diff` phase). */
   readonly inOpener: (tell: () => void) => void
 }): BrowserWsFrameTap {
-  const { round, ledger } = lease
+  const { round, ledger, witness } = lease
   if (round === null) return ledger
   const urls = new Map<string, URL>()
-  const spelled = new SpelledNonces()
+  const sent = new SentByTypedLength()
   return {
     open: connection => {
       urls.set(connection.connectionId, httpEquivalentOf(new URL(connection.url)))
@@ -56,8 +52,9 @@ export function liveRoundSocketTap(lease: {
     },
     close: closed => ledger.close(closed),
     frame: (frame, text) => {
-      if (frame.direction === 'c2s') spelled.read(lease.handedLengths(), text)
-      const nonces = frame.direction === 'c2s' ? lease.exposedNonces() : []
+      const nonces = frame.direction === 'c2s' ? witness.exposedNonces() : []
+      if (frame.direction === 'c2s')
+        sent.add(witness.typedLength(), sentMessage(text, frame.byteLength))
       if (nonces.length > 0) {
         const body: LiveExposedSocketFrame['body'] =
           text === null
@@ -69,8 +66,14 @@ export function liveRoundSocketTap(lease: {
                 byteLength: frame.byteLength,
               }
         const url = urls.get(frame.connectionId) ?? null
-        const inPieces = nonces.filter(nonce => spelled.whole(nonce))
-        lease.inOpener(() => round.onExposedSocketFrame({ nonces, inPieces, url, body }))
+        const sentWhileTyped = new Map(
+          nonces.flatMap(nonce => {
+            const handOver = witness.handOverOf(nonce)
+            const messages = handOver && sent.during(handOver)
+            return messages === undefined ? [] : [[nonce, messages] as const]
+          }),
+        )
+        lease.inOpener(() => round.onExposedSocketFrame({ nonces, sentWhileTyped, url, body }))
       }
       ledger.frame(frame, text)
     },

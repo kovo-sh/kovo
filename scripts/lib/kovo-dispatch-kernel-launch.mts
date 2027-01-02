@@ -73,7 +73,7 @@ export function assertKernelLeaseFlags(
     else if (!leaseHoldsParity(lease))
       o.notice(
         `[kovo-dispatch] KERNEL_LEASE_NO_PARITY job=${job.stream} (no tests/parity/ path in the lease: new parity ` +
-          'pins would end in LEASE_WIDEN_HARD_FENCE; add them to the lease if the change needs any)',
+          'pins would cost a second session, LEASE_WIDEN_RETRY; add them to the lease if the change needs any)',
       )
   }
   if (!unflagged.length) return

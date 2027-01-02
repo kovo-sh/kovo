@@ -99,7 +99,7 @@ export function inspectingWhole(
 /** What a freeze's host sees of a scripted container: one process of uid 1000, listening nowhere. */
 export const SCRIPTED_HOST: ContainerHost = {
   resolveCgroup: async (_docker, container) => ({
-    ...{ kind: 'resolved', container, cgroupPath: `/docker/${container}`, initPid: 1 },
+    ...{ kind: 'resolved', cgroupPath: `/docker/${container}`, initPid: 1 },
     cgroupId: '1' as Extract<LabCgroupResolution, { kind: 'resolved' }>['cgroupId'],
   }),
   processes: async () => ({ users: [{ uid: 1000, gid: 1000 }], listening: [] }),

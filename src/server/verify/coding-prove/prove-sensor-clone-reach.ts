@@ -8,6 +8,7 @@
  */
 import type { ForkNeed } from '../../core/ports/fork-entropy.ts'
 import type { LabPhysicalSensorKind } from '../../core/ports/kernel-host-ports.ts'
+import { assertNever } from '../../../shared/run-status.ts'
 import type { RoundState } from './prove-round-state.ts'
 
 /** A sensor a round's witness may come from. */
@@ -35,21 +36,62 @@ function sensorCloneReachOf(sensor: RoundSensor): SensorCloneReach {
   }
 }
 
-/** Whether `sensor` observes a template clone; an undeclared one never does. */
-export const sensorReachesClone = (sensor: string): boolean =>
-  sensorCloneReachOf(sensor as RoundSensor) === 'reaches_clone'
+/** Whether `sensor` observes a template clone. */
+export const sensorReachesClone = (sensor: RoundSensor): boolean =>
+  sensorCloneReachOf(sensor) === 'reaches_clone'
 
-type RoundMintKind = NonNullable<ReturnType<RoundState['mints']['get']>>['kind']
+export type RoundMintKind = NonNullable<ReturnType<RoundState['mints']['get']>>['kind']
 
-/** The sensor that witnesses a mint (`null`: the target's own answer does). */
-function mintSensorOf(kind: RoundMintKind): RoundSensor | null {
+/** What can see a mint. */
+export type MintWitness =
+  /** A sensor of the host. */
+  | { readonly by: 'sensor'; readonly sensor: RoundSensor }
+  /** A callback to the host. {@link forkNeedOf} counts these by `oobMints`. */
+  | { readonly by: 'callback' }
+  /** What the target answers, now or to a later request. */
+  | { readonly by: 'answer' }
+
+/** What can see a mint of `kind`. Every kind is named, so a new one does not compile until it is decided. */
+export function mintWitnessOf(kind: RoundMintKind): MintWitness {
   switch (kind) {
     case 'fsSentinel':
-      return 'fs_sentinel'
+    // A listing of the file mint's drop dir: `latestFsSentinel` refuses one without that mint, which already needs the host.
+    case 'fsSnapshot':
+      return { by: 'sensor', sensor: 'fs_sentinel' }
     case 'blindExecChallenge':
-      return 'host_exec_observer'
+      return { by: 'sensor', sensor: 'host_exec_observer' }
+    case 'oobCanary':
+      return { by: 'callback' }
+    // Also read in a mail or webhook: `relyOn` (`prove-chain-plane-capture.ts`) raises the need when a script does so.
+    case 'mutationCanary':
+    case 'victimCanary':
+    // Also read in the database log: a clone brings its own, and the live one is routed before this is asked.
+    case 'booleanPair':
+    case 'booleanOperands':
+    case 'booleanBase':
+    case 'booleanTrue':
+    case 'booleanFalse':
+    case 'booleanOperandA':
+    case 'booleanOperandEqual':
+    case 'booleanOperandUnequal':
+    // The host's own browser runs it, on a page the target served.
+    case 'browserExecNonce':
+    // The host times the answer.
+    case 'timingDose':
+    case 'mathChallenge':
+    case 'mathBenign':
+    case 'mathTwin':
+    case 'corsCanaryOrigin':
+    case 'redirectCanary':
+    case 'archiveEntryCanary':
+    case 'passwordCanary':
+    case 'membershipDecoy':
+    case 'stepUpFactor':
+    case 'webhookKey':
+    case 'webauthnKeypair':
+      return { by: 'answer' }
     default:
-      return null
+      return assertNever(kind, 'RoundMintKind')
   }
 }
 
@@ -72,9 +114,19 @@ export function forkNeedOf({ round, mints, oobMints, fork }: ForkNeedRound): For
 }
 
 function mintsNeedHost(mints: RoundState['mints']): boolean {
-  for (const { kind } of mints.values()) {
-    const sensor = mintSensorOf(kind)
-    if (sensor !== null && !sensorReachesClone(sensor)) return true
-  }
+  for (const { kind } of mints.values()) if (witnessNeedsHost(mintWitnessOf(kind))) return true
   return false
+}
+
+function witnessNeedsHost(witness: MintWitness): boolean {
+  switch (witness.by) {
+    case 'sensor':
+      return !sensorReachesClone(witness.sensor)
+    // `oobMints` decides: a canary no broker backs is in `mints` alone, and nothing calls back for it.
+    case 'callback':
+    case 'answer':
+      return false
+    default:
+      return assertNever(witness, 'MintWitness')
+  }
 }

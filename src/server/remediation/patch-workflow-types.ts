@@ -97,7 +97,6 @@ export interface PatchApplicabilityResult {
   repoExec?: RepoExecResult
 }
 export interface PatchAuthorOutput {
-  repo: string
   coverageInventory: CoverageInventoryEntry[]
   fixBefore: string
   fixAfter: string

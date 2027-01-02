@@ -15,8 +15,9 @@ import { isRec, isStr, isStrList } from './kis-capsule-arms.ts'
 import { distinctRedactionsUnder } from './kis-distinct-redactions.ts'
 import type { KisScenarioCapsule, KisScenarioSnapshotV1 } from './kis-extended-capsules.ts'
 import { fieldScopeDistinctRedactions } from './kis-field-scope-capsule.ts'
+import { isRecordedCall, recordedCallDistinctRedactions } from './kis-recorded-call-capsules.ts'
 import type { KisTextWork } from './kis-text-work.ts'
-import type { KisKernelResult, KisPersona } from './kernel-input-snapshot.ts'
+import type { KisCanary, KisKernelResult, KisPersona } from './kernel-input-snapshot.ts'
 
 const kernelResultOf = (v: SelfRoleGrantVerdict): KisKernelResult => ({
   confirmed: v.confirmed,
@@ -198,12 +199,19 @@ function selfGrantDistinctRedactions(
 
 /** `s` with its family's texts kept comparable under redaction; a capsule of any other family is returned as it is. */
 export function withDistinctRedactions<
-  S extends { readonly scenario?: KisScenarioCapsule | undefined },
+  S extends {
+    readonly scenario?: KisScenarioCapsule | undefined
+    readonly canaries?: readonly KisCanary[]
+  },
 >(s: S, texts: KisTextWork): S {
   const { scenario } = s
   if (scenario?.family === 'field_scope_rls') {
     const input = fieldScopeDistinctRedactions(scenario.input, texts)
     return { ...s, scenario: { family: scenario.family, input } }
+  }
+  if (scenario !== undefined && isRecordedCall(scenario)) {
+    const values = (s.canaries ?? []).map(c => c.value)
+    return { ...s, scenario: recordedCallDistinctRedactions(scenario, values, texts) }
   }
   if (scenario?.family === 'self_role_grant') {
     const input = selfGrantDistinctRedactions(scenario.input, texts)

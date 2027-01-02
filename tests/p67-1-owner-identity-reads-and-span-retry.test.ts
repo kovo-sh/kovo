@@ -172,7 +172,8 @@ describe('1. identity reads of the persona a reference of the probed record name
       ['the actor owns it', 2, EVERYONE, ownedBy({ user: { id: 2 } })],
       ['one answer for everyone', 0, [ACTOR, OWNER].map(who => ({ ...me(OWNER), who }))],
       ['two personas state the id', 2, [me(OWNER), me(ACTOR), me(PEER, { id: 1 })]],
-      ['a listing', 0, [{ ...me(OWNER), body: [me(OWNER).body] }]],
+      ['a listing of its own records', 1, [{ ...me(OWNER), body: [me(OWNER).body] }]],
+      ['a directory', 0, [{ ...me(OWNER), body: [me(OWNER).body, me(PEER).body] }]],
     ]
     for (const [name, others, hits, probe] of cases) {
       // The peer reads another route where two personas state one id, so neither record is a shared answer.

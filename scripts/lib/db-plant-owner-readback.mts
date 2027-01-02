@@ -42,7 +42,7 @@ export function ownerReadbackPortOf(
       try {
         const res = await fetch(url, { headers: frame.headers, redirect: 'manual', signal })
         const body = await res.text()
-        if (res.status < 200 || res.status > 299) return { kind: 'denied', status: res.status }
+        if (res.status < 200 || res.status > 299) return { kind: 'denied' }
         return body.includes(req.plaintext) ? { kind: 'shown' } : { kind: 'not_shown' }
       } catch {
         signal.throwIfAborted()

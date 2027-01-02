@@ -317,12 +317,21 @@ describe('actor identity reads', () => {
     assert.equal(shownOf([hit(ACTOR, '/me', 200)]).doc.actorIdentity.length, 0)
   })
 
-  test('CLEAN: a shared answer, a listing, an object read and a refusal are no identity', () => {
+  test('TP: a top-level role listing answered differently per persona reaches the case file', () => {
+    const roles = (who: string) =>
+      hit(who, '/me', 200, { body: [{ id: 3, scope: `${who}-scope` }] })
+    const { doc, text } = shownOf([roles(ACTOR), roles(OWNER)])
+    assert.equal(doc.actorIdentity.length, 1)
+    assert.match(JSON.stringify(doc.actorIdentity[0]!.response), new RegExp(`${ACTOR}-scope`))
+    assert.ok(text.includes(`${ACTOR}-scope`))
+  })
+
+  test('CLEAN: a shared answer, a shared listing, an object read and a refusal are no identity', () => {
     const both = (path: string, bodyOf: (who: string) => unknown, status = 200): readonly Hit[] =>
       [ACTOR, OWNER].map(who => hit(who, path, status, { body: bodyOf(who) }))
     for (const [name, hits] of [
       ['shared', both('/me', () => ({ login: ACTOR }))],
-      ['listing', both('/me', who => [{ login: who }])],
+      ['shared listing', both('/me', () => [{ login: ACTOR }, { login: OWNER }])],
       ['shared markup', both('/me', () => `<p>${ACTOR}</p>`)],
       ['object', both('/owners/41', who => ({ login: who }))],
       ['query', both('/me?user=1', who => ({ login: who }))],

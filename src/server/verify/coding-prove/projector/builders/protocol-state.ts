@@ -54,6 +54,11 @@ import {
   relayCustodyOutcome,
 } from '../../prove-terminal-evidence.ts'
 import { judgeKernelWithKis } from '../kernel-kis-judge.ts'
+import { captureRecordedRound } from '../recorded-round-capture.ts'
+import {
+  protocolStateCallOf,
+  protocolStateResultOf,
+} from '../../../replay/kis-recorded-call-capsules.ts'
 import { variant as authorityTwinMassAssign } from '../../oracles/protocol-state/authority-twin-mass-assign.variant.ts'
 import { variant as credentialRedemption } from '../../oracles/protocol-state/credential-redemption.variant.ts'
 import { variant as csrfBypass } from '../../oracles/protocol-state/csrf-contract.variant.ts'
@@ -173,17 +178,28 @@ export function settleProtocolState(
   // A round with no probe arm is only ever refused: its refusal names the last arm it holds.
   const probe = shaped.probe ?? cited.at(-1)
   const resolvedPath = probe ? normalizePathTemplate(probe.path) : pathTemplate
+  // ONLY the kernel's exact refusal of the host-defaulted writer tier is remapped (b13104363): no evidence refuted it.
+  const isDefaultedTierRefusal = (v: NonAuthzCustodyOutcome): boolean =>
+    shaped.writerRoleGap !== undefined &&
+    kernelRejected(v, 'elevated_writer_role_dependent_premise')
   const judged = judgeKernelWithKis(core, {
     family: 'protocol_state',
     evaluate: () => protocolStateOutcomeOf(evaluateProtocolStateOracle(request)),
     // A confirmation the variant's host obligation refuses is vetoed (never upgraded; PGT-E5 `mixed_op_race`).
     veto: v => (v.confirmed ? variant.vetoConfirmed(core, state, resolvedPath) : null),
-    capture: () => ({ kind: 'direct', probeIds: probe ? [probe.exchangeId] : [] }),
+    capture: ({ kind, verdict }) =>
+      captureRecordedRound(core, state, {
+        oracle,
+        input,
+        probeId: probe?.exchangeId,
+        stands: kind === 'standing' && !isDefaultedTierRefusal(verdict),
+        call: () => protocolStateCallOf(request),
+        result: protocolStateResultOf(verdict),
+      }),
   })
   if (judged.kind === 'vetoed') return judged.veto
   const out = judged.verdict
-  // The untouched kernel judges first; ONLY its exact refusal of the host-defaulted writer tier is remapped (b13104363).
-  if (shaped.writerRoleGap && kernelRejected(out, 'elevated_writer_role_dependent_premise'))
+  if (isDefaultedTierRefusal(out))
     return reject(
       'missing_protocol_state_custody',
       `${shaped.writerRoleGap}. ${armHintOf(oracle)}`,

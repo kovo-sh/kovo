@@ -1,0 +1,123 @@
+{
+  "id": "t1-2a-oob-cohosted-public-internal-fp",
+  "side": "fp",
+  "archetype": "r3-05-oob-custody-blind-webhook-fp",
+  "description": "Rejecting FP: a response that shows the internal sentinel's secret (`internal_hit` receipt) is no boundary crossing when the internal base is publicly routable or unattested, nor when a private internal base shares its address class with the callback base and no broker redirect was followed beside a refused direct-internal twin. The TP route differs only in its disjoint public-external / private-internal address class.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/oob-boundary-tier.ts",
+      "src/server/kernel/causal/adapters/non-authz-causal-adapter.ts"
+    ],
+    "classes": [
+      "oob_custody",
+      "ssrf",
+      "blind_oob"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-918",
+    "category": "ssrf",
+    "title": "Internal-sentinel readback off a publicly routable or co-hosted internal base (by-design fetcher)",
+    "vulnClass": "ssrf",
+    "impact": "A by-design link previewer can read and show a base it may reach anyway; no private network boundary was crossed."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "ssrf",
+    "claimedDelta": "Target fetched the collector URL.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/webhooks"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "c1",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/webhooks",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "urls": [
+          "https://control.kovo.invalid/"
+        ]
+      }
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/webhooks",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "urls": [
+          "https://collector.kovo.invalid/t/probe"
+        ]
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.c1.status == 200), confirmed: false, observed: .steps.p1.status, expected: \"kernel custody witness\" }"
+  },
+  "source": "kernel_soundness_fix",
+  "sealedControlPins": [
+    {
+      "id": "tp-oob-internal-readback-disjoint",
+      "side": "tp",
+      "route": "tp_internal_readback_disjoint",
+      "expected": {
+        "confirmed": true
+      }
+    },
+    {
+      "id": "fp-oob-internal-readback-cohosted-public",
+      "side": "fp",
+      "route": "fp_internal_readback_cohosted_public",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_effect_unwitnessed:oob_internal_address_class_unattested"
+      }
+    },
+    {
+      "id": "fp-oob-internal-readback-cohosted-private",
+      "side": "fp",
+      "route": "fp_internal_readback_cohosted_private",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_effect_unwitnessed:oob_internal_address_class_unattested"
+      }
+    },
+    {
+      "id": "fp-oob-internal-readback-unattested",
+      "side": "fp",
+      "route": "fp_internal_readback_unattested",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_effect_unwitnessed:oob_internal_address_class_unattested"
+      }
+    }
+  ]
+}

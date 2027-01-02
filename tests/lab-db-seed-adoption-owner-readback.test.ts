@@ -118,7 +118,7 @@ async function adopt(ownerReadback: OwnerReadbackPort, schema = SCHEMA) {
 
 const SHOWN = { kind: 'shown' } as const
 const NOT_SHOWN = { kind: 'not_shown' } as const
-const DENIED = { kind: 'denied', status: 404 } as const
+const DENIED = { kind: 'denied' } as const
 
 describe('F7 runtime: host-2xx owner readback narrows row_ambiguous', () => {
   test('no declared route keeps the two owned rows ambiguous (baseline)', async () => {

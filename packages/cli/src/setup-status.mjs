@@ -35,7 +35,7 @@ import { olderFiles } from './lab-standing.mjs'
 import { labsStandingStill } from './lab-standstill.mjs'
 import { labsOffWarnings, stopsToAsk } from './lab-without-record.mjs'
 import { serverStatus, unfinishedUpdate } from './server-pin.mjs'
-import { unfinishedStart } from './stack-back.mjs'
+import { unfinishedStart, versionBefore } from './stack-back.mjs'
 import { setupDeps } from './setup-deps.mjs'
 import { onlyLooking, whyNotStarted } from './stack-engine.mjs'
 import { KEY_LOST, keyStanding, lostKeyWarnings, openKeyState } from './setup-kept-key.mjs'
@@ -251,7 +251,7 @@ export async function answerStatus(caller, flags, overrides, plainEmit) {
           live: vm === null ? { kind: 'down' } : { kind: 'down', vm },
           next: { kind: 'run', step: 'start', command },
         },
-        [remediation('Start Kovo again and continue setup', command)],
+        [remediation('Start Kovo again and continue setup', command), ...(off ? [] : versionBefore(home)?.fixes ?? [])],
       )
     }
     labSays = [...labSays, ...(unreadRestoreWarnings(home, state) ?? [])]

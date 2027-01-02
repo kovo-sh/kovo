@@ -40,6 +40,7 @@ import {
 } from '../../../src/server/runtime/lab/lab-fs-sentinel-handoff.ts'
 import { LAB_HOST_PROCESS_ORIGIN_ENV } from '../../../src/server/runtime/lab/lab-host-process-target.ts'
 import { originPublishers } from '../../../src/server/runtime/lab/target-log-reader.ts'
+import { cellName, SCAN_OUT_DIR } from '../arena-pair-eligibility.mts'
 import { type ModelCustody, operatorModelCustody, seedScanStore } from '../eval-model-custody.mts'
 import {
   type ChildExit,
@@ -529,8 +530,7 @@ export const cellDirOf = (
   caseId: string,
   variant: GauntletVariant,
   topology: GauntletTopology,
-): string =>
-  join(runDir, 'cells', `${caseId}-${variant}${topology === 'solo' ? '' : `-${topology}`}`)
+): string => join(runDir, 'cells', cellName(caseId, variant, topology))
 
 /** The total agents a topology pins the scan to; `null` leaves the width to production. */
 function pinnedWorkers(topology: ScanTopology): number | null {
@@ -547,7 +547,7 @@ function pinnedWorkers(topology: ScanTopology): number | null {
 }
 
 /** The store the scan really writes: `<--output-dir>/data`, never the cell's `home-store` (it stays empty). */
-export const scanStoreDir = (cellDir: string): string => join(cellDir, 'out', 'data')
+export const scanStoreDir = (cellDir: string): string => join(cellDir, SCAN_OUT_DIR, 'data')
 
 async function runLiveCell(
   gc: GauntletCase,
@@ -562,7 +562,7 @@ async function runLiveCell(
   if (INTERRUPT.requested)
     return { repo: null, outcome: inconclusive('crash', `${label}: interrupted before spawn`) }
   const cellDir = cellDirOf(runDir, gc.id, variant, topology.kind)
-  const outDir = join(cellDir, 'out')
+  const outDir = join(cellDir, SCAN_OUT_DIR)
   mkdirSync(outDir, { recursive: true, mode: 0o700 })
   // The scan's home store stays empty: if attaching the seeded store failed, the operator mirror finds no profile
   // there (typed V9_MODEL_REQUIRED) instead of copying operator keys into the run.

@@ -44,7 +44,9 @@ import {
   testCredentialFingerprint,
 } from './helpers/prove-host-test-ports.ts'
 import { recordingWsSend } from './helpers/recording-ws-send.ts'
+import { rootCaller } from './helpers/route-hops.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
+import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -263,6 +265,57 @@ describe('an interactive kovo.ws conversation', () => {
   })
 })
 
+// No recording double here: the handler reaches the real broker only if both egress hops forward it (`wsHostHooksOf`).
+describe('an interactive kovo.ws conversation through the production live egress', () => {
+  async function openCell(t: TestContext) {
+    const app = await startChallengeApp(t)
+    const rt = await createSeamScanRuntime({ targetHosting: 'host_process', target: app.origin })
+    t.after(() => rt.dispose())
+    const sentTypes = () => app.seen.map(frame => (JSON.parse(frame) as { type: string }).type)
+    return { app, rt, sentTypes }
+  }
+
+  test('a script on the run kernel answers the challenge', async t => {
+    const { rt, sentTypes } = await openCell(t)
+    const out = await rt.kernel.runExploreScript({
+      script: `
+        const out = await kovo.ws('anon', ${JSON.stringify(hello)}, async ({ data }) => {
+          const m = JSON.parse(data)
+          return m.type === 'challenge' ? { type: 'join', token: m.token } : undefined
+        })
+        return out.frames.map(f => f.direction + ':' + JSON.parse(f.data).type)`,
+      ...{ roundId: 'w1:e1', caller: rootCaller() },
+    })
+    assert.deepEqual(sentTypes(), ['hello', 'join'], JSON.stringify(out))
+    assert.match(JSON.stringify(out), /sent:hello.+received:challenge.+sent:join.+received:joined/)
+  })
+
+  test('the conversation is recorded as settled', async t => {
+    const { app, rt, sentTypes } = await openCell(t)
+    const transport = rt.cell.seam.v9WebSocketTransport
+    assert.ok(transport)
+    const { core, state } = openRound({
+      ...realSocketPorts(t, app.origin).opts,
+      runId: rt.cell.run.id,
+      sendWebsocket: {
+        kind: 'bound',
+        send: (persona, req, _quiesce, ...rest) =>
+          transport(persona, req, { kind: 'hop_lease' }, ...rest),
+      },
+    })
+    const join = async (m: Received) => {
+      const token = tokenOf(m)
+      return token === undefined ? undefined : { type: 'join', token }
+    }
+    await runProveWebsocket(core, ['anon', hello, new WsMessageHandler(join)], state)
+    assert.deepEqual(
+      state.exchanges.map(e => hostHopOf(e)?.acceptance?.kind),
+      ['ws_conversation'],
+    )
+    assert.deepEqual(sentTypes(), ['hello', 'join'])
+  })
+})
+
 describe('the custody of a live page socket frame', () => {
   const ORIGIN = 'http://127.0.0.1:9'
   const none = { headers: asRawCallerHeaders({}), body: { kind: 'none' } } as const
@@ -296,7 +349,7 @@ describe('the custody of a live page socket frame', () => {
     return {
       nonce,
       send: (body: LiveExposedSocketFrame['body'], at: URL | null = socketUrl) =>
-        tap.onExposedSocketFrame({ nonces: [nonce], inPieces: [], url: at, body }),
+        tap.onExposedSocketFrame({ nonces: [nonce], sentWhileTyped: new Map(), url: at, body }),
       custody: () =>
         counters.flatMap(c => c.split('coding_prove.live_round.page_ws_frame.')[1] ?? []),
       breaches: () => state.nonceEgress.breaches.map(b => b.reason),
@@ -342,6 +395,19 @@ describe('the custody of a live page socket frame', () => {
       assert.deepEqual(page.breaches(), ['unrecorded_nonce_release'])
       assert.deepEqual(page.frames(), [])
     })
+
+  test('a repeated heartbeat says no more than one; different frames add up until they could hold the nonce', () => {
+    const page = pageRound(true)
+    for (let i = 0; i < 40; i += 1) page.send(text('{"event":"heartbeat"}'))
+    assert.deepEqual(page.breaches(), [])
+    page.send(text('ok'))
+    assert.deepEqual(page.breaches(), ['recorded_frame_carried_nonce'])
+    const short = pageRound(true)
+    for (const t of ['12345678', 'abcdefgh', '1234567']) short.send(text(t))
+    assert.deepEqual(short.breaches(), [], '23 bytes cannot hold 24 random ones')
+    short.send(text('8'))
+    assert.deepEqual(short.breaches(), ['recorded_frame_carried_nonce'])
+  })
 
   test('a recorded frame that carries the nonce is still a breach', () => {
     const page = pageRound(true)

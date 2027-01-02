@@ -101,7 +101,7 @@ async function harness(t: TestContext) {
     })
   /** A later close that admits only `kept`: every other open lead is refuted and deleted. */
   const retractAllBut = (...kept: string[]) =>
-    storage.reconcileRunLeads(runId, kept.map(inputOf)).retracted
+    storage.reconcileRunLeads(runId, kept.map(inputOf), () => false).retracted
   const supersede = (path: string, findingId: string) =>
     storage.supersedeVerificationLeadByOperation(
       runId,
@@ -215,7 +215,7 @@ test('Tier 3: a row an older build reviewed from an unproved explore lead still 
     storedFindingIdOf({ id: 'finding-1' }),
     () => true,
   )
-  assert.equal(storage.reconcileRunLeads(runId, [inputOf('/kept')]).retracted, 1)
+  assert.equal(storage.reconcileRunLeads(runId, [inputOf('/kept')], () => false).retracted, 1)
   assert.deepEqual(surfaces(), { tier2: [], tier3: ['/kept'], internal: 0 })
 })
 

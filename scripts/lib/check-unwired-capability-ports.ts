@@ -1,9 +1,13 @@
 /**
  * Live parts with one half missing (`scripts/check-unwired.ts`). A live part is a field of a type declared in
  * `src/server/**` (outside the kernel) that holds a function, or an object of ours with functions: a port, a journal, a
- * sensor, a callback. Plain data is not meant. Two faults, both silent at run time:
+ * sensor, a callback. Two faults, both silent at run time:
  *   - `unread`: product code fills the part and none reads it, so its consumer was forgotten;
  *   - `unfilled`: product code asks for the part and none fills it, so only tests ever do.
+ *
+ * Plain data counts in one place: a field of what an asynchronous member of these types answers
+ * (`async-answer-fields.ts`). Kovo went to get that fact, so `unread_answer` fails when no product code reads it, filled
+ * or not. This kind has no exceptions.
  *
  * Every use is resolved by the TypeChecker to the field's own declaration, never by its name, and the value is followed
  * from type to type (`live-part-flow.ts`). Uses in test files count for nothing.
@@ -11,6 +15,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import ts from 'typescript-v6'
+import { openAnswerFields } from './async-answer-fields.ts'
 import { followValues, type Part } from './live-part-flow.ts'
 import {
   createPerTreeProgramCache,
@@ -22,12 +27,12 @@ import {
 type MissingHalf = 'unread' | 'unfilled'
 
 export interface LivePartFinding {
-  readonly kind: MissingHalf
+  readonly kind: MissingHalf | 'unread_answer'
   /** `TypeName.field`. */
   readonly part: string
   /** `file:line` of the field. */
   readonly declared: string
-  /** `file:line` of the half that is there; `null` when it lies outside our types. */
+  /** `file:line` of the half that is there; `null` when it lies outside our types, or an answer field has none. */
   readonly other: string | null
 }
 
@@ -39,6 +44,7 @@ export interface OutdatedException {
 
 export interface LivePartReport {
   readonly partsChecked: number
+  readonly answerFieldsChecked: number
   readonly findings: readonly LivePartFinding[]
   readonly outdated: readonly OutdatedException[]
 }
@@ -181,6 +187,8 @@ const CAN_USE_PARTS_RE =
   /\b(?:from|import)\s*\(?\s*['"][^'"\n]*\/server(?!\/kernel\/)\b|\bdeclare\s+(?:global|module)\b/
 
 interface LivePart {
+  /** `answer`: a plain field of an asynchronous answer, which only has to be read. */
+  readonly kind: 'live' | 'answer'
   readonly name: string
   /** One per member of a union that declares the field. */
   readonly declarations: ts.Declaration[]
@@ -227,6 +235,8 @@ export function checkLiveParts(input: {
   }
 
   const parts: LivePart[] = []
+  const live = new Set<ts.Declaration>()
+  const answers = openAnswerFields(checker)
   for (const { rel, file } of sources) {
     if (!declaresLiveParts(rel)) continue
     const ofFile = new Map<string, LivePart>()
@@ -236,29 +246,36 @@ export function checkLiveParts(input: {
       if (
         inside !== null &&
         (ts.isPropertySignature(node) || ts.isMethodSignature(node)) &&
-        (ts.isIdentifier(node.name) || ts.isStringLiteral(node.name)) &&
-        isLive(checker.getTypeAtLocation(node))
+        (ts.isIdentifier(node.name) || ts.isStringLiteral(node.name))
       ) {
-        const name = `${inside}.${node.name.text}`
-        const part = ofFile.get(name) ?? { name, declarations: [] }
-        ofFile.set(name, part)
-        part.declarations.push(node)
+        const type = checker.getTypeAtLocation(node)
+        if (isLive(type)) {
+          live.add(node)
+          answers.addMember(type)
+          const name = `${inside}.${node.name.text}`
+          const part = ofFile.get(name) ?? { kind: 'live', name, declarations: [] }
+          ofFile.set(name, part)
+          part.declarations.push(node)
+        }
       }
       ts.forEachChild(node, child => visit(child, inside))
     }
     visit(file, null)
     parts.push(...ofFile.values())
   }
+  const isHome = (file: ts.SourceFile) =>
+    isOurs(file) && declaresLiveParts(file.fileName.slice(root.length))
+  parts.push(...answers.fields(d => isHome(d.getSourceFile()) && !live.has(d)))
 
-  const nameOf = new Map(parts.map(p => [p.declarations as Part, p.name]))
+  const partOf = new Map(parts.map(p => [p.declarations as Part, p]))
   /** One missing half with an entry for every open part of the name: the other half can only settle it. */
   const undecided: Parameters<typeof followValues>[0]['undecided'] = (open, missing) => {
-    if (input.followExcused) return open
-    const openOfName = Map.groupBy(open, part => nameOf.get(part))
+    const openOfName = Map.groupBy(open, part => partOf.get(part)?.name)
     return open.filter(part => {
       const { unread, unfilled } = missing(part)
-      if (unread && unfilled) return true
-      const name = nameOf.get(part)
+      const { kind, name } = partOf.get(part)!
+      if (kind === 'answer') return unread
+      if (input.followExcused || (unread && unfilled)) return true
       const entries = input.exceptions[unread ? 'unread' : 'unfilled'].filter(e => e === name)
       return entries.length < (openOfName.get(name)?.length ?? 0)
     })
@@ -269,7 +286,7 @@ export function checkLiveParts(input: {
     parts: parts.map(p => p.declarations),
     undecided,
     isOurs,
-    isHome: file => declaresLiveParts(file.fileName.slice(root.length)),
+    isHome,
   })
   const placeOf = (node: ts.Node): string => {
     const file = node.getSourceFile()
@@ -277,13 +294,29 @@ export function checkLiveParts(input: {
     return `${file.fileName.slice(root.length)}:${line + 1}`
   }
   const findings: LivePartFinding[] = []
+  const report = (
+    kind: LivePartFinding['kind'],
+    part: string,
+    declarations: Part,
+    at: ts.Node | null | undefined,
+  ) =>
+    findings.push({
+      kind,
+      part,
+      declared: placeOf(declarations[0]!),
+      other: at ? placeOf(at) : null,
+    })
   const excused = {
     unread: [...input.exceptions.unread],
     unfilled: [...input.exceptions.unfilled],
   }
-  for (const { name, declarations } of parts) {
+  for (const { kind: of, name, declarations } of parts) {
     const filled = declarations.map(flow.filled).find(use => use !== null)
     const read = declarations.map(flow.read).find(use => use !== null)
+    if (of === 'answer') {
+      if (!read) report('unread_answer', name, declarations, filled?.at)
+      continue
+    }
     if (Boolean(filled) === Boolean(read)) continue
     const kind: MissingHalf = filled ? 'unread' : 'unfilled'
     const exception = excused[kind].indexOf(name)
@@ -291,18 +324,13 @@ export function checkLiveParts(input: {
       excused[kind].splice(exception, 1)
       continue
     }
-    const at = (filled ?? read)?.at
-    findings.push({
-      kind,
-      part: name,
-      declared: placeOf(declarations[0]!),
-      other: at ? placeOf(at) : null,
-    })
+    report(kind, name, declarations, (filled ?? read)?.at)
   }
   const outdated = (['unread', 'unfilled'] as const).flatMap(half =>
     [...excused[half]].map(part => ({ half, part })),
   )
-  return { partsChecked: parts.length, findings, outdated }
+  const partsChecked = parts.filter(p => p.kind === 'live').length
+  return { partsChecked, answerFieldsChecked: parts.length - partsChecked, findings, outdated }
 }
 
 /** The repo's live parts over `files`, on the runner's shared per-tree program when it has one. */
@@ -325,7 +353,8 @@ export function checkRepoLiveParts(input: {
   const exceptions = input.isOwnCheckout
     ? { unread: UNREAD_LIVE_PARTS, unfilled: UNFILLED_LIVE_PARTS }
     : { unread: [], unfilled: [] }
-  if (!files.some(declaresLiveParts)) return { partsChecked: 0, findings: [], outdated: [] }
+  if (!files.some(declaresLiveParts))
+    return { partsChecked: 0, answerFieldsChecked: 0, findings: [], outdated: [] }
   let program: ts.Program
   if (ctx && resolve(ctx.tree.root) === resolve(rootDir))
     program = ctx.programs.program(ctx.tree, files, TYPED_OPTIONS)
@@ -367,6 +396,12 @@ export function renderLivePartFinding(finding: LivePartFinding): string {
       return (
         `FAIL [unfilled-live-part]: live part ${finding.part} (${finding.declared}) is read at ` +
         `${finding.other ?? 'a place outside our types'} and no product code fills it: connect it or delete it`
+      )
+    case 'unread_answer':
+      return (
+        `FAIL [unread-answer-field]: ${finding.part} (${finding.declared}) ` +
+        `${finding.other ? `is written at ${finding.other} and` : 'is declared, but'} ` +
+        'no product code reads it: read it or delete it'
       )
   }
 }

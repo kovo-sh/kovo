@@ -51,7 +51,6 @@ export type LabCgroupUnmappedReason =
 export type LabCgroupResolution =
   | {
       readonly kind: 'resolved'
-      readonly container: string
       readonly cgroupId: LabCgroupV2Id
       /** The cgroup directory below the cgroup-v2 mount. */
       readonly cgroupPath: string
@@ -60,7 +59,6 @@ export type LabCgroupResolution =
     }
   | {
       readonly kind: 'unmapped'
-      readonly container: string
       readonly reason: LabCgroupUnmappedReason
       readonly detail: string
     }
@@ -96,7 +94,6 @@ export async function resolveLabContainerCgroup(
 ): Promise<LabCgroupResolution> {
   const unmapped = (reason: LabCgroupUnmappedReason, detail: string): LabCgroupResolution => ({
     kind: 'unmapped',
-    container,
     reason,
     detail,
   })
@@ -128,5 +125,5 @@ export async function resolveLabContainerCgroup(
   if ((await inspectInitPid(docker, container, signal)) !== pid)
     return unmapped('pid_changed', `init pid ${pid} changed while its cgroup was read`)
   const cgroupId = ino.toString() as LabCgroupV2Id
-  return { kind: 'resolved', container, cgroupId, cgroupPath, initPid: pid }
+  return { kind: 'resolved', cgroupId, cgroupPath, initPid: pid }
 }
