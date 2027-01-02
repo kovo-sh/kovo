@@ -22,7 +22,7 @@
  * then seals the round's ledger with the broker's quiescence over the cursor span (`sealedRoundLedgerOf`). Every rule
  * is the kernel's: this module picks, sends, reads and cites, and never decides a verdict. An unbound DB port, a
  * missing round role, an incomplete read or a failed send leaves the bracket unarmed (the caller keeps its own verdict).
- * A round with every role but the guard is read all the same (`unguarded`): the two guard replays are not sent, and the
+ * A round with every role but the guard is read all the same (`no_sibling_guard`): the two guard replays are not sent, and the
  * request cites none ({@link NO_GUARD}), so the kernel refuses it and only the sealed reads reach policy review.
  */
 import { ANONYMOUS_PERSONA } from '../../core/ports/kernel-host-ports.ts'
@@ -77,7 +77,7 @@ export type DbInsertBracketArming =
   | { readonly kind: 'not_applicable'; readonly reason: string }
   | { readonly kind: 'unarmed'; readonly reason: string }
   | {
-      readonly kind: 'unguarded'
+      readonly kind: 'no_sibling_guard'
       readonly reason: 'db_insert_sibling_guard_missing'
       readonly request: MissingAuthnCausalRequest
     }
@@ -205,7 +205,7 @@ function movedPlantOf(
 /**
  * Arm the host's DB row-insert bracket around the round's credential-free create (module doc). `not_applicable`: no
  * lab DB port on the round's universe (`snapshotPortOfRound`) or a probe that is no credential-free accepted write;
- * `unarmed`: the round or a bracket member is missing; `unguarded`: only the sibling guard is; `armed`: the sealed
+ * `unarmed`: the round or a bracket member is missing; `no_sibling_guard`: only the sibling guard is; `armed`: the sealed
  * request {@link judgeDbInsertBracket} evaluates.
  */
 export async function armDbInsertBracket(
@@ -338,7 +338,7 @@ export async function armDbInsertBracket(
     },
   }
   if (guard.kind === 'missing')
-    return { kind: 'unguarded', reason: 'db_insert_sibling_guard_missing', request }
+    return { kind: 'no_sibling_guard', reason: 'db_insert_sibling_guard_missing', request }
   const exchangeIds = [
     served,
     ownerBefore,

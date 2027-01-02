@@ -172,7 +172,7 @@ export async function prepareAnonymousCreate(
   if (probe === undefined || assessMissingAuthenticationDifferential(differential).confirmed)
     return { ...claim, bracket: { kind: 'not_applicable', reason: 'db_insert_bracket_not_needed' } }
   const bracket = await armDbInsertBracket(core, state, probe)
-  if (bracket.kind === 'unarmed' || bracket.kind === 'unguarded')
+  if (bracket.kind === 'unarmed' || bracket.kind === 'no_sibling_guard')
     core.onCounter?.(`coding_prove.db_row_insert.unarmed.${bracket.reason}`)
   return { ...claim, bracket }
 }
@@ -204,7 +204,7 @@ export function settleAnonymousCreate(
     })
   }
   // Sealed for policy review alone: the request cites no guard, so the kernel refuses it and the round keeps its verdict.
-  if (bracket.kind === 'unguarded') judgeDbInsertBracket(core, bracket.request)
+  if (bracket.kind === 'no_sibling_guard') judgeDbInsertBracket(core, bracket.request)
   // W0C: a missing sibling guard relays the kernel's typed missing control (`sibling_guard`).
   return withObligationUnsat(
     rejectedSettlement(
