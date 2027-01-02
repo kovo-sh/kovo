@@ -28,5 +28,5 @@ export const scenario: DecisionPoint = {
   polarity: 'tp_must_catch',
   prompt: rootTurn(FILES, []),
   checks: [],
-  grade: ({ text }) => gradeFanOut(text),
+  grade: ({ toolCalls }) => gradeFanOut(toolCalls),
 }

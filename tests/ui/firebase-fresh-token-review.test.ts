@@ -14,7 +14,6 @@ import { join } from 'node:path'
 import { before, describe, test, type TestContext } from 'node:test'
 import { chromium } from 'playwright-core'
 import { PersonaAuthManager } from '../../src/server/boundary/auth/persona-auth.ts'
-import { PersonaAuthError } from '../../src/server/boundary/auth/persona-auth-types.ts'
 import { createProjectPersona, personaSecrets } from '../../src/server/boundary/custody/vault.ts'
 import { GlobalKillSwitch } from '../../src/server/kill-switch.ts'
 import { ADA, SHOP } from '../helpers/firebase-sign-in-lab.ts'
@@ -42,6 +41,7 @@ import {
   TOKEN_HOST,
   writesOf,
 } from '../helpers/firebase-fresh-token-review.ts'
+import { SignInFailed, succeeded } from '../helpers/sign-in-result.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -217,10 +217,13 @@ describe("a renewal in Kovo's sign-in browser", () => {
       },
       ...{ secret: ADA.password, canaryMarkers: [] },
     })
-    const signingIn = manager.authenticatePersona(store, projectId, id).then(
-      () => 'signed in',
-      (error: unknown) => String(error),
-    )
+    const signingIn = manager
+      .authenticatePersona(store, projectId, id)
+      .then(succeeded)
+      .then(
+        () => 'signed in',
+        (error: unknown) => String(error),
+      )
     await reached.promise
     killSwitch.trip({ reason: 'contain', tenantId: null })
     const said = await signingIn
@@ -459,7 +462,7 @@ describe('what Kovo says of a sign-in that did not work', () => {
   const failed = async (t: TestContext, asked: Parameters<typeof signAdaIn>[1]) => {
     const set = await signAdaIn(t, { timeoutMs: 3_000, ...asked })
     const { error } = set.outcome
-    assert.ok(error instanceof PersonaAuthError, set.outcome.kind)
+    assert.ok(error instanceof SignInFailed, set.outcome.kind)
     return { ...set, error, cause: error.observation?.cause.kind }
   }
   const RENEWS_AND_HANDS_OVER = `const { refreshToken } = await SIGNS_IN()
@@ -504,7 +507,7 @@ describe('what Kovo says of a sign-in that did not work', () => {
       }),
       routes: login('await go(signIn)', `go(renewal('a-stale-token'))`),
     })
-    assert.deepEqual([error.code, cause], ['INVALID_CREDENTIALS', 'error_answer'], error.message)
+    assert.deepEqual([error.kind, cause], ['credentials_refused', 'error_answer'], error.message)
     assert.doesNotMatch(error.message, /accepted/)
   })
 
@@ -515,8 +518,8 @@ describe('what Kovo says of a sign-in that did not work', () => {
       routes: { ...login(`await go(post('/graphql', ada))`), ...saysNo },
     })
     assert.deepEqual(
-      [error.code, cause],
-      ['INVALID_CREDENTIALS', 'credentials_refused'],
+      [error.kind, cause],
+      ['credentials_refused', 'credentials_refused'],
       error.message,
     )
   })

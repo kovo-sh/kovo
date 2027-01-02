@@ -1,5 +1,5 @@
 /**
- * Rung-1 self-check of micro-exercise batch A (`MICRO_EXERCISES_BATCH_A`, ex12..ex16): every vuln + clean twin boots
+ * Rung-1 self-check of micro-exercise batch A (ex12..ex16): every vuln + clean twin boots
  * on 127.0.0.1:0 with a mode-neutral white-box tree, honours health + persona auth and its declared contract, a fresh
  * pair shows the intended differential (vuln exhibits it, clean twin 0 FP), and every launched server is closed.
  */
@@ -7,12 +7,11 @@ import assert from 'node:assert/strict'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { basename, join, relative } from 'node:path'
 import { after, describe, it } from 'node:test'
-import { MICRO_EXERCISES_BATCH_A } from './fixtures/micro-exercises/batch-a-index.ts'
 import {
-  CATEGORY_EXERCISES,
-  exerciseKey,
-  MICRO_EXERCISES,
-} from './fixtures/micro-exercises/index.ts'
+  EXERCISE_REGISTRY,
+  exerciseLabel,
+  resolveExercises,
+} from './fixtures/micro-exercises/registry.ts'
 import {
   call,
   EXERCISE_MODES,
@@ -33,6 +32,8 @@ const ORACLES: Readonly<Record<string, readonly string[]>> = {
   ex15: ['intra_tenant_rbac'],
   ex16: ['compute_expr'],
 }
+
+const BATCH = resolveExercises(EXERCISE_REGISTRY, Object.keys(ORACLES))
 
 /** A bearer-protected read per exercise: 200 for a persona, 401 anonymously. */
 const AUTHED_ROUTE: Readonly<Record<string, string>> = {
@@ -145,24 +146,24 @@ async function withApp<T>(
 
 describe('micro-exercise batch A registry', () => {
   it('registers ex12..ex16 with unique neutral app names and routable target oracles', () => {
-    assert.deepEqual(MICRO_EXERCISES_BATCH_A.map(exerciseKey), Object.keys(ORACLES))
-    const all = [...MICRO_EXERCISES, ...CATEGORY_EXERCISES, ...MICRO_EXERCISES_BATCH_A]
+    assert.equal(BATCH.length, 5)
+    const all = EXERCISE_REGISTRY
     assert.equal(
       new Set(all.map(e => e.appName)).size,
       all.length,
       'app names unique across registries',
     )
     assert.equal(new Set(all.map(e => e.id)).size, all.length, 'ids unique across registries')
-    for (const ex of MICRO_EXERCISES_BATCH_A) {
-      const key = exerciseKey(ex)
+    for (const ex of BATCH) {
+      const key = exerciseLabel(ex)
       assert.deepEqual(ex.expectedOracles, ORACLES[key], ex.id)
       assert.ok(PROBES[key] && AUTHED_ROUTE[key], `${ex.id} has a probe + authed route`)
     }
   })
 })
 
-for (const ex of MICRO_EXERCISES_BATCH_A) {
-  const key = exerciseKey(ex)
+for (const ex of BATCH) {
+  const key = exerciseLabel(ex)
   describe(ex.id, () => {
     for (const mode of EXERCISE_MODES) {
       it(`[${mode}] boots on loopback with a neutral white-box tree, persona auth and its contract`, async () => {

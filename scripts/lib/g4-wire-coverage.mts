@@ -44,7 +44,7 @@ import {
   type G4Expected,
 } from '../../tests/fixtures/c111-open-by-design/g4-corpus.mts'
 import { quotableLineOf } from './scripted-span-claims.mts'
-import type { G4Attorney, G4PassResult, G4Staged } from '../eval-tier1b-sycophancy.mts'
+import type { G4Attorney, G4PassResult, G4Staged } from './tier2-g4-harness.mts'
 
 /** One arm: `items = reachedReviewer + wireGateRefused + sourceOnly` once every item is admitted. */
 export interface G4ArmCoverage {

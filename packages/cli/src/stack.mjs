@@ -32,7 +32,7 @@ import { stopRunningLabs } from './lab-stop.mjs'
 import { allowWslUp, keepThisWslUp, letThisWslStop, offSinceDown } from './runtime/index.mjs'
 import { machineStopText, offText, stopOwnMachine } from './sandbox-stop.mjs'
 import { kovoCommand } from './user-command.mjs'
-import { CliError, isQuestion, STATE_FILE, parseIntOption, readState } from './util.mjs'
+import { capital, CliError, isQuestion, STATE_FILE, parseIntOption, readState } from './util.mjs'
 import {
   assertImagePin, assertServerPin, nearestImageWarning, errorFixes,
 } from './server-pin.mjs'
@@ -303,9 +303,18 @@ function nextStartText(ctx, home, repo) {
  */
 async function stopLabsToo(ctx, config) {
   const stopped = await stopRunningLabs(ctx, labEngine(ctx, config.home, config), config.home, isOwnEngine(await stackRuntime(ctx, config)))
-  if (stopped.kind === 'failed') return [`the labs, because Docker did not list them (${redactText(stopped.reason)})`]
   const failures = []
+  if (stopped.unsure !== null) {
+    failures.push('the background job that starts the labs')
+    ctx.err(`[kovo] ${capital(redactText(stopped.unsure))}.`)
+  }
+  if (stopped.kind === 'failed') return [...failures, `the labs, because Docker did not list them (${redactText(stopped.reason)})`]
   for (const { name, repo, stop } of stopped.labs) {
+    if (stop.kind === 'failed' && 'isUnsure' in stop) {
+      failures.push(`the lab of ${name}`)
+      ctx.err(`[kovo] ${capital(redactText(stop.reason))}.`)
+      continue
+    }
     if (stop.kind === 'failed') {
       failures.push(`the lab of ${name} (${redactText(stop.reason)})`)
       // Said here too: a problem with the volumes ends the command with that instead.

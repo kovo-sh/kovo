@@ -33,13 +33,11 @@ import {
   isHttp2xxStatus,
 } from '../../core/http/next-flight.ts'
 import type { LoginRequestPurpose } from '../../observability/run-timeline-tracer.ts'
+import { err, ok, type Result } from '../../core/fx/result.ts'
+import type { Throttled } from './sign-in-failure.ts'
 import { KillSwitchTrippedError } from '../../kill-switch.ts'
 import { headersGivenBy, type SessionHeaderCandidates } from './issued-session-headers.ts'
-import {
-  PersonaRateLimitedError,
-  type CredentialTargetScope,
-  type PersonaAuthStrategyDeps,
-} from './persona-auth-types.ts'
+import { type CredentialTargetScope, type PersonaAuthStrategyDeps } from './persona-auth-types.ts'
 import { sanitizedOriginPath } from './session-liveness-refusal.ts'
 import { hiddenValues } from './login-observation.ts'
 import { describeRateLimit, rateLimitAnswer } from './sign-in-rate-limit.ts'
@@ -234,7 +232,12 @@ export interface SessionHeaderProofInput {
   readonly tenantId: string | null
 }
 
-function asker(input: SessionHeaderProofInput, signal: AbortSignal): Ask {
+/** `onThrottled`: an app that throttles one replay is asked nothing more, and nothing was proved. */
+function asker(
+  input: SessionHeaderProofInput,
+  signal: AbortSignal,
+  onThrottled: (by: Throttled) => void,
+): Ask {
   const { deps, scope, tenantId, candidates } = input
   const known = new Map<string, Answer>()
   return async (url, sent, purpose, { cookie, fresh } = {}) => {
@@ -260,13 +263,13 @@ function asker(input: SessionHeaderProofInput, signal: AbortSignal): Ask {
     const limit = rateLimitAnswer(status, response.headers, Date.now())
     if (limit !== null) {
       const request = `GET ${sanitizedOriginPath(url) ?? 'a page'}`
-      throw new PersonaRateLimitedError(
-        describeRateLimit(
-          ...(['The app', request, limit, await response.text()] as const),
-          hiddenValues([...sent.map(([, value]) => value), cookie ?? ''], [input.identifier]),
-        ),
-        limit.retryAfterSec,
+      const message = describeRateLimit(
+        ...(['The app', request, limit, await response.text()] as const),
+        hiddenValues([...sent.map(([, value]) => value), cookie ?? ''], [input.identifier]),
       )
+      const { retryAfterSec } = limit
+      onThrottled({ kind: 'rate_limited', message, retryAfterSec, observation: null })
+      throw new Error(message)
     }
     const responseHeaders = Object.fromEntries(response.headers)
     const isIssuer = candidates.issuers.has(url)
@@ -437,26 +440,28 @@ type PairProof = Exclude<SessionHeaderProof, { kind: 'needs_second_sign_in' }>
  */
 export function proveSessionHeaders(
   input: SessionHeaderProofInput & { readonly compared: { readonly kind: 'pair' } },
-): Promise<PairProof>
-export function proveSessionHeaders(input: SessionHeaderProofInput): Promise<SessionHeaderProof>
+): Promise<Result<PairProof, Throttled>>
+export function proveSessionHeaders(
+  input: SessionHeaderProofInput,
+): Promise<Result<SessionHeaderProof, Throttled>>
 export async function proveSessionHeaders(
   input: SessionHeaderProofInput,
-): Promise<SessionHeaderProof> {
+): Promise<Result<SessionHeaderProof, Throttled>> {
   const { deps, candidates, verifyUrl, signal } = input
   const deadline = AbortSignal.timeout(deps.timeoutMs)
-  const ask = asker(input, signal ? AbortSignal.any([signal, deadline]) : deadline)
+  let throttled: Throttled | null = null
+  const until = signal ? AbortSignal.any([signal, deadline]) : deadline
+  const ask = asker(input, until, by => (throttled = by))
   const entries = [...candidates.headers]
   const witnesses = new Set([...(verifyUrl === null ? [] : [verifyUrl]), ...candidates.witnesses])
   let unproven: Undecided = { kind: 'unproven', reason: 'no_private_witness' }
-  /** `step`'s outcome; null when its replays failed. A stopped or throttled sign-in stays stopped. */
+  /** `step`'s outcome; null when its replays failed, and for every step after the app throttled one. */
   const attempt = async <T>(step: () => Promise<T>): Promise<T | null> => {
-    if (deadline.aborted) return null
+    if (deadline.aborted || throttled !== null) return null
     try {
       return await step()
     } catch (error) {
-      if (error instanceof KillSwitchTrippedError || error instanceof PersonaRateLimitedError)
-        throw error
-      if (signal?.aborted) throw error
+      if (error instanceof KillSwitchTrippedError || signal?.aborted) throw error
       if (unproven.reason === 'no_private_witness')
         unproven = { ...unproven, reason: 'replay_failed' }
       return null
@@ -493,19 +498,23 @@ export async function proveSessionHeaders(
     }
     return minted.length > 0
   }
-  for (const url of witnesses) {
-    const decided = await attempt(() => decide(ask, url, input))
-    if (decided === null) continue
-    if (decided.kind === 'compare')
-      return {
-        kind: 'needs_second_sign_in',
-        cookies: (await cookieStands()) ? 'stand' : 'contested',
-      }
-    if (decided.kind !== 'unproven') return decided
-    if (decided.reason !== 'no_private_witness') unproven = decided
+  const judge = async (): Promise<SessionHeaderProof> => {
+    for (const url of witnesses) {
+      const decided = await attempt(() => decide(ask, url, input))
+      if (decided === null) continue
+      if (decided.kind === 'compare')
+        return {
+          kind: 'needs_second_sign_in',
+          cookies: (await cookieStands()) ? 'stand' : 'contested',
+        }
+      if (decided.kind !== 'unproven') return decided
+      if (decided.reason !== 'no_private_witness') unproven = decided
+    }
+    const cookies = (await cookiesContested()) ? 'contested' : 'undecided'
+    if (await cookieStands()) return { kind: 'cookie_session' }
+    if (cookies === 'undecided' && (await cookiesGiveHeaders())) return { kind: 'cookie_session' }
+    return { ...unproven, cookies }
   }
-  const cookies = (await cookiesContested()) ? 'contested' : 'undecided'
-  if (await cookieStands()) return { kind: 'cookie_session' }
-  if (cookies === 'undecided' && (await cookiesGiveHeaders())) return { kind: 'cookie_session' }
-  return { ...unproven, cookies }
+  const proof = await judge()
+  return throttled === null ? ok(proof) : err(throttled)
 }

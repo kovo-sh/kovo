@@ -231,7 +231,7 @@ describe('B. a held finish_scan names each open claim of a served operation', ()
     )
   })
 
-  it('TP: a served read is named until each persona served it is judged', async () => {
+  it('TP: a served read names its access claim until the first verdict, then whom none judged', async () => {
     const { ledger, answer, judge, claims } = run()
     for (const persona of ['alice', 'bob']) answer('GET /orders/7', persona, 200)
     answer('GET /drafts/7', 'bob', 200, ['alice'])
@@ -248,8 +248,8 @@ describe('B. a held finish_scan names each open claim of a served operation', ()
     judge('GET /orders/7', 'alice', 'intra_tenant_rbac', 'public_operation_veto')
     assert.match(
       (await claims()) ?? '',
-      /GET \/orders\/:id \(authz,/,
-      'one persona settles nothing for the other',
+      /GET \/orders\/:id \(input_execution,header_contract\) [^;]* accessOpen=bob:unjudged;/,
+      'the other persona stays a fact',
     )
     judge('GET /orders/7', 'bob', 'intra_tenant_rbac', 'public_operation_veto')
     const LEFT = '(input_execution,header_contract)'

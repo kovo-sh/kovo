@@ -16,10 +16,7 @@ import { after, before, test } from 'node:test'
 import { chromium } from 'playwright-core'
 import { runSignInPair } from '../../src/server/boundary/auth/sign-in-pair.ts'
 import { OUTSIDE_SCAN } from '../../src/server/boundary/egress/lab-firestore-turns.ts'
-import {
-  PersonaAuthError,
-  PersonaAuthManager,
-} from '../../src/server/boundary/auth/persona-auth.ts'
+import { PersonaAuthManager } from '../../src/server/boundary/auth/persona-auth.ts'
 import { CLOSE_AFTER_SIGN_IN } from '../../src/server/boundary/auth/persona-auth-types.ts'
 import { ScopedBrowser } from '../../src/server/boundary/browser/scoped-browser.ts'
 import { UNGUARDED_REQUESTS } from '../helpers/unguarded-requests.ts'
@@ -30,6 +27,7 @@ import { BROKER_RESPONSE_BODY_HARD_MAX_BYTES } from '../../src/server/run-safety
 import { listenDisposable, type DisposableListener } from '../helpers/disposable.ts'
 import { withEnv } from '../helpers/with-env.ts'
 import { SealedRunBroker } from '../helpers/sealed-run-broker.ts'
+import { SignInFailed, succeeded } from '../helpers/sign-in-result.ts'
 
 const EMAIL = 'ada@app-a.test'
 const PASSWORD = 'large-asset-pass-41be'
@@ -131,25 +129,27 @@ async function signIn(path: string, timeoutMs: number) {
     secret: PASSWORD,
     canaryMarkers: [],
   } as unknown as ResolvedPersona
-  return await runSignInPair(
-    manager.deps(),
-    {
-      persona,
-      config: { adapter: 'browser_session', email: EMAIL, loginUrl: `${origin}${path}` },
-      email: EMAIL,
-      password: PASSWORD,
-      targetOrigin: origin,
-      plaintext: 'local_lab',
-      signIn: NO_VENDOR,
-      afterSignIn: CLOSE_AFTER_SIGN_IN,
-      changeTurns: OUTSIDE_SCAN,
-      signal: undefined,
-      tenantId: null,
-      persist: false,
-      peerCredentials: () => new Set(),
-    },
-    { kind: 'no_run' },
-    () => {},
+  return succeeded(
+    await runSignInPair(
+      manager.deps(),
+      {
+        persona,
+        config: { adapter: 'browser_session', email: EMAIL, loginUrl: `${origin}${path}` },
+        email: EMAIL,
+        password: PASSWORD,
+        targetOrigin: origin,
+        plaintext: 'local_lab',
+        signIn: NO_VENDOR,
+        afterSignIn: CLOSE_AFTER_SIGN_IN,
+        changeTurns: OUTSIDE_SCAN,
+        signal: undefined,
+        tenantId: null,
+        persist: false,
+        peerCredentials: () => new Set(),
+      },
+      { kind: 'no_run' },
+      () => {},
+    ),
   )
 }
 
@@ -164,8 +164,8 @@ test('a script the proxy refused is recorded and said before the missing form', 
     () => assert.fail('a page without its script must not sign in'),
     (e: unknown) => e,
   )
-  assert.ok(error instanceof PersonaAuthError)
-  assert.equal(error.code, 'AUTH_FAILED')
+  assert.ok(error instanceof SignInFailed)
+  assert.equal(error.kind, 'not_completed')
   assert.match(
     error.message,
     /^Kovo blocked a script the sign-in page needs, \/app\.js \(.+\)\. This is a Kovo problem, not your URL\. Could not locate/,

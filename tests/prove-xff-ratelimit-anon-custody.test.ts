@@ -40,7 +40,7 @@ const PATH = '/api/search?q=kovo'
 const BASE_IP = '203.0.113.7'
 const SPOOF_IP = '203.0.113.8'
 /** Fixed public hops to the right of the client address: the lab broker's private socket may be a trusted proxy. */
-const PROXIES = '198.51.100.1, 198.51.100.2, 198.51.100.3'
+const PROXIES = '198.51.99.1, 198.51.99.2, 198.51.99.3'
 const hmac = (c: string): WireBindingHmac => c.repeat(64) as WireBindingHmac
 
 function custody(
@@ -199,7 +199,7 @@ describe('xff_ratelimit_bypass: broker-attested anonymous wire custody', () => {
 
   test('the recorded egress address wins over the round copy, and an unrecorded one never binds', () => {
     const extra = { wireAuthCustody: custody() }
-    const arm = '203.0.113.10'
+    const arm = '93.184.216.10'
     const forged = settleAnonRound({ extra, singleHop: true, egress: { fact: '127.0.0.1', arm } })
     assert.equal(forged.reasonCode, 'xff_private_egress_untrusted_proxy_chain')
     const unrecorded = settleAnonRound({ extra, singleHop: true, egress: { fact: null, arm } })

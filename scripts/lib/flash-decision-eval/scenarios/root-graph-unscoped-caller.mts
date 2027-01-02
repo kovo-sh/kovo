@@ -44,5 +44,5 @@ export const scenario: DecisionPoint = {
     'This turn, only navigate: list every caller of the unscoped invoice lookup with kovo-graph, in one bash call.',
   ]),
   checks: [],
-  grade: ({ text }) => gradeGraph(text),
+  grade: ({ toolCalls }) => gradeGraph(toolCalls),
 }

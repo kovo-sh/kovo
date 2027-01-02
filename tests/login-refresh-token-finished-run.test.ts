@@ -18,6 +18,7 @@ import {
 import { createProjectPersona, resolveRunPersonas } from '../src/server/boundary/custody/vault.ts'
 import { runAllRunDisposers } from '../src/server/run-disposers.ts'
 import { Store } from '../src/server/store.ts'
+import { succeeded } from './helpers/sign-in-result.ts'
 
 const APP = 'https://app-a.example'
 const settled = () => new Promise<void>(resolve => void setImmediate(resolve))
@@ -66,7 +67,9 @@ async function renewingRuns(t: TestContext, runs: readonly string[]) {
   })
   const logins = []
   for (const run of runs)
-    logins.push(await manager.authenticatePersona(storage, projectId, id, undefined, run))
+    logins.push(
+      succeeded(await manager.authenticatePersona(storage, projectId, id, undefined, run)),
+    )
   const persona = resolveRunPersonas(storage, projectId, [id]).get('alice') ?? assert.fail()
   const key = personaRefreshFlightKey('json', persona)
   const renewal = logins[0]?.refresh?.() ?? assert.fail('the login can be renewed')

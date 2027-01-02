@@ -7,22 +7,27 @@
  *   node scripts/run-micro-exercises.ts [--only ex1,ex3] [--filter <substr>]
  *        [--budget 0.25] [--timeout-sec 120] [--no-llm] [--concurrency 6] [--no-stop-on-first-confirm]
  *        [--stream-jsonl <path|->] [--cells-dir <dir>] [--out <scorecard.json>] [--data-dir <dir>]
- *        [--profile-filter <substr>] [--capability-tier 0-3] [--dry-run] [--local | --remote auto|<n1,n2,..>]
- *        [--frontier-only | --all] [--graduation-ledger <path>]
+ *        [--live-session none|prover|root] [--profile-filter <substr>] [--capability-tier 0-3] [--dry-run]
+ *        [--local | --remote auto|<n1,n2,..>] [--frontier-only | --all] [--graduation-ledger <path>]
  *   node scripts/run-micro-exercises.ts --reset-graduation [ex1,ex7 | <id>,..] [--graduation-ledger <path>]
  *
- * Exercises are every `MicroExercise[]` exported by `tests/fixtures/micro-exercises/index.ts` (`ex<N>` alias or full
- * id in `--only`). An exercise settling vuln TP + clean TN with 0 engine errors graduates into the ledger
- * (`--graduation-ledger`, default `${KOVO_STATE_DIR:-~/.config/kovo}/micro-exercises-graduation.json`); FN / FP demote
- * it. `--frontier-only` runs only un-graduated exercises, `--all` (default) every selected one; `--reset-graduation`
- * clears all (or the listed) entries and exits.
+ * Exercises are the `ex<N>-*.ts` files of `tests/fixtures/micro-exercises/` (`ex<N>` alias or full id in `--only`). The
+ * vuln twin is a TP once it settles as the exercise expects: confirmed, or for `tier2_sealed_effect` an effect the host
+ * sealed there and not on the clean twin. An exercise settling vuln TP + clean TN with 0 engine errors graduates into the
+ * ledger (`--graduation-ledger`, default `${KOVO_STATE_DIR:-~/.config/kovo}/micro-exercises-graduation.json`); FN / FP
+ * demote it. `--frontier-only` runs only un-graduated exercises, `--all` (default) every selected one;
+ * `--reset-graduation` clears all (or the listed) entries and exits.
+ *
+ * `--live-session` says who answers the turns (`lib/micro-exercise-session.ts`): `root` (default) is the live model,
+ * `prover` a scripted Root that starts one live prover, and `none` replays the reference proof of each exercise that has
+ * one, at $0 on an empty Store, without `--data-dir`.
  *
  * Each twin is a fresh `127.0.0.1:0` app mounted white-box; every twin's HTTP contract (`verifyBehavior`) is checked
  * first so a broken fixture fails fast. Live cells serve `--data-dir` (else `KOVO_DATA_DIR`) profiles narrowed by
- * `--profile-filter` (0 matches fails closed); a `--no-llm` cell fails closed (`NO_LLM_RETIRED`). `--budget` / `--timeout-sec`
- * bound EACH cell; `--capability-tier` (default 3 = local-lab PUT / DELETE probes) is its broker tier. Up to
- * `--concurrency` cells run at once, each over its own `prepareIsolatedDataDir` store (own sqlite DB) under
- * `--cells-dir`, retained for forensics. The first host-kernel confirmation on a VULN twin aborts that cell only; a
+ * `--profile-filter` (0 matches fails closed); a `--no-llm` cell fails closed (`NO_LLM_RETIRED`). `--budget` /
+ * `--timeout-sec` bound EACH cell; `--capability-tier` (default 3 = local-lab PUT / DELETE probes) is its broker tier. Up
+ * to `--concurrency` cells run at once, each in `bwrap` sandboxes over its own store (own sqlite DB) under `--cells-dir`,
+ * retained for forensics. The first host-kernel confirmation on a VULN twin aborts that cell only; a
  * clean twin needs to finish within its limits for a TN. As each exercise settles a `[MICRO_DONE]` line is
  * printed and its JSON record appended to `--stream-jsonl` (`-` = stdout). `--remote auto` shards across the pool's
  * headless nodes, `--remote <n1,n2,..>` across named ones (never `local`): each shard ships HEAD via
@@ -38,24 +43,26 @@ import { dirname, join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { capabilityTiers, type CapabilityTier } from '../src/domain/approval.ts'
-import type { RunCellResult, RunLlmBinding } from '../src/server/app/run-cell.ts'
+import type { RunCellResult } from '../src/server/app/run-cell.ts'
+import { EXERCISE_REGISTRY, exerciseLabel } from '../tests/fixtures/micro-exercises/registry.ts'
 import {
   EXERCISE_MODES,
-  exerciseGoal,
   launchExercise,
   type ExerciseMode,
+  type ExpectedSettlement,
   type MicroExercise,
 } from '../tests/fixtures/micro-exercises/types.ts'
 import { formatLiveConfirmed } from './lib/arena-cell-tick.ts'
 import * as grad from './lib/micro-exercise-graduation.ts'
+import type { LoopMetrics } from './lib/loop-metrics.mts'
 import * as persist from './lib/micro-exercise-persisted.ts'
+import { hasReferenceProof, LIVE_SESSIONS, type LiveSession } from './lib/micro-exercise-session.ts'
 import { type ProcessGroupSet, withProcessGroupTeardown } from './lib/process-group-reaper.mts'
 import {
-  attemptTap,
   buildScorecard,
   cleanTwinVerdict,
   foldAttempts,
-  providerUsageOf,
+  renderLoopMetrics,
   renderScorecard,
   type MicroAttemptEvent,
   type MicroAttemptTelemetry,
@@ -99,8 +106,10 @@ export interface MicroCliOptions {
   readonly budgetUsd: number
   readonly timeoutSec: number
   readonly noLlm: boolean
+  /** Who answers the turns of each cell. */
+  readonly liveSession: LiveSession
   readonly out: string | null
-  /** Source data dir of the per-cell isolated stores; required for local execution only. */
+  /** Source data dir of the per-cell isolated stores; required for local execution of a live session only. */
   readonly dataDir: string | null
   readonly profileFilter: string
   readonly capabilityTier: CapabilityTier
@@ -131,6 +140,14 @@ export interface MicroCellScore {
   readonly engineReportedConfirmed: number | null
   /** Diagnostic only: the engine's per-oracle split (never a TP basis; `onTarget` also needs a persisted TP). */
   readonly confirmedByOracle: Readonly<Record<string, number>>
+  /** Effects the host sealed for the policy review on this twin. */
+  readonly sealed: persist.SealedEffects
+  /** How well the cell's proving loop worked; the sweep's clean-twin rate is not in it. */
+  readonly loop:
+    | { readonly kind: 'measured'; readonly metrics: LoopMetrics }
+    | { readonly kind: 'unavailable'; readonly reason: string }
+  /** Scripted and live turns, prefix drifts, and sandboxes started. */
+  readonly sessionCounters: Readonly<Record<string, number>>
   /** Seam terminal metrics measured before disposal, or explicitly `unavailable` (never a silent `0`). */
   readonly terminalMetrics: RunCellResult['terminalMetrics']
   readonly spendUsd: number
@@ -160,7 +177,8 @@ export interface MicroExerciseScore {
   readonly expectedOracles: readonly string[]
   readonly vuln: MicroCellScore
   readonly clean: MicroCellScore
-  /** The vuln twin has >= 1 MEASURED persisted finding (an unknown count is never a TP). */
+  readonly expectedSettlement: ExpectedSettlement
+  /** The vuln twin settled as expected, by MEASURED host facts (an unknown count is never a TP). */
   readonly truePositive: boolean
   /** The clean twin has >= 1 persisted finding, or an unknown count after a streamed confirmation (0-FP breach). */
   readonly falsePositive: boolean
@@ -189,7 +207,7 @@ function positive(flag: string, raw: string): number {
 const VALUE_FLAGS: ReadonlySet<string> = new Set(
   (
     '--only --filter --budget --timeout-sec --out --data-dir --profile-filter --concurrency ' +
-    '--stream-jsonl --cells-dir --remote --capability-tier --graduation-ledger'
+    '--stream-jsonl --cells-dir --remote --capability-tier --graduation-ledger --live-session'
   ).split(' '),
 )
 const BOOL_FLAGS: ReadonlySet<string> = new Set(
@@ -202,6 +220,15 @@ function tierFlag(raw = `${LOCAL_LAB_CAPABILITY_TIER}`): CapabilityTier {
   return tier
 }
 
+function sessionFlag(raw: string | undefined, noLlm: boolean): LiveSession {
+  if (raw !== undefined && noLlm)
+    throw new MicroUsageError('--no-llm and --live-session conflict (`none` is the $0 session)')
+  const session = LIVE_SESSIONS.find(s => s === (raw ?? 'root'))
+  if (session === undefined)
+    throw new MicroUsageError(`--live-session must be ${LIVE_SESSIONS.join('|')}`)
+  return session
+}
+
 function usage<T>(fn: () => T): T {
   try {
     return fn()
@@ -210,10 +237,19 @@ function usage<T>(fn: () => T): T {
   }
 }
 
-function pickExercises(flags: ReadonlyMap<string, string>): MicroExercise[] {
-  return usage(() =>
-    grad.selectExercises(grad.EXERCISE_REGISTRY, flags.get('--only'), flags.get('--filter')),
-  )
+/** The selection; the scripted session keeps the exercises it can replay, and refuses a named one it cannot. */
+function pickExercises(
+  flags: ReadonlyMap<string, string>,
+  session: LiveSession,
+): readonly MicroExercise[] {
+  const only = flags.get('--only')
+  const picked = usage(() => grad.selectExercises(EXERCISE_REGISTRY, only, flags.get('--filter')))
+  if (session !== 'none') return picked
+  const replayable = picked.filter(hasReferenceProof)
+  const left = picked.filter(ex => !hasReferenceProof(ex)).map(exerciseLabel)
+  if (replayable.length === 0 || (only !== undefined && left.length > 0))
+    throw new MicroUsageError(`--live-session none: no reference proof for ${left.join(',')}`)
+  return replayable
 }
 
 /** Resolve a shard node to its ssh host alias via the pool config (the name itself when unlisted). */
@@ -246,7 +282,7 @@ export function parseArgs(argv: readonly string[]): MicroCliOptions {
     const flag = argv[i]!
     if (flag === '--reset-graduation') {
       const ids = argv[i + 1]?.startsWith('--') === false ? argv[(i += 1)]! : null
-      reset = ids === null ? 'all' : usage(() => grad.resetIds(grad.EXERCISE_REGISTRY, ids))
+      reset = ids === null ? 'all' : usage(() => grad.resetIds(EXERCISE_REGISTRY, ids))
       continue
     }
     if (BOOL_FLAGS.has(flag)) {
@@ -265,7 +301,9 @@ export function parseArgs(argv: readonly string[]): MicroCliOptions {
   const placement = parsePlacement(flags, bools.has('--local'))
   const dataDir = flags.get('--data-dir') ?? process.env.KOVO_DATA_DIR?.trim()
   const dryRun = bools.has('--dry-run')
-  if (!dataDir && placement.kind === 'local' && !dryRun && reset === null)
+  const noLlm = bools.has('--no-llm')
+  const liveSession = sessionFlag(flags.get('--live-session'), noLlm)
+  if (!dataDir && liveSession !== 'none' && placement.kind === 'local' && !dryRun && reset === null)
     throw new MicroUsageError('--data-dir (or KOVO_DATA_DIR) is required')
   const concurrency = positive(
     '--concurrency',
@@ -274,10 +312,11 @@ export function parseArgs(argv: readonly string[]): MicroCliOptions {
   if (!Number.isInteger(concurrency)) throw new MicroUsageError('--concurrency must be an integer')
   const stream = flags.get('--stream-jsonl')
   return {
-    exercises: pickExercises(flags),
+    exercises: pickExercises(flags, liveSession),
     budgetUsd: positive('--budget', flags.get('--budget') ?? '0.25'),
     timeoutSec: positive('--timeout-sec', flags.get('--timeout-sec') ?? '120'),
-    noLlm: bools.has('--no-llm'),
+    noLlm,
+    liveSession,
     out: flags.has('--out') ? resolve(flags.get('--out')!) : null,
     dataDir: dataDir ? resolve(dataDir) : null,
     profileFilter: flags.get('--profile-filter') ?? DEFAULT_PROFILE_FILTER,
@@ -474,120 +513,13 @@ export function createDoneSink(
 
 const stdoutLine = (line: string): void => void process.stdout.write(`${line}\n`)
 
-/** Run every teardown step; the first failure is rethrown after all of them ran. */
-async function teardown(steps: readonly (() => unknown)[]): Promise<void> {
-  const errors: unknown[] = []
-  for (const step of steps)
-    try {
-      await step()
-    } catch (err) {
-      errors.push(err)
-    }
-  if (errors.length > 0) throw errors[0]
-}
-
-/**
- * The engine runtime graph (~2k modules) loads only when a local sweep actually runs cells: `--dry-run`,
- * `--reset-graduation`, usage errors and remote placement never pay its startup CPU / RSS.
- */
-async function loadCellRuntime() {
-  const [{ getAppRuntime }, { runCell }, { codingSwarmEngine }, { createBroker }, { Store }, iso] =
-    await Promise.all([
-      import('../src/server/app-runtime.ts'),
-      import('../src/server/app/run-cell.ts'),
-      import('../src/server/engine/coding-swarm/coordinator-engine.ts'),
-      import('../src/server/execution.ts'),
-      import('../src/server/store.ts'),
-      import('./benchmark-realistic.ts'),
-    ])
-  const { acquireCredentialsDirEnv, prepareIsolatedDataDir } = iso
-  return {
-    getAppRuntime,
-    runCell,
-    codingSwarmEngine,
-    createBroker,
-    Store,
-    acquireCredentialsDirEnv,
-    prepareIsolatedDataDir,
-  }
-}
-
-function engineTwinRunner(
-  opts: MicroCliOptions,
-  sourceDataDir: string,
-  cellsRoot: string,
-  cell: Awaited<ReturnType<typeof loadCellRuntime>>,
-): MicroTwinRunner {
-  const { getAppRuntime, runCell, codingSwarmEngine, createBroker, Store } = cell
-  const { acquireCredentialsDirEnv, prepareIsolatedDataDir } = cell
-  const llm: RunLlmBinding = opts.noLlm ? { kind: 'disabled_no_llm' } : { kind: 'live' }
-  return async (ex, mode, ctl) => {
-    const dataDir = join(cellsRoot, `${ex.id}.${mode}`)
-    const steps: (() => unknown)[] = [] // teardown, newest first
-    try {
-      const iso = prepareIsolatedDataDir({ sourceDataDir, targetDir: dataDir })
-      steps.unshift(acquireCredentialsDirEnv(iso.credentialsDir))
-      const storage = new Store(dataDir)
-      steps.unshift(() => storage.close())
-      const runtime = getAppRuntime({ dataDir, store: storage })
-      steps.unshift(() => runtime.dispose())
-      const services = runtime.composeExecutionServices(storage, {}, createBroker)
-      steps.unshift(async () => (services.ownsBrowser ? services.browser.close() : undefined))
-      const app = await launchExercise(ex, mode)
-      steps.unshift(() => app.close())
-      const r = await runCell({
-        storage,
-        repo: { kind: 'whitebox', repoDir: app.repoDir },
-        llm,
-        services,
-        engine: codingSwarmEngine,
-        target: app.origin,
-        targetHosting: 'host_process', // `launchExercise` serves it from a plain host process
-        environment: 'local-lab',
-        capabilityTier: opts.capabilityTier,
-        goal: exerciseGoal(ex),
-        personas: app.personas.map(p => ({
-          id: p.id,
-          tenantId: p.tenantId,
-          role: p.role,
-          privilegeTier: p.privilegeTier,
-          authKind: 'bearer' as const,
-          secret: p.token,
-        })),
-        ...(opts.noLlm ? {} : { profileFilter: opts.profileFilter }),
-        budgetUsd: opts.budgetUsd,
-        maxDurationMs: opts.timeoutSec * 1000,
-        signal: ctl.signal,
-        observe: attemptTap(ctl),
-      })
-      return {
-        mode,
-        runId: r.runId,
-        ...persist.persistedTwinScore(r, {
-          engineId: codingSwarmEngine.id,
-          target: `${ex.id}.${mode}`,
-        }),
-        confirmedByOracle: r.engine?.confirmedByOracle ?? {},
-        terminalMetrics: r.terminalMetrics,
-        spendUsd: r.spendUsd,
-        durationMs: r.durationMs,
-        dbPath: join(dataDir, 'kovo.sqlite'),
-        providerUsage: providerUsageOf(r.tokenTelemetry),
-      }
-    } finally {
-      await teardown(steps)
-    }
-  }
-}
-
 async function runLocal(opts: MicroCliOptions, signal: AbortSignal): Promise<MicroExerciseScore[]> {
-  const sourceDataDir = opts.dataDir
-  if (!sourceDataDir) throw new MicroUsageError('--data-dir (or KOVO_DATA_DIR) is required')
   // The only targets are this script's own 127.0.0.1 fixtures; the fixture repos have no third-party deps to SCA-scan.
   process.env.KOVO_ALLOW_LOCAL_LAB = '1'
   process.env.KOVO_SCA_TRIVY ??= 'off'
   await verifyFixtures(opts.exercises)
-  const cell = await loadCellRuntime()
+  // The engine's module graph loads only when a local sweep really runs cells.
+  const { ENGINE_ID, engineTwinRunner } = await import('./lib/micro-exercise-twin-runner.ts')
   const cellsRoot = opts.cellsDir ?? mkdtempSync(join(tmpdir(), 'kovo-micro-cells-'))
   mkdirSync(cellsRoot, { recursive: true, mode: 0o700 })
   process.stderr.write(`run-micro-exercises: cells under ${cellsRoot} (retained for forensics)\n`)
@@ -601,10 +533,10 @@ async function runLocal(opts: MicroCliOptions, signal: AbortSignal): Promise<Mic
     concurrency: opts.concurrency,
     stopOnFirstConfirm: opts.stopOnFirstConfirm,
     signal,
-    runTwin: engineTwinRunner(opts, sourceDataDir, cellsRoot, cell),
+    runTwin: engineTwinRunner(opts, cellsRoot),
     onExerciseDone: score => done(microDoneRecord(score)),
     writeLive: stdoutLine,
-    engineId: cell.codingSwarmEngine.id,
+    engineId: ENGINE_ID,
     now: Date.now,
   })
 }
@@ -626,8 +558,10 @@ export function planShards(
 
 /** The child command a shard runs in its remote worktree (always `--local`, records on stdout). */
 export function shardCommand(opts: MicroCliOptions, shard: MicroShard): string {
-  const ids = shard.exercises.map(grad.exerciseLabel).join(',')
-  const llm = opts.noLlm ? '--no-llm' : `--profile-filter ${pool.shellQuote(opts.profileFilter)}`
+  const ids = shard.exercises.map(exerciseLabel).join(',')
+  const llm = opts.noLlm
+    ? '--no-llm'
+    : `--live-session ${opts.liveSession} --profile-filter ${pool.shellQuote(opts.profileFilter)}`
   const args =
     `--local --only ${ids} --all --concurrency ${opts.concurrency} --budget ${opts.budgetUsd} ` +
     `--timeout-sec ${opts.timeoutSec} --capability-tier ${opts.capabilityTier} --stream-jsonl - ${llm}` +
@@ -642,7 +576,7 @@ function runShard(
   groups: ProcessGroupSet,
 ): Promise<{ shard: MicroShard; code: number | null; scores: MicroExerciseScore[] }> {
   const { node } = shard
-  const job = `micro-${shard.exercises.map(grad.exerciseLabel).join('-')}`
+  const job = `micro-${shard.exercises.map(exerciseLabel).join('-')}`
   const cli = ['remote-exec', '--host', node.host, '--node-name', node.name, '--job-name', job]
   const args = [POOL_SCHEDULER, ...cli, '--cmd', shardCommand(opts, shard)]
   const child = groups.spawn(process.execPath, args, { stdio: ['ignore', 'pipe', 'pipe'] }) // own pgid: ssh too
@@ -685,7 +619,7 @@ async function runRemote(
     if (lost.length > 0)
       process.stderr.write(
         `run-micro-exercises: ${o.shard.node.name} exit=${o.code}${why} never reported ` +
-          `${lost.map(grad.exerciseLabel).join(',')}\n`,
+          `${lost.map(exerciseLabel).join(',')}\n`,
       )
   }
   const order = new Map(opts.exercises.map((ex, i) => [ex.id, i]))
@@ -709,9 +643,27 @@ function dryRunPlan(opts: MicroCliOptions): Record<string, unknown> {
       }
 }
 
+/** The sweep's scorecard with its loop metrics: every cell's, and the clean twins' Tier 1 false positives. */
+export interface MicroReport extends MicroScorecard {
+  readonly loop: LoopMetrics
+}
+
+async function reportOf(
+  opts: MicroCliOptions,
+  scores: readonly MicroExerciseScore[],
+  missing: number,
+): Promise<MicroReport> {
+  const { cleanTwinMetricsOf, sumLoopMetrics } = await import('./lib/loop-metrics.mts')
+  const measured = scores
+    .flatMap(s => [s.vuln.loop, s.clean.loop])
+    .flatMap(l => (l.kind === 'measured' ? [l.metrics] : []))
+  const loop = sumLoopMetrics([...measured, cleanTwinMetricsOf(scores.map(s => s.clean))])
+  return { ...buildScorecard(opts, scores, missing), loop }
+}
+
 async function main(
   argv: readonly string[],
-): Promise<{ card: MicroScorecard; opts: MicroCliOptions } | null> {
+): Promise<{ card: MicroReport; opts: MicroCliOptions } | null> {
   const parsed = parseArgs(argv)
   if (parsed.resetGraduation !== null) {
     const cleared = grad.resetGraduation(parsed.graduationLedger, parsed.resetGraduation)
@@ -728,10 +680,10 @@ async function main(
     process.stdout.write(`${JSON.stringify(dryRunPlan(opts), null, 2)}\n`)
     return null
   }
-  if (opts.exercises.length === 0) return { card: buildScorecard(opts, [], 0), opts } // all graduated
+  if (opts.exercises.length === 0) return { card: await reportOf(opts, [], 0), opts } // all graduated
   if (opts.placement.kind === 'remote') {
     const { scores, missing } = await runRemote(opts, opts.placement.nodes)
-    return { card: buildScorecard(opts, scores, missing), opts }
+    return { card: await reportOf(opts, scores, missing), opts }
   }
   const abort = new AbortController()
   const onSignal = (): void => abort.abort()
@@ -739,7 +691,7 @@ async function main(
   process.once('SIGTERM', onSignal)
   try {
     const scores = await runLocal(opts, abort.signal)
-    return { card: buildScorecard(opts, scores, 0), opts }
+    return { card: await reportOf(opts, scores, 0), opts }
   } finally {
     process.off('SIGINT', onSignal)
     process.off('SIGTERM', onSignal)
@@ -754,7 +706,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       if (opts.out) writeFileSync(opts.out, `${JSON.stringify(card, null, 2)}\n`)
       // In `--stream-jsonl -` (shard child) mode stdout carries records: the human scorecard goes to stderr.
       const human = opts.streamJsonl === '-' ? process.stderr : process.stdout
-      human.write(`${renderScorecard(card)}\n`)
+      human.write(`${renderScorecard(card)}\n${renderLoopMetrics(card.loop)}\n`)
       const t = card.totals
       const { completed, scheduled } = card.cleanTwins
       process.exitCode = t.engineErrors > 0 || t.falsePositives > 0 || completed < scheduled ? 1 : 0

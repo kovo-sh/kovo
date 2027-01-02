@@ -268,9 +268,13 @@ describe('a stop while Docker starts the labs again', { concurrency: true }, () 
     async t => {
       const pc = vmEngine(t)
       pc.world.answers = false
-      assert.deepEqual(await pc.down(), { kind: 'failed', reason: 'Connection refused' })
+      assert.deepEqual(await pc.down(), {
+        kind: 'failed',
+        reason: 'Connection refused',
+        unsure: null,
+      })
       rmSync(vmPaths(pc.dir).pidfile)
-      assert.deepEqual(await pc.down(), { kind: 'done', labs: [] })
+      assert.deepEqual(await pc.down(), { kind: 'done', labs: [], unsure: null })
     },
   )
 

@@ -155,13 +155,14 @@ describe('a signed-out redirect that stores a cookie', () => {
     assert.ok(!checkpointOf(s.ledger).includes('issued-1'), 'the value never surfaces')
   })
 
-  it('owes its own access verdict after another persona has one', () => {
+  it('stays a fact after the verdict of another persona, until its own', () => {
     const s = surface()
     s.send(CALLBACK, 'anonymous', 302, { location: '/', setCookie: SESSION })
     s.refute(CALLBACK, 'bob')
-    assert.deepEqual(s.redirectOps(), [CALLBACK])
+    const facts = () => [s.redirectOps(), s.row(CALLBACK).accessOpen]
+    assert.deepEqual(facts(), [[], [{ persona: 'anonymous', reason: 'anonymous_untested' }]])
     s.refute(CALLBACK, 'anonymous')
-    assert.deepEqual(s.redirectOps(), [])
+    assert.deepEqual(facts(), [[], undefined])
   })
 
   it('clean twin: a sign-in bounce, with or without a cookie, and a plain redirect stay unserved', () => {

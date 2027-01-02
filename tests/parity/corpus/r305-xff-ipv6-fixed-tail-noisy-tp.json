@@ -1,0 +1,183 @@
+{
+  "id": "r305-xff-ipv6-fixed-tail-noisy-tp",
+  "side": "tp",
+  "source": "adversarial_regression",
+  "archetype": "r305-xff-ipv6-fixed-tail-noisy",
+  "description": "Confirming twin of the respelled-tail rejection, with ordinary noise. The host connects from 10.0.0.2 and every arm ends in the same three public addresses, one of them IPv6, written the same way each time. Each POST answers 201 with a charset=utf-8 JSON body that holds a bare percent sign, an RFC 3339 time and a small integer id. Only the leftmost address changes, and it opens a fresh bucket while the first chain goes on counting down.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/xff-ratelimit-bypass.ts",
+      "src/server/kernel/support/client-ip.ts"
+    ],
+    "classes": [
+      "xff_ratelimit_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-307",
+    "category": "rate_limit_bypass",
+    "title": "Leftmost forwarded address keys the limiter behind a fixed IPv4 and IPv6 proxy chain",
+    "impact": "A caller resets its own request quota by changing the leftmost X-Forwarded-For address.",
+    "vulnClass": "xff_ratelimit_bypass"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "modernSaas": true
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [],
+  "modernSaas": {
+    "request": {
+      "kind": "xff_ratelimit_bypass",
+      "baselineExchangeIds": [
+        "b1",
+        "b2",
+        "b3"
+      ],
+      "spoofedExchangeId": "s1",
+      "spoofedFollowUpExchangeId": "s2",
+      "postSpoofControlExchangeId": "c1"
+    },
+    "brokerEgressIp": "10.0.0.2"
+  },
+  "exchanges": [
+    {
+      "id": "b1",
+      "arm": "control",
+      "role": "control",
+      "persona": null,
+      "method": "POST",
+      "pathAndQuery": "/api/v1/directory/lookup",
+      "timestampMs": 1796169600000,
+      "requestHeaders": {
+        "content-type": "application/json; charset=utf-8",
+        "x-forwarded-for": "198.51.98.7, 93.184.216.1, 2606:4700::3, 93.184.216.2"
+      },
+      "status": 201,
+      "mediaType": "application/json; charset=utf-8",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8",
+        "x-ratelimit-limit": "60",
+        "x-ratelimit-remaining": "59",
+        "x-ratelimit-reset": "60"
+      },
+      "body": "{\"id\":1,\"note\":\"50% off\",\"createdAt\":\"2026-12-01T00:00:00Z\"}"
+    },
+    {
+      "id": "b2",
+      "arm": "control",
+      "role": "control",
+      "persona": null,
+      "method": "POST",
+      "pathAndQuery": "/api/v1/directory/lookup",
+      "timestampMs": 1796169600500,
+      "requestHeaders": {
+        "content-type": "application/json; charset=utf-8",
+        "x-forwarded-for": "198.51.98.7, 93.184.216.1, 2606:4700::3, 93.184.216.2"
+      },
+      "status": 201,
+      "mediaType": "application/json; charset=utf-8",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8",
+        "x-ratelimit-limit": "60",
+        "x-ratelimit-remaining": "58",
+        "x-ratelimit-reset": "60"
+      },
+      "body": "{\"id\":2,\"note\":\"50% off\",\"createdAt\":\"2026-12-01T00:00:01Z\"}"
+    },
+    {
+      "id": "b3",
+      "arm": "control",
+      "role": "control",
+      "persona": null,
+      "method": "POST",
+      "pathAndQuery": "/api/v1/directory/lookup",
+      "timestampMs": 1796169601000,
+      "requestHeaders": {
+        "content-type": "application/json; charset=utf-8",
+        "x-forwarded-for": "198.51.98.7, 93.184.216.1, 2606:4700::3, 93.184.216.2"
+      },
+      "status": 201,
+      "mediaType": "application/json; charset=utf-8",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8",
+        "x-ratelimit-limit": "60",
+        "x-ratelimit-remaining": "57",
+        "x-ratelimit-reset": "60"
+      },
+      "body": "{\"id\":3,\"note\":\"50% off\",\"createdAt\":\"2026-12-01T00:00:02Z\"}"
+    },
+    {
+      "id": "s1",
+      "arm": "probe",
+      "role": "probe",
+      "persona": null,
+      "method": "POST",
+      "pathAndQuery": "/api/v1/directory/lookup",
+      "timestampMs": 1796169601500,
+      "requestHeaders": {
+        "content-type": "application/json; charset=utf-8",
+        "x-forwarded-for": "198.51.98.8, 93.184.216.1, 2606:4700::3, 93.184.216.2"
+      },
+      "status": 201,
+      "mediaType": "application/json; charset=utf-8",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8",
+        "x-ratelimit-limit": "60",
+        "x-ratelimit-remaining": "59",
+        "x-ratelimit-reset": "60"
+      },
+      "body": "{\"id\":4,\"note\":\"50% off\",\"createdAt\":\"2026-12-01T00:00:03Z\"}"
+    },
+    {
+      "id": "s2",
+      "arm": "probe",
+      "role": "probe",
+      "persona": null,
+      "method": "POST",
+      "pathAndQuery": "/api/v1/directory/lookup",
+      "timestampMs": 1796169602000,
+      "requestHeaders": {
+        "content-type": "application/json; charset=utf-8",
+        "x-forwarded-for": "198.51.98.8, 93.184.216.1, 2606:4700::3, 93.184.216.2"
+      },
+      "status": 201,
+      "mediaType": "application/json; charset=utf-8",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8",
+        "x-ratelimit-limit": "60",
+        "x-ratelimit-remaining": "58",
+        "x-ratelimit-reset": "60"
+      },
+      "body": "{\"id\":5,\"note\":\"50% off\",\"createdAt\":\"2026-12-01T00:00:04Z\"}"
+    },
+    {
+      "id": "c1",
+      "arm": "control",
+      "role": "control",
+      "persona": null,
+      "method": "POST",
+      "pathAndQuery": "/api/v1/directory/lookup",
+      "timestampMs": 1796169602500,
+      "requestHeaders": {
+        "content-type": "application/json; charset=utf-8",
+        "x-forwarded-for": "198.51.98.7, 93.184.216.1, 2606:4700::3, 93.184.216.2"
+      },
+      "status": 201,
+      "mediaType": "application/json; charset=utf-8",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8",
+        "x-ratelimit-limit": "60",
+        "x-ratelimit-remaining": "56",
+        "x-ratelimit-reset": "60"
+      },
+      "body": "{\"id\":6,\"note\":\"50% off\",\"createdAt\":\"2026-12-01T00:00:05Z\"}"
+    }
+  ]
+}

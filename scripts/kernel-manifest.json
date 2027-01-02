@@ -330,6 +330,7 @@
     "src/server/kernel/support/capability-lattice.ts",
     "src/server/kernel/support/carries-token.ts",
     "src/server/kernel/support/clean-wire-refusal.ts",
+    "src/server/kernel/support/client-ip.ts",
     "src/server/kernel/support/collection-membership.ts",
     "src/server/kernel/support/compute-expr-wire.ts",
     "src/server/kernel/support/conserved-balance-window.ts",
@@ -5037,6 +5038,9 @@
       "reachableFrom": [
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/kernel/oracles/missing-authentication-unauth-read.ts::evaluateAnonymousPrivateRead",
+        "src/server/oracle-invariants.ts::assessAuthorizationImpact",
+        "src/server/oracle-invariants.ts::assessImpactEvidence",
+        "src/server/proof-receipt.ts::verifyReceipt",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
     },
@@ -5048,6 +5052,16 @@
       "matchedExports": [],
       "reachableFrom": [
         "src/server/kernel/oracles/missing-authentication-unauth-read.ts::evaluateAnonymousPrivateRead"
+      ]
+    },
+    {
+      "file": "src/server/kernel/support/client-ip.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
     },
     {

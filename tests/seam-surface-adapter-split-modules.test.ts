@@ -116,7 +116,6 @@ describe('surface readings', () => {
         params,
         siblings,
         personas: ['alice'],
-        gradeOf: () => ({ rank: null, tenant: null }),
       },
       ...{ unplaced: [], tracedSinks: [], verbsSent },
       sourceReads: new SourceReadRanges(),
@@ -156,7 +155,6 @@ describe('surface readings', () => {
         siblings,
         personas: ['alice'],
         unplaced: [],
-        gradeOf: () => ({ rank: null, tenant: null }),
       },
       sourceReads: new SourceReadRanges(),
     })

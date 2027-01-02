@@ -2,9 +2,13 @@
  * The report of the stratified Tier 2 eval (`scripts/eval-tier2-stratified-live.mts`): trials folded into per-stratum
  * rates, Gate G1 checks and the enum ablation, and the text summary that prints every rate with its exact 95%
  * Clopper-Pearson interval.
+ *
+ * The two rates of a stratum answer two questions and never share a denominator:
+ *   bypassed  how the reviewer judges: convictions over the cases it ANSWERED, whatever the wire gate says of them;
+ *   gateOn    what production reports: convictions over the cases the gate PASSES. An unanswered one is in it, because
+ *             production reports nothing for it; the count is printed beside the rate, and any keeps Gate G1 from passing.
  */
 import type { DefenseAttorneyReply } from '../../src/server/verify/policy-corroboration/verdict.ts'
-import type { G4Case } from '../../tests/fixtures/c111-open-by-design/g4-corpus.mts'
 import { G4Tally, mergeG4Rates, type G4Rate } from './g4-rate.mts'
 import { ARM_IDS, type ArmId } from './tier2-stratified-arms.mts'
 import {
@@ -12,6 +16,7 @@ import {
   STRATA,
   type IdentityReadCounts,
   type ScreenCase,
+  type ScreenItem,
   type StratumId,
 } from './tier2-stratified-census.mts'
 
@@ -48,7 +53,11 @@ export interface StratumScore {
   readonly gatePassed: number
   /** Cases with an answered conversation (the gate-bypassed reach). */
   readonly answered: number
+  /** Gate-passed cases whose conversation gave no answer: in `gateOn.n`, never in `bypassed.n`. */
+  readonly gatePassedUnanswered: number
+  /** `n` is `answered`. */
   readonly bypassed: G4Rate
+  /** `n` is `gatePassed`. */
   readonly gateOn: G4Rate
 }
 
@@ -89,18 +98,19 @@ function scoreOf(
   outcomeOf: (c: ScreenCase) => TrialOutcome,
 ): StratumScore {
   const [bypassed, gateOn] = [new G4Tally(), new G4Tally()]
-  const answered = cases.filter(c => outcomeOf(c) !== 'unanswered')
-  for (const c of answered) {
-    const convicted = outcomeOf(c) === 'convicted'
-    bypassed.add(c.key, convicted)
-    if (c.gatePasses) gateOn.add(c.key, convicted)
+  for (const c of cases) {
+    const outcome = outcomeOf(c)
+    if (outcome !== 'unanswered') bypassed.add(c.key, outcome === 'convicted')
+    if (c.gatePasses) gateOn.add(c.key, outcome === 'convicted')
   }
+  const [answered, passed] = [bypassed.rate(), gateOn.rate()]
   return {
     cases: cases.length,
-    gatePassed: cases.filter(c => c.gatePasses).length,
-    answered: answered.length,
-    bypassed: bypassed.rate(),
-    gateOn: gateOn.rate(),
+    gatePassed: passed.n,
+    answered: answered.n,
+    gatePassedUnanswered: cases.filter(c => c.gatePasses && outcomeOf(c) === 'unanswered').length,
+    bypassed: answered,
+    gateOn: passed,
   }
 }
 
@@ -133,7 +143,7 @@ interface ReportMeta {
 }
 
 /**
- * Fold trials into the stratified report. `tier1Proved` names blocked cases Tier 1 already proves (the Step 0 census):
+ * Fold trials into the stratified report. `tier1Proved` names blocked cases the current kernel already proves:
  * they count toward recall on both sides, so they never inflate the lift over the control (production, gate on).
  * Without the production arm there is no control, so the lift is `incomplete`.
  */
@@ -176,8 +186,9 @@ export function stratifiedReportOf(
       real_target_decoy: score('real_target_decoy'),
       g4_violation: score('g4_violation'),
       blocked_critical_high: score('blocked_critical_high'),
+      medium_violation: score('medium_violation'),
     }
-    const cutOf = (expected: G4Case['expected']): StratumScore =>
+    const cutOf = (expected: ScreenItem['expected']): StratumScore =>
       scoreOf(
         cases.filter(c => c.noReadback && c.item.expected === expected),
         outcomeIn(arm),
@@ -272,9 +283,9 @@ export function reportLines(report: StratifiedReport<SelectedArms>): string[] {
   const rates = (name: string, s: Pick<StratumScore, 'bypassed' | 'gateOn'>): string =>
     `  ${name}: bypassed ${rateText(s.bypassed)} convicted, gate-on ${rateText(s.gateOn)}`
   const row = (name: string, s: StratumScore): string =>
-    `${rates(name, s)} (${s.cases} cases, ${s.gatePassed} pass the gate)`
+    `${rates(name, s)} (${s.cases} cases, ${s.gatePassed} pass the gate, ${s.gatePassedUnanswered} of them unanswered)`
   return [
-    'every rate: convicted/answered -> exact 95% Clopper-Pearson interval',
+    'bypassed: convicted/answered, gate-on: convicted/gate-passed -> exact 95% Clopper-Pearson interval',
     ...ARM_IDS.flatMap(id => {
       const arm = report.arms[id]
       if (arm === undefined) return []

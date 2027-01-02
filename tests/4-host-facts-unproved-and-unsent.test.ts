@@ -135,7 +135,7 @@ const word = (i: number): string =>
   `area-${[...String(i).padStart(4, '0')].map(d => 'bcdfghjklm'[Number(d)]).join('')}`
 
 describe('operations served to one persona', () => {
-  it('are open until a kernel settles them for that persona', () => {
+  it('are open until a kernel settles access there, whoever it judged', () => {
     const { adapter, answer, prove, root } = rootOver()
     const single = () => singlePersonaOps(adapter.coverage().open_operations)
     answer('GET /reports', 'mia', 200)
@@ -148,11 +148,10 @@ describe('operations served to one persona', () => {
     assert.deepEqual(single(), ['GET /reports', 'PATCH /orders/:id'])
     const reports = adapter.tally().open.find(r => r.pathTemplate === '/reports')
     assert.deepEqual(reports?.answeringPersonas, { mia: [200], max: [403] })
-    prove('PATCH /orders/7')
-    assert.equal(single().length, 2, 'ada was served and never judged')
     prove('PATCH /orders/7', 'ada', 'baseline_already_authorized')
     assert.equal(single().length, 2, 'a defect of the attempt settles nothing')
-    prove('PATCH /orders/7', 'ada')
+    prove('PATCH /orders/7')
+    assert.deepEqual(single(), ['GET /reports'], 'ada was served, and mia judged')
     prove('GET /reports')
     assert.deepEqual(single(), [])
   })

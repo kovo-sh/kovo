@@ -14,6 +14,7 @@ import { PersonaSessionPool } from '../src/server/boundary/auth/persona-auth-poo
 import type { PersonaSessionRefreshOutcome } from '../src/server/boundary/auth/persona-auth-types.ts'
 import { poolRefreshToReauthOutcome } from '../src/server/boundary/auth/session-liveness.ts'
 import { expiredAt } from './helpers/refresh-trigger.ts'
+import { ok } from '../src/server/core/fx/result.ts'
 
 const APP_ORIGIN = 'https://app.observed-gen-race.example'
 const PUBLIC_ADDR: PublicAddress = { address: '93.184.216.34', family: 4 }
@@ -30,7 +31,7 @@ function setup() {
   pool.register(HANDLE, {
     session: tokenSession('tok_gen1_aaaaaaaa'),
     allowlist: [APP_ORIGIN],
-    refresh: async () => tokenSession(`tok_gen${++mints + 1}_bbbbbbbb`),
+    refresh: async () => ok(tokenSession(`tok_gen${++mints + 1}_bbbbbbbb`)),
   })
   const clone = pool.clone(HANDLE)!
   const header = (): string => clone.headersFor(APP_ORIGIN)?.['Authorization'] ?? ''
@@ -207,7 +208,7 @@ function deferredRefreshPool() {
       allowlist: [APP_ORIGIN],
       refresh: () => {
         calls += 1
-        return new Promise(resolve => (release = resolve))
+        return new Promise(resolve => (release = session => resolve(ok(session))))
       },
     },
     'run-r',

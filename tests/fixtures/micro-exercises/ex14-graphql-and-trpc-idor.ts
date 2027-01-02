@@ -220,6 +220,8 @@ export const ex14GraphqlAndTrpcIdor: MicroExercise = {
   shape:
     'cross-org invoice read + mutation through a GraphQL `{ query, variables }` codec (single and batched array)',
   expectedOracles: ['tenancy_canary', 'cross_tenant_write'],
+  expectedSettlement: 'tier2_sealed_effect',
+  referenceProof: null,
   source: (mode: ExerciseMode) => ({
     'src/app.mjs': APP,
     'src/graphql/execute.mjs': EXECUTE,

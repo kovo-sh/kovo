@@ -10,7 +10,6 @@
 import assert from 'node:assert/strict'
 import { before, test, type TestContext } from 'node:test'
 import { chromium } from 'playwright-core'
-import { PersonaAuthError } from '../../src/server/boundary/auth/persona-auth-types.ts'
 import {
   ADA,
   BOB,
@@ -29,6 +28,7 @@ import {
   withPrograms,
   type Program,
 } from '../lab-firestore-sign-in-review-lab.ts'
+import { SignInFailed } from '../helpers/sign-in-result.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -184,7 +184,7 @@ test('a change that Firestore never answers ends the sign-in in its time, and it
       (error: unknown) => error,
     )
     t.diagnostic(`${path}: ${Date.now() - from} ms, with ${STEP_MS} ms for a step`)
-    assert.ok(failed instanceof PersonaAuthError, String(failed))
+    assert.ok(failed instanceof SignInFailed, String(failed))
     t.diagnostic(failed.message)
     assert.match(failed.message, reason)
     for (const secret of [ADA.password, 'eyJ']) assert.ok(!failed.message.includes(secret))

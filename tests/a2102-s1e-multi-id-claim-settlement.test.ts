@@ -1,7 +1,7 @@
 /**
- * One access-control verdict closes only the served id it tested (Rung 1, hermetic, `$0`, no internal mocks): a request that
- * names several served objects stays in the open work until each has a verdict of its own. Real host fact log, dispatch
- * ledger, served-id reader, verdict recorder, surface adapter and open-work list.
+ * One access-control verdict closes access control on its row and judges only the served id it tested (Rung 1, hermetic, `$0`,
+ * no internal mocks): on a request that names several served objects, `accessOpen` names whom no verdict judged on each of
+ * them. Real host fact log, dispatch ledger, served-id reader, verdict recorder, surface adapter and open-work list.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -64,6 +64,8 @@ function run(path = PATH) {
       .open_operations.find(r => r.method === 'POST' && r.pathTemplate.startsWith(path))
   return {
     row,
+    /** Whom the row names as not judged on every served id it was sent with. */
+    unjudged: () => (row()?.accessOpen ?? []).map(f => f.persona),
     owesAccess: () => row()?.outstandingProofFamilies.includes('authz') === true,
     /** One explored write the app answered `status`. */
     send: (persona: string, body: Fields, status = 201) => {
@@ -125,42 +127,36 @@ const swap = (...names: (keyof typeof FOREIGN)[]) => ({
 })
 
 describe('a write that names two served objects', () => {
-  it('TP: an enforced orderId leaves warehouseId open until it is proved and confirms', () => {
+  it('an enforced orderId closes the row and leaves warehouseId a fact until it is proved', () => {
     const s = run()
     s.send('ada', OWN)
     assert.deepEqual(s.row()?.wireObservedServedIdParams, ['orderId', 'warehouseId'])
     assert.deepEqual(s.prove('ada', OWN, swap('orderId')), bodyParam('orderId'))
-    assert.equal(s.owesAccess(), true)
-    assert.deepEqual(
-      s.row()?.servedOwners.map(o => o.prober),
-      ['ada'],
-    )
+    assert.deepEqual([s.owesAccess(), s.row()?.servedOwners, s.unjudged()], [false, [], ['ada']])
     s.prove('ada', OWN, swap('orderId'))
-    assert.equal(s.owesAccess(), true, 'a second verdict on orderId says nothing of warehouseId')
+    assert.deepEqual(s.unjudged(), ['ada'], 'a second one on orderId says nothing of warehouseId')
     assert.deepEqual(
       s.prove('ada', OWN, swap('warehouseId'), 'confirmed'),
       bodyParam('warehouseId'),
     )
-    assert.equal(s.owesAccess(), false)
+    assert.deepEqual([s.owesAccess(), s.unjudged()], [false, []])
   })
 
-  it('clean twin: both enforced close it, whatever else each round varied', () => {
+  it('clean twin: both enforced judge it whole, whatever else each round varied', () => {
     const s = run()
     s.send('ada', OWN)
     s.prove('ada', OWN, { ...swap('warehouseId'), note: 'second' })
-    assert.equal(s.owesAccess(), true)
+    assert.deepEqual([s.owesAccess(), s.unjudged()], [false, ['ada']])
     s.prove('ada', OWN, swap('orderId'))
-    assert.equal(s.owesAccess(), false)
-    assert.deepEqual(s.row()?.servedOwners, [])
+    assert.deepEqual([s.owesAccess(), s.row()?.servedOwners, s.unjudged()], [false, [], []])
   })
 
-  it('stays open after one verdict even where the prober was never served', () => {
+  it('closes on one verdict even where the prober was never served', () => {
     const s = run()
     s.send('ada', OWN, 403)
-    s.prove('ada', OWN, swap('orderId'))
     assert.equal(s.owesAccess(), true)
-    s.prove('ada', OWN, swap('warehouseId'))
-    assert.equal(s.owesAccess(), false)
+    s.prove('ada', OWN, swap('orderId'))
+    assert.deepEqual([s.owesAccess(), s.unjudged()], [false, []])
   })
 
   it('reads a refusal of both swapped at once as a verdict on neither', () => {
@@ -168,7 +164,7 @@ describe('a write that names two served objects', () => {
     s.send('ada', OWN)
     s.prove('ada', OWN, swap('orderId'))
     s.prove('ada', OWN, swap('orderId', 'warehouseId'))
-    assert.equal(s.owesAccess(), true, 'the orderId check alone explains it')
+    assert.deepEqual(s.unjudged(), ['ada'], 'the orderId check alone explains it')
   })
 
   it('lets rounds that name no parameter cover the last one left, and never two', () => {
@@ -176,9 +172,9 @@ describe('a write that names two served objects', () => {
     s.send('ada', OWN)
     for (const probe of [swap('orderId', 'warehouseId'), OWN])
       assert.deepEqual(s.prove('ada', null, probe), { kind: 'unattributed' })
-    assert.equal(s.owesAccess(), true)
+    assert.deepEqual(s.unjudged(), ['ada'])
     s.prove('ada', OWN, swap('orderId'))
-    assert.equal(s.owesAccess(), false)
+    assert.deepEqual(s.unjudged(), [])
   })
 
   it('keeps the verdicts of two personas apart', () => {
@@ -186,14 +182,11 @@ describe('a write that names two served objects', () => {
     for (const persona of ['ada', 'bob']) s.send(persona, OWN)
     s.prove('ada', OWN, swap('orderId'))
     s.prove('bob', OWN, swap('warehouseId'))
-    assert.equal(s.owesAccess(), true)
+    assert.deepEqual(s.unjudged(), ['ada', 'bob'])
     s.prove('ada', OWN, swap('warehouseId'))
-    assert.deepEqual(
-      s.row()?.servedOwners.map(o => o.prober),
-      ['bob'],
-    )
+    assert.deepEqual(s.unjudged(), ['bob'])
     s.prove('bob', OWN, swap('orderId'))
-    assert.equal(s.owesAccess(), false)
+    assert.deepEqual([s.owesAccess(), s.unjudged()], [false, []])
   })
 })
 
@@ -206,9 +199,9 @@ it('reads a GraphQL argument as the served id of the variable that has its name'
   const call = (variables: Fields) => ({ query, variables: { ...own, ...variables } })
   s.send('ada', call({}))
   s.prove('ada', call({}), call({ orderId: FOREIGN.orderId }))
-  assert.equal(s.owesAccess(), true)
+  assert.deepEqual(s.unjudged(), ['ada'])
   s.prove('ada', call({}), call({ warehouseId: FOREIGN.warehouseId }))
-  assert.equal(s.owesAccess(), false)
+  assert.deepEqual([s.owesAccess(), s.unjudged()], [false, []])
 })
 
 it('clean twin: a write that names one served object closes on one verdict, whatever it names', () => {

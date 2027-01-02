@@ -65,7 +65,7 @@ function evaluate(
       rawResponseBody: null,
       actor: 'anon',
       timestampMs: T0 + r.offsetMs,
-      egressIp: '203.0.113.5',
+      egressIp: '93.184.216.5',
       ...spanOf(r),
     })
     const digest = computeHostExchangeContentDigest(log.getExchange(r.id)!)
@@ -80,7 +80,7 @@ function evaluate(
       actor: 'anon',
       credentialFingerprint: 'a'.repeat(64),
       requestBodyHash: createHash('sha256').update(BODY, 'utf8').digest('hex'),
-      egressIp: '203.0.113.5',
+      egressIp: '93.184.216.5',
       requestHeaders,
       responseHeaders,
     }

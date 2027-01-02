@@ -222,6 +222,12 @@ const DYNAMIC_IMPORT_RESOLUTIONS: Readonly<Record<string, DynamicImportResolutio
     reason:
       'discoverDecisionPoints imports every decision-point module of the dir the one committed spec names',
   },
+  'tests/fixtures/micro-exercises/registry.ts': {
+    kind: 'scope',
+    dirs: ['tests/fixtures/micro-exercises'],
+    files: /\/ex\d+-[^/]+\.ts$/,
+    reason: 'discoverExercises imports every ex<N>-*.ts exercise of the one fixture dir',
+  },
   'scripts/serve.ts': {
     kind: 'modules',
     dir: 'src',

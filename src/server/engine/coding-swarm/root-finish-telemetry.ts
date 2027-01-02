@@ -37,7 +37,6 @@ import { proveDispositionOf } from './prove-rejection-disposition.ts'
 import { assertNever } from './seam-contracts.ts'
 import type { MethodSiblings } from './method-sibling-frontier.ts'
 import type { RefusedWriteRow } from './refused-write-lead.ts'
-import { personaGradesOf } from './access-settlement.ts'
 import type { RouteLedgerTally, SurfaceCoverage } from './seam-surface-adapter.ts'
 import { renderOpenWorkCounts } from './surface-rows.ts'
 import { isSwarmNonAuthzOracle } from './swarm-floor.ts'
@@ -54,8 +53,8 @@ export function recordFrontierConvergence(
   { surfaceLedger, personas }: Pick<MinimalSwarmRuntime, 'surfaceLedger' | 'personas'>,
   recordCounter: (name: string, delta: number) => void,
 ): void {
-  const [roster, gradeOf] = [(personas ?? []).map(p => p.id), personaGradesOf(personas ?? [])]
-  const stillOpen = sealedStillOpenOf(surfaceLedger.snapshot(), roster, gradeOf)
+  const roster = (personas ?? []).map(p => p.id)
+  const stillOpen = sealedStillOpenOf(surfaceLedger.snapshot(), roster)
   recordCounter(SEALED_STILL_OPEN_COUNTER, stillOpen)
 }
 

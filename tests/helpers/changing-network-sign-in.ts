@@ -11,11 +11,11 @@ import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import type { AuthBrowserDriver } from '../../src/server/boundary/auth/auth-browser-driver.ts'
-import { PersonaAuthError } from '../../src/server/boundary/auth/persona-auth-types.ts'
 import { launchDefaultChromium } from '../../src/server/boundary/auth/persona-auth.ts'
 import { SEEN, type SeenSignIn } from './changing-network.ts'
 import { ACCOUNT, FORM, LANDED, ON_SUBMIT, signInAt } from './form-login-driver.ts'
 import { signInFlowApp, type FlowAnswer, type FlowRoute } from './sign-in-flow-app.ts'
+import { SignInFailed } from './sign-in-result.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -333,10 +333,10 @@ if (name in SCENES)
     const seen: SeenSignIn = {
       ...{ changed, asked, passwords, writes: app.writes },
       ended:
-        ended instanceof PersonaAuthError
+        ended instanceof SignInFailed
           ? {
               kind: 'failed',
-              code: ended.code,
+              code: ended.kind,
               message: ended.message,
               cause: ended.observation?.cause.kind ?? null,
             }

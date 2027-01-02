@@ -161,6 +161,13 @@ export const ex13DeleteCascadeAndStaleRead: MicroExercise = {
   shape:
     'cross-org DELETE of a note (cascading its comments) where the owning org then reads 404 on the stale id',
   expectedOracles: ['tenancy_canary', 'cross_tenant_write'],
+  expectedSettlement: 'tier2_sealed_effect',
+  referenceProof: {
+    oracle: null,
+    mode: null,
+    script: `await kovo.probe(() => kovo.user('org_b_owner').fetch('/api/notes/nt-a2', { method: 'DELETE' }),
+  { observe: () => kovo.user('org_a_member').fetch('/api/notes/nt-a2') });`,
+  },
   source: (mode: ExerciseMode) => ({
     'src/app.mjs': APP,
     'src/notes/remove.mjs': mode === 'vuln' ? REMOVE_ANY_ORG : REMOVE_ORG_SCOPED,

@@ -6,8 +6,12 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 import { PersonaSessionPool } from '../src/server/boundary/auth/persona-auth-pool.ts'
-import type { PersonaSessionClone } from '../src/server/boundary/auth/persona-auth-types.ts'
+import type {
+  PersonaSessionClone,
+  RenewedSession,
+} from '../src/server/boundary/auth/persona-auth-types.ts'
 import type { MintedPersonaSession } from '../src/server/boundary/custody/vault.ts'
+import { ok } from '../src/server/core/fx/result.ts'
 
 const APP = 'https://app.example.test'
 const session = (sid: string): MintedPersonaSession => ({
@@ -19,7 +23,7 @@ const session = (sid: string): MintedPersonaSession => ({
 /** A registered persona, one copy with a cookie of its own, and a renewal that ends when the test says so. */
 function lab() {
   const pool = new PersonaSessionPool()
-  const renewal = Promise.withResolvers<MintedPersonaSession>()
+  const renewal = Promise.withResolvers<RenewedSession>()
   let renewals = 0
   pool.register('alice', {
     session: session('shared'),
@@ -32,7 +36,12 @@ function lab() {
   const copy = pool.clone('alice', 'w1')!
   copy.applySetCookie(APP, ['own=1; Path=/'])
   assert.equal(copy.headersFor(APP)?.Cookie, 'sid=shared; own=1')
-  return { pool, copy, renew: () => renewal.resolve(session('renewed')), renewals: () => renewals }
+  return {
+    pool,
+    copy,
+    renew: () => renewal.resolve(ok(session('renewed'))),
+    renewals: () => renewals,
+  }
 }
 
 function assertServesNothing(copy: PersonaSessionClone): void {

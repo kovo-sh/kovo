@@ -13,7 +13,6 @@ import { join, resolve } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { pathToFileURL } from 'node:url'
 import { registerLabVendorRoutesSchema } from '../src/domain.ts'
-import { PersonaAuthError } from '../src/server/boundary/auth/persona-auth-types.ts'
 import { personaSignIn } from '../src/server/boundary/custody/lab-sign-in-providers.ts'
 import { registerLabVendorRoutes } from '../src/server/boundary/custody/lab-vendor-routes.ts'
 import { Store } from '../src/server/store.ts'
@@ -22,6 +21,7 @@ import { outsideHost, type OutsideHost } from './helpers/outside-host.ts'
 import { chromiumGap, SESSION_COOKIE, signedInAs } from './helpers/real-sign-in-browser.ts'
 import { signInFlowApp } from './helpers/sign-in-flow-app.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { SignInFailed } from './helpers/sign-in-result.ts'
 
 const SKIP = await chromiumGap()
 const CDN = 'https://cdn.example.test'
@@ -66,8 +66,8 @@ async function signIn(
   return { ended, cdn, seen: app.seen }
 }
 
-function failure(ended: Awaited<ReturnType<typeof signInAt>>): PersonaAuthError {
-  assert.ok(ended instanceof PersonaAuthError, String(ended))
+function failure(ended: Awaited<ReturnType<typeof signInAt>>): SignInFailed {
+  assert.ok(ended instanceof SignInFailed, String(ended))
   return ended
 }
 
@@ -211,7 +211,7 @@ test('an account the app refuses is still told as that; the blocked host comes l
   const body = `${FORM}<script src="${CDN}/stats.js"></script>`
   const app = await signInFlowApp(t, { 'GET /login': { body }, 'POST /login': { body } })
   const refused = failure(await signInAt(app.origin))
-  assert.equal(refused.code, 'INVALID_CREDENTIALS')
+  assert.equal(refused.kind, 'credentials_refused')
   assert.match(refused.message, /^Browser login on .*blocked scripts of the page from cdn\.example/)
 })
 
