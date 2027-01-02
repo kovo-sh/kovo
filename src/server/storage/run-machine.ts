@@ -34,7 +34,7 @@ const phase = oneOf(Phase)
 /** What the run lost: nobody can end a run as complete without saying it. */
 const unfinished: Field<UnfinishedChecks> = { read: readUnfinishedChecks }
 
-export const Run = states({
+export const Run = states('storage.run.Run', {
   Waiting: { phase },
   Running: { phase },
   Paused: { phase },
@@ -45,7 +45,7 @@ export const Run = states({
 })
 export type Run = AnyOf<typeof Run>
 
-export const On = events({
+export const On = events('storage.run.On', {
   /** The next phase of a run that is not over. */
   Enter: { phase },
   /** The person agreed to go on: consent or the reviewed scope. */
