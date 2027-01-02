@@ -33,7 +33,7 @@ import { roundEphemeralJarSessionKey } from '../../broker-session-isolation.ts'
 import { isErr, ok, type Result } from '../../core/fx/result.ts'
 import type { ObservedAuthCustodyFacts } from '../../core/http/auth-custody-facts.ts'
 import { classifyAntiForgeryFormField } from '../../core/http/credential-headers.ts'
-import { hasMediaType, headerCI } from '../../core/http/header-read.ts'
+import { hasMediaType, type HeaderBag, headerCI } from '../../core/http/header-read.ts'
 import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import type { HostFactLog } from '../../host-fact-log.ts'
 import {
@@ -105,7 +105,7 @@ export type FormLoginDriveResult =
  * The control body the drive sends (caller anti-forgery fields dropped) and its credential field's raw value slot:
  * `with(v)` is that body carrying `v` there instead.
  */
-interface CredentialSlot {
+export interface CredentialSlot {
   readonly body: string
   readonly value: string
   readonly with: (value: string) => string
@@ -371,6 +371,30 @@ function withoutCallerAntiForgery(body: string): string {
     .join('&')
 }
 
+/**
+ * The field of a sign-in body that holds the account name `name`, and no other field does: `with(other)` is the same guess
+ * for another account (`null`: no such field).
+ */
+export function accountSlotOf(
+  headers: HeaderBag,
+  body: string,
+  name: string,
+): CredentialSlot | null {
+  const slot = (): CredentialSlot | string | null => {
+    if (hasMediaType(headers, 'application/json')) return jsonValueSlot(body, name)
+    if (!hasMediaType(headers, 'application/x-www-form-urlencoded')) return null
+    const own = withoutCallerAntiForgery(body)
+    const fields = [...new URLSearchParams(own)]
+    const [field, ...more] = fields.filter(([, value]) => value === name)
+    if (field === undefined || more.length > 0) return null
+    return fields.filter(([key]) => key === field[0]).length === 1
+      ? formFieldSlot(own, field[0], name)
+      : null
+  }
+  const found = slot()
+  return typeof found === 'string' ? null : found
+}
+
 function formSlot(body: string, other: string): CredentialSlot | string {
   const a = [...new URLSearchParams(body)]
   const b = [...new URLSearchParams(other)]
@@ -384,6 +408,11 @@ function formSlot(body: string, other: string): CredentialSlot | string {
   if (differing.length !== 1)
     return 'the guess and control forms differ in more or fewer than one field'
   const [key, value] = differing[0]!
+  return formFieldSlot(body, key, value)
+}
+
+/** The raw segment of the form field `key`, which the form holds once. */
+function formFieldSlot(body: string, key: string, value: string): CredentialSlot | string {
   const segments = body.split('&')
   const at = segments.findIndex(s => new URLSearchParams(s).keys().next().value === key)
   if (at < 0) return 'the credential field has no raw form segment'
@@ -417,6 +446,10 @@ function jsonSlot(body: string, other: string): CredentialSlot | string {
   const value = differing.length === 1 ? a[differing[0]!] : undefined
   if (typeof value !== 'string')
     return 'the guess and control differ in other than one string field'
+  return jsonValueSlot(body, value)
+}
+
+function jsonValueSlot(body: string, value: string): CredentialSlot | string {
   const literal = JSON.stringify(value)
   const at = body.indexOf(literal)
   if (at < 0 || body.indexOf(literal, at + 1) >= 0) return 'the credential value is not one literal'

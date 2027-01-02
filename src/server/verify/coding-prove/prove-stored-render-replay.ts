@@ -24,6 +24,13 @@ export interface RecordedStoredStep {
   readonly reads: readonly [RecordedProveExchange, ...RecordedProveExchange[]]
 }
 
+/** `b` re-sends `a`'s render verbatim (same persona, method, script-authored URL and body). */
+export const reissuesRender = (a: RecordedProveExchange, b: RecordedProveExchange): boolean =>
+  a.actorPersona === b.actorPersona &&
+  a.method === b.method &&
+  a.rawRequestUrl === b.rawRequestUrl &&
+  a.rawRequestBody === b.rawRequestBody
+
 /** What one settlement may still wait beyond the recorded pace, over all its replayed renders. */
 export interface ReplayPatience {
   remainingMs: number

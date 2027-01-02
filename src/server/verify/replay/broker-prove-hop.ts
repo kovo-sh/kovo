@@ -236,6 +236,7 @@ function recordBrokerProveHop(hop: BrokerProveHop): {
     ...hostCustodyFactStamps(
       hop.scriptRequest.hostCookieCustody,
       recordedRequestHeaders(req, res.reqHeaders),
+      raw?.requestCookie,
       // As `live-egress.ts`: the answer as the wire spelled it, never its masked octets.
       { status: res.status, body: res.bodyTruncated ? '' : (wire?.body ?? projected) },
     ),
