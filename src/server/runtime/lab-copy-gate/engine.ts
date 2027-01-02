@@ -187,7 +187,9 @@ export class Engine {
 
   /** Removes one thing; one that is not there is removed already. */
   async remove(path: readonly string[], query?: Query): Promise<Result<unknown, EngineFault>> {
-    return ifThere(await this.#call({ method: 'DELETE', path, ...(query !== undefined ? { query } : {}) }))
+    return ifThere(
+      await this.#call({ method: 'DELETE', path, ...(query !== undefined ? { query } : {}) }),
+    )
   }
 
   /** The tar of `path` in a container, running, paused or never started. Its first entry is named after `path`'s end. */
