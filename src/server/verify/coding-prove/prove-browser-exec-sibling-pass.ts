@@ -15,7 +15,6 @@
  */
 import { randomBytes } from 'node:crypto'
 import { KOVO_EXECUTION_ATTESTATION_BINDING } from '../../boundary/browser/scoped-browser.ts'
-import type { BrowserWriterPrivilege } from '../../kernel/causal/adapters/browser-exec-parity.ts'
 import { hasMediaType } from '../../core/http/header-read.ts'
 import { assertNever } from '../../run-status.ts'
 import {
@@ -133,7 +132,6 @@ interface StoredPair {
   readonly probe: BrowserAttestationRecord
   readonly twin: BrowserAttestationRecord | null
   readonly write: RecordedProveExchange | undefined
-  readonly writer: (persona: string, exchangeId: string) => BrowserWriterPrivilege
 }
 
 /** A silent twin no kernel pairs with `probe`: an error page, another page, or one never seen settled. */
@@ -144,7 +142,8 @@ const unusableTwin = (probe: BrowserAttestationRecord, twin: BrowserAttestationR
 
 /**
  * The pair proved a stored execution across two users on the round's own fork and lacks nothing but a usable clean twin.
- * A twin that called the binding at all never asks for another one.
+ * A twin that called the binding at all never asks for another one. Who wrote it is the kernel's to judge: a privileged
+ * writer's round stays rejected there, now beside a sealed clean twin.
  */
 export function lacksOnlyUsableTwin(state: Pick<RoundState, 'fork'>, pair: StoredPair): boolean {
   const { probe, twin, write } = pair
@@ -152,8 +151,6 @@ export function lacksOnlyUsableTwin(state: Pick<RoundState, 'fork'>, pair: Store
   if (pair.vulnClass !== XSS_STORED || write === undefined || probe.callbackCount === 0)
     return false
   if (write.actorPersona === probe.persona) return false
-  const writer = pair.writer(write.actorPersona, write.exchangeId)
-  if (writer !== 'low' && writer !== 'anon') return false
   return twin === null || (!calledBinding(twin) && unusableTwin(probe, twin))
 }
 

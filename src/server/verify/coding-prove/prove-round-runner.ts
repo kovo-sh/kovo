@@ -26,6 +26,11 @@ import { settlementTransportRejection } from './prove-transport-error.ts'
 import { PROOF_ROUND_IO } from './prove-explore.ts'
 import { type VmRejectionScope } from './vm-rejection-scope.ts'
 import { recordProveNote, type ProveScriptNote } from './prove-sandbox-api.ts'
+import {
+  recoveredVerdictOf,
+  settlementDueOf,
+  type ScriptPhaseOutcome,
+} from './prove-script-phase-outcome.ts'
 import { rejectedSettlement } from './prove-terminal-evidence.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { releaseRoundQuiesce, roundSettlementHoldsOf } from './prove-round-origin-lease.ts'
@@ -100,7 +105,7 @@ export interface ProveRoundRunner {
   readonly core: ProveHostCore
   /** Which vault credentials the proof's session reads present, fixed for both of its rounds. */
   readonly vaultAtomReads: VaultAtomReads
-  /** The round's script phase (`prove-host.ts`): a rejecting result on script failure, else `null`. */
+  /** The round's script phase (`prove-host.ts`). */
   readonly scriptPhase: ProveRoundScriptPhase
   /** The host's round settlement through the untouched kernel (`prove-host.ts` wires `settleRound`). */
   readonly settle: (
@@ -111,10 +116,7 @@ export interface ProveRoundRunner {
   ) => Promise<RoundExecutionResult>
 }
 
-/**
- * Run a proof round's script to completion, then halt it (`roundAbort`); a rejecting result on script failure (or a
- * refused quiet window, `quietWindowRefusalOf`), else `null`.
- */
+/** Run a proof round's script to completion, then halt it (`roundAbort`), and say how it ended. */
 export type ProveRoundScriptPhase = (
   core: ProveHostCore,
   round: 1 | 2,
@@ -129,7 +131,7 @@ export type ProveRoundScriptPhase = (
     /** Release the script's pending timers (a race replay runs the script once per twin). */
     readonly clearTimers: () => void
   },
-) => Promise<RoundExecutionResult | null>
+) => Promise<ScriptPhaseOutcome>
 
 /** C96 M3 fail-fast short-circuit of a round (`coding_prove.round<N>.short_circuit.<kind>`). */
 type RoundShortCircuit = 'lazy_quiesce_unacquired'
@@ -381,21 +383,24 @@ async function judgeRound(
   const { core } = runner
   const { state, roundAbort, vmContext, scope } = sandbox
   const { sibling } = state.fork
-  const scriptFailure =
-    (await heldForkRefusal(core, state, input)) ??
-    (await runner.scriptPhase(core, round, input, state, vmContext, scope, {
-      roundAbort,
-      timeoutMs,
-      cancel,
-      clearTimers: sandbox.timers.clearAll,
-    }))
+  const unforked = await heldForkRefusal(core, state, input)
+  const phase: ScriptPhaseOutcome =
+    unforked !== null
+      ? { kind: 'refused', result: unforked }
+      : await runner.scriptPhase(core, round, input, state, vmContext, scope, {
+          roundAbort,
+          timeoutMs,
+          cancel,
+          clearTimers: sandbox.timers.clearAll,
+        })
+  const due = settlementDueOf(state, input, phase)
   // The script phase halted the script (`roundAbort`): any straggling continuation now parks, while host
   // settlement (anonymous controls, settlement replays) runs under its own phase signal.
-  if (scriptFailure) {
+  if (due.kind === 'unsettled') {
     // Whatever a harmless pass rendered before its script failed is no clean twin.
     if (sibling.kind === 'harmless_sibling' && sibling.outcome.kind === 'captured')
       sibling.outcome = { kind: 'failed', reason: 'sibling_script_failed' }
-    return unsettled(scriptFailure)
+    return unsettled(due.result)
   }
   // A harmless pass stored no payload: there is nothing to judge, and its fork is already gone.
   if (sibling.kind === 'harmless_sibling') {
@@ -415,9 +420,16 @@ async function judgeRound(
   // Noted before the chain settles, so a chain transport failure keeps the closed round's facts.
   let hostGap: ClosedRound['hostGap'] = null
   let forkIsolation: AttestedForkIsolation | null = null
-  const close = async (result: RoundExecutionResult): Promise<RoundExecutionResult> => {
-    const closed = closeSettledRound(core, state, input, result)
+  const close = async (judged: RoundExecutionResult): Promise<RoundExecutionResult> => {
+    const result =
+      due.kind === 'stored_execution'
+        ? recoveredVerdictOf(due.fault, judged, settlementTap.causal)
+        : judged
+    if (due.kind === 'stored_execution' && result === due.fault) return result
+    const closed = closeSettledRound(core, state, due.input, result)
     hostGap = closed.hostGap
+    // A faulted script is judged on its stored execution alone, never on a chain it may not have finished.
+    if (due.kind === 'stored_execution') return closed.result
     await recordChainNavigations(state, sandbox.browserCustody, name => core.onCounter?.(name))
     return settleRoundChain(core, state, closed.result, input.oracle)
   }
@@ -426,7 +438,7 @@ async function judgeRound(
       // A forked round settles on the fork its probe ran in (disposed with the round, below).
       enterSettlementFork(state)
       const result = await withSettlementPacing(() =>
-        runner.settle(core, state, input, usedPlaintexts),
+        runner.settle(core, state, due.input, usedPlaintexts),
       )
       await withSettlementPacing(() => sendDecoyHandleRead(core, state, result))
       forkIsolation = countForkIsolation(state, core.onCounter)
@@ -441,6 +453,12 @@ async function judgeRound(
     const standing = await state.standingSettlement?.(ended)
     return standing ? tapSettlement(settlementTap, () => close(standing)) : ended
   })
+  // Nothing judged the stored execution: the script's own failure stays the round's.
+  if (due.kind === 'stored_execution') {
+    const isJudged = settled !== due.fault && settled.errorClass === undefined
+    core.onCounter?.(`coding_prove.script_fault.stored_execution.${isJudged ? 'judged' : 'unjudged'}`)
+    if (!isJudged) return unsettled(due.fault)
+  }
   const quiet = quietLeaseAskOf(
     quietWindowHoldOf(input.oracle),
     burstContaminatedBy(state, settled),

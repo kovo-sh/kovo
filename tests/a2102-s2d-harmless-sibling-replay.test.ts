@@ -108,6 +108,8 @@ interface Lab {
   readonly serves?: (n: number) => boolean
   /** Every checkout clones another starting state (absent: all clone the one frozen `S_0`). */
   readonly refreezes?: true
+  /** The role both users are declared with (`member` when absent). */
+  readonly role?: 'admin'
 }
 
 async function startLab(t: TestContext, app: App, { serves = () => true, refreezes }: Lab) {
@@ -194,7 +196,7 @@ async function prove(t: TestContext, app: App, script: string, options: Lab = {}
     send: run.send,
     personas: attestedPersonas(
       USERS.map(id => ({
-        ...{ id, tenant: 't-a', role: 'member', authenticated: true, routingHeaders: {} },
+        ...{ id, tenant: 't-a', role: options.role ?? 'member', authenticated: true, routingHeaders: {} },
       })),
     ),
     browserPort: {
@@ -255,6 +257,17 @@ describe('a payload stored on an append-only route (real Chromium)', () => {
         'other slots are as sent',
       )
     })
+})
+
+describe('a stored payload of a peer admin (real Chromium)', () => {
+  it('is replayed for its clean twin, and the kernel still refuses the privileged writer', async t => {
+    if (gap !== null) return t.skip(gap)
+    const { out, count, dump } = await prove(t, VULNERABLE, FEED, { role: 'admin' })
+    assert.equal(out.confirmed, false, dump)
+    assert.equal(count('attempted'), 1, dump)
+    assert.equal(count('not_confirmed'), 1, dump)
+    assert.ok(dump.includes('did not confirm beside it (xss_stored_privileged_writer)'), dump)
+  })
 })
 
 describe('a clean twin the replay cannot vouch for (real Chromium)', () => {

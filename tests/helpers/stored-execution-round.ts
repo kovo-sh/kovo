@@ -58,6 +58,12 @@ export interface RoundShape {
   readonly controlAt?: string
   /** How the server answers that page (`200` when absent). */
   readonly controlStatus?: number
+  /** What the script does right after its stored write, before (or instead of) opening the page that shows it. */
+  readonly afterWrite?: string
+  /** What the script does once its probe is over. */
+  readonly afterProbe?: string
+  /** The oracle a stored round is proved under (`xss_stored` when absent). */
+  readonly oracle?: string
 }
 
 /** A round the host settled, with what it saw of the page beside the kernel request. */
@@ -86,19 +92,21 @@ function proofOf(shape: RoundShape) {
       await kovo.probe(() => open('/posts/1002#' + encodeURIComponent(text)))`,
     }
   return {
-    oracle: 'xss_stored',
+    oracle: shape.oracle ?? 'xss_stored',
     script: `
       ${open}
       await kovo.control(() => open('${controlAt}'))
       await kovo.probe(async () => {
         const made = await kovo.user('${shape.sentBy ?? 'writer'}').fetch('/posts', { method: 'POST', json: { ${JSON.stringify(inputField)}: text } })
+        ${shape.afterWrite ?? ''}
         await open('${servedUnder}/' + (await made.json()).id)
-      })`,
+      })
+      ${shape.afterProbe ?? ''}`,
   }
 }
 
-/** One round on the real host: its outcome, and the kernel request it settled. */
-export async function settledRound(shape: RoundShape) {
+/** One round on the real host: its outcome, the browser requests the kernel evaluated, and the host's counters. */
+export async function provenRound(shape: RoundShape) {
   const { writer, viewer, inputField = 'text' } = shape
   const posts = new Map([['1001', 'plain post']])
   if (shape.scriptIn === 'address') posts.set('1002', 'plain post')
@@ -158,8 +166,10 @@ export async function settledRound(shape: RoundShape) {
     ...{ authenticated: true, routingHeaders: {} },
   })
   const ports = proveHostTestPorts(run.evidence)
+  const counters: string[] = []
   const host = createCodingProveHost({
     ...ports,
+    onCounter: name => void counters.push(name),
     runId: 'stored-sink-outranked-writer',
     targetOrigin: ORIGIN,
     personas: attestedPersonas([persona('writer', writer), persona('viewer', viewer)]),
@@ -181,7 +191,13 @@ export async function settledRound(shape: RoundShape) {
     },
   })
   const outcome = await host.runProofScript(proofOf(shape))
-  const round = evaluated.find(e => e.request.family === 'browser_exec')
+  return { outcome, counters, rounds: evaluated.filter(e => e.request.family === 'browser_exec') }
+}
+
+/** One round on the real host: its outcome, and the kernel request it settled. */
+export async function settledRound(shape: RoundShape) {
+  const { outcome, rounds } = await provenRound(shape)
+  const [round] = rounds
   assert.ok(round, JSON.stringify(outcome))
   return { outcome, ...round, shape }
 }
