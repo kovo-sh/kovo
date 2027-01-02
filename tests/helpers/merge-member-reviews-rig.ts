@@ -13,6 +13,7 @@ import { enqueueBranch, readQueue } from '../../scripts/lib/merge-train-queue-st
 import { applyBatchResults } from '../../scripts/lib/merge-train-settlement.mts'
 import type { GateRequest, GateResult } from '../../scripts/lib/merge-train-speculative.mts'
 import { HARMLESS, kernelRepo, ORACLE, oracle, OTHER, SHARED } from './kernel-review-first-repo.ts'
+import { withoutPrivateSources } from './private-sources.ts'
 
 const SCRIPTS = fileURLToPath(new URL('../../scripts', import.meta.url))
 const load = (rel: string) => import(pathToFileURL(join(SCRIPTS, rel)).href)
@@ -155,7 +156,8 @@ export function rig(t: TestContext) {
     return () => {
       for (const x of tickets) {
         const now = () => new Date(Date.now() - (60 - queued++) * 1000).toISOString()
-        enqueueBranch(x, { file, now })
+        // The entry reads commits of this checkout, which has none of the fixture's; the push of a landing checks them.
+        enqueueBranch(x, { file, now, env: withoutPrivateSources() })
       }
     }
   }
