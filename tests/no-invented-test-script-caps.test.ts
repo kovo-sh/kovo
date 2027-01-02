@@ -72,6 +72,34 @@ describe('no-invented-test-script-caps rejects invented cages', () => {
       'WALL-CLOCK-CEILING cpu.user / 1000 < 500',
     ])
   })
+
+  test('a destructured thread CPU-time delta (the 2000 ms scan bound that failed unrelated merge branches)', () => {
+    const src = [
+      'const started = process.threadCpuUsage()',
+      'const found = scanTree(ROOT)',
+      'const { user, system: sys } = process.threadCpuUsage(started)',
+      'const scanMs = Math.round((user + sys) / 1000)',
+      "assert.ok(scanMs < 2000, 'the scan stays parser-only')",
+      'const { length } = found',
+      'assert.ok(length < 2000)',
+      '',
+    ].join('\n')
+    assert.deepEqual(rules(TEST, src), ['WALL-CLOCK-CEILING scanMs < 2000'])
+
+    // The raw-text prefilter lets the same shape through to the parse.
+    const root = mkdtempSync(join(tmpdir(), 'kovo-caps-cpu-'))
+    try {
+      mkdirSync(join(root, 'tests'))
+      writeFileSync(join(root, 'tests/scan.test.ts'), src)
+      const violations = invariant.check(createRepoContext(root))
+      assert.ok(
+        violations.some(v => v.includes('WALL-CLOCK-CEILING `scanMs < 2000`')),
+        violations.join('\n'),
+      )
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
 })
 
 describe('no-invented-test-script-caps accepts bedrock and structural checks', () => {
