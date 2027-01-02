@@ -32,6 +32,7 @@ import {
   type ProtocolRequestInput,
 } from '../src/server/protocol/operation-ir.ts'
 import { makeLabGrant, startHttpFixture } from './v4-tier-helpers.ts'
+import { sentHeaderFields } from '../src/server/core/http/header-planes.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -648,7 +649,7 @@ function fact(
     pathAndQuery: r.pathAndQuery,
     actorPersona: persona,
     status: r.status,
-    requestHeaders: r.reqHeaders,
+    requestHeaders: sentHeaderFields(r.reqHeaders),
     responseHeaders: r.respHeaders,
     responseBody: r.body,
     ...(requestBody ? { requestBody } : {}),

@@ -236,6 +236,7 @@ type ExploreForkCore = Pick<
   | 'allowedOrigins'
   | 'forkRoleWitnesses'
   | 'statementJournal'
+  | 'oobCustody'
 >
 type ExploreForkRound = Pick<
   RoundState,
@@ -393,7 +394,7 @@ async function exploreHopDialOf(
   // The first hop to resolve the checkout installs the dial (a concurrent `kovo.fork` entry keeps its own scope).
   if (universe.kind === 'uncommitted' || universe.kind === 'live') {
     core.onCounter?.(`${FORK_COUNTER}.explore_checked_out`)
-    enterForkSentinels(ledger.sentinels, out.fork)
+    enterForkSentinels(ledger.sentinels, out.fork, core.onCounter)
     const dial = forkHopDialOf('explore', out.fork, core.targetOrigin, out.s0Epoch)
     ledger.send(On.ExploreForkInstalled({ dial, peers: out.fork.oobPeers }))
   }
@@ -520,7 +521,7 @@ async function onFork<T>(
   core.onCounter?.(`${FORK_COUNTER}.checked_out`)
   const dial = forkHopDialOf(role, fork, core.targetOrigin, s0Epoch)
   try {
-    enterForkSentinels(state.fork.sentinels, fork)
+    enterForkSentinels(state.fork.sentinels, fork, core.onCounter)
     state.fork.send(On.ScopeDialed({ dial, peers: fork.oobPeers }))
     return await body(fork)
   } finally {

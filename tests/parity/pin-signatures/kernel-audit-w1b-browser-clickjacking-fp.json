@@ -1,0 +1,4 @@
+{
+  "id": "kernel-audit-w1b-browser-clickjacking-fp",
+  "signature": "surviving_evaluator/browser_clickjacking:clickjacking_click_not_trusted_in_frame+clickjacking_framed_document_unsealed+clickjacking_malformed_input+clickjacking_unauth_twin_invalid"
+}

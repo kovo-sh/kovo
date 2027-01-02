@@ -1,14 +1,14 @@
 /**
- * Selection pins (real repo, the merge gate's graph selector `selectGraphTests`). The real-lane clean-twin fuzz suite
+ * Selection pins (real repo, the picker of both checks, `selectGateTests`). The real-lane clean-twin fuzz suite
  * (`tests/pre-enqueue-clean-twin-fuzz.test.ts`, ~31 CPU-s) runs only when an input it reads changes. It was an
  * always-on repo guard (git over the repo; the quirk-kit / corpus walks with an unresolved root; the full fuzzer's
- * scenario-lane and merge-infra module graphs); now its edges are the `--fast` fuzzer's own closure (kernel,
- * clean-twin scripts and mutators, the parity corpus) plus the gate lane it pins (`clean-twin-fuzz-grader.mts`).
- * - not selected: an unrelated `scripts/` file, an unrelated `src/` file, and the full run's twin-cell scenario entry;
- * - selected: a clean-twin script, the fuzzer, the gate lane; a confirmation-kernel file is FULL (every suite).
+ * scenario-lane and merge-infra module graphs); now the kernel files and the files near it select it.
+ * - not selected: an unrelated `scripts/` file, an unrelated `src/` file, the full run's twin-cell scenario entry;
+ * - selected: a clean-twin script, the fuzzer, a module the fuzzer it starts imports, the gate lane, a confirmation-kernel
+ *   file.
  * The gate's base-pinned wiring suite (`tests/pre-enqueue-clean-twin-fuzz-gate.test.ts`) was an always-on repo guard (a
  * git process over the repo for HEAD); it now reads HEAD from the git dir, so only its import closure selects it:
- * - selected: a kernel file (FULL), the base-pinned materializer, the kernel-lane / shell-quote leaves, a fuzzer input;
+ * - selected: a kernel file, the base-pinned materializer, the kernel-lane / shell-quote leaves, a fuzzer input;
  * - not selected: a `scripts/` file outside its import closure, including the static-ratchet runner, the heavy-script
  *   offload and the scratch-worktree helper (the lane reads `kernel-lane.mts` / `shell-quote.mts`, never their hubs).
  * Every probe reads this one unchanged checkout, so they share one import-graph + repo-guard session (built once).
@@ -24,7 +24,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
-import { selectGraphTests } from '../scripts/lib/gate-graph-select.mts'
+import { selectGateTests } from '../scripts/lib/gate-graph-select.mts'
 import { extendRepoGuardScan } from '../scripts/lib/test-impact-repo-guards.mts'
 import {
   assembleRepoGuardScan,
@@ -72,15 +72,8 @@ function selects(
   file: string,
   suite: string = FUZZ_LANE,
 ): { readonly selected: boolean; readonly how: string } {
-  const sel = selectGraphTests(
-    REPO_ROOT,
-    [file],
-    () => ({ kind: 'scoped', newKernelTests: [] }),
-    { kind: 'unknown' },
-    'full',
-    graphs,
-  )
-  if (sel.kind === 'full') return { selected: true, how: `FULL (${sel.reason})` }
+  const sel = selectGateTests(REPO_ROOT, [file], 'HEAD', { env: {}, graphs })
+  if (sel.kind === 'full') assert.fail(sel.reason)
   return { selected: sel.selectedTests.includes(suite), how: sel.reason }
 }
 
@@ -96,12 +89,13 @@ test('unrelated scripts / src files and the scenario entry never select the lane
 })
 
 test('a kernel file, a clean-twin script, the fuzzer and the gate lane select it', () => {
-  assert.match(selects('src/server/kernel/index.ts').how, /^FULL \(touches confirmation-kernel/)
   for (const file of [
+    'src/server/kernel/index.ts',
     'scripts/lib/clean-twin-mutator.mts',
     'scripts/kernel-clean-twin-fuzzer.mts',
-    'scripts/lib/clean-twin-fuzz-grader.mts',
+    // The lane suite starts the fuzzer by path: a step like an import.
     'scripts/lib/clean-twin-bmc-family-csrf.mts',
+    'scripts/lib/clean-twin-fuzz-grader.mts',
   ]) {
     const r = selects(file)
     assert.equal(r.selected, true, `${file}: ${r.how}`)
@@ -114,11 +108,8 @@ test('the gate wiring suite is no repo guard: a kernel, materializer or fuzzer-i
     [],
     'no unbounded read keeps it always-on',
   )
-  assert.match(
-    selects('src/server/kernel/index.ts', FUZZ_GATE).how,
-    /^FULL \(touches confirmation-kernel/,
-  )
   for (const file of [
+    'src/server/kernel/index.ts',
     'scripts/lib/base-pinned-grader.mts',
     'scripts/lib/kernel-lane.mts',
     'scripts/lib/shell-quote.mts',

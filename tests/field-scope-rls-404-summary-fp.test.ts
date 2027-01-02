@@ -2,7 +2,7 @@
 /**
  * c60-845739f7ed `field_scope_rls`: a whole-record 404 is not a field mask inside one tenant. A clean app may answer a
  * same-tenant peer 404 on the detail route and still list a summary of the record to that peer, so the shape is
- * ambiguous on the wire and fails closed at Tier 1. A field nulled or omitted in a 2xx, and a cross-tenant 404, confirm.
+ * ambiguous on the wire and fails closed at Tier 1, and so does a cross-tenant 404 (FP-05). A field nulled or omitted in a 2xx confirms.
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -88,8 +88,14 @@ test('TP twin: a same-tenant peer whose detail read nulls or omits the field rea
   }
 })
 
-test('TP twin: a cross-tenant reader answered 404 with no grant reads the field off the list', () => {
-  const v = judge(pinned('p0-fs404-cross-tenant-hidden-summary-tp'))
+test('clean twin: a cross-tenant 404 hides the record, so it leaves the policy open', () => {
+  const v = judge(pinned('p0-fs404-cross-tenant-hidden-summary-record-denied-fp'))
+  assert.equal(v.confirmed, false)
+  assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
+})
+
+test('TP twin: a cross-tenant reader served the record with the field nulled reads it off the list', () => {
+  const v = judge(pinned('p0-fs404-cross-tenant-hidden-summary-field-mask-tp'))
   assert.equal(v.confirmed, true, `${v.rejectedBy}: ${v.reason}`)
   assert.equal(v.evidence.lowActor, 'cy')
 })

@@ -160,7 +160,7 @@ describe('(3) a forked round reads no live DB', () => {
     }
     const round = { fork: newSharedRoundForkLedger() }
     assert.equal(snapshotPortOn(core, round, { kind: 'fork', role: 'probe', fork }), null)
-    assert.deepEqual(counters, ['coding_prove.db_bracket.fork_unbracketed'])
+    assert.deepEqual(counters, ['coding_prove.db_bracket.fork_unbracketed.not_probe_fork'])
     assert.equal(snapshotPortOn(core, round, { kind: 'canonical' }), core.dbSnapshots)
   })
 })

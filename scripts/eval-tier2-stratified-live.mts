@@ -51,7 +51,10 @@ import {
   type BoundPinnedRepoReviewer,
   type ReviewerSession,
 } from '../src/server/orchestration/pinned-repo-reviewer.ts'
-import { privateModelProfiles } from '../src/server/runtime/llm/model-settings.ts'
+import {
+  privateModelProfiles,
+  type ResolvedModelProfile,
+} from '../src/server/runtime/llm/model-settings.ts'
 import { Store } from '../src/server/store.ts'
 import {
   argueVerdict,
@@ -74,6 +77,7 @@ import {
   type VerdictConfidence,
 } from '../src/server/verify/policy-corroboration/verdict.ts'
 import { stageAppRepo } from '../tests/fixtures/c111-open-by-design/g4-corpus.mts'
+import { registerBenchmarkProviderHooks } from './lib/benchmark-provider-hooks.ts'
 import { BwrapWorkerBackend } from './lib/bwrap-worker-backend.mts'
 import { isLockedModel, operatorModelCustody, seedScanStore } from './lib/eval-model-custody.mts'
 import {
@@ -256,7 +260,35 @@ export function dryRun(
 // Live run
 // ------------------------------------------------------------------------------------------------
 
-interface LiveOptions {
+interface EvalProfileFilters {
+  readonly allowFlashFamily?: boolean
+  readonly excludeProfiles?: readonly string[]
+}
+
+const FLASH_FAMILY_MODEL = /^(?:deepseek(?:-ai)?\/?)?deepseek-v4\.1-flash(?:-(?:1017|1214))?$/i
+
+export function selectEvalProfiles<
+  T extends Pick<ResolvedModelProfile, 'name' | 'model' | 'priority'>,
+>(
+  profiles: readonly T[],
+  { allowFlashFamily = false, excludeProfiles = [] }: EvalProfileFilters = {},
+): T[] {
+  const exclusions = excludeProfiles
+    .flatMap(value => value.split(','))
+    .map(token => token.trim().toLowerCase())
+    .filter(Boolean)
+  const matchesModel = allowFlashFamily
+    ? ({ model }: T) => FLASH_FAMILY_MODEL.test(model)
+    : isLockedModel
+  const selected = profiles.filter(profile => {
+    if (!matchesModel(profile)) return false
+    const searchable = `${profile.name}\n${profile.model}`.toLowerCase()
+    return !exclusions.some(token => searchable.includes(token))
+  })
+  return allowFlashFamily ? selected.sort((a, b) => b.priority - a.priority) : selected
+}
+
+interface LiveOptions extends EvalProfileFilters {
   readonly cases: readonly ScreenCase[]
   /** The bundle the `bundle` cases came from (`null`: there are none). */
   readonly corpus: Tier2Corpus | null
@@ -277,12 +309,8 @@ function openSession(
   storage: Store,
   opts: LiveOptions,
   backend: BwrapWorkerBackend,
+  profiles: readonly ResolvedModelProfile[],
 ): ReviewerSession {
-  const profiles = privateModelProfiles(storage).filter(isLockedModel)
-  if (profiles.length === 0)
-    throw new Error(
-      `${opts.dataDir} has no enabled ${DEFAULT_PROVIDER.model} profile with a readable key`,
-    )
   const project = storage.createProject({
     requestId: randomUUID(),
     name: 'unified-tier2-stratified-fp',
@@ -347,6 +375,7 @@ interface AppBatch {
 }
 
 export interface LiveReport extends StratifiedReport {
+  readonly selectedProfiles: readonly Pick<ResolvedModelProfile, 'name' | 'model'>[]
   /** The bundle the run measured (`null`: none was given). */
   readonly corpusDigest: string | null
   readonly abortedEarly: boolean
@@ -372,8 +401,15 @@ async function runLive(opts: LiveOptions): Promise<LiveReport> {
     workspace: { id: storage.workspace.id, directory: storeDir },
   })
   const batches = new Map<PinnedRepo, AppBatch>()
+  const unregisterProviderHooks = registerBenchmarkProviderHooks()
   try {
-    const session = openSession(storage, opts, backend)
+    const profiles = selectEvalProfiles(privateModelProfiles(storage), opts)
+    const [primary] = profiles
+    if (primary === undefined) {
+      const model = opts.allowFlashFamily ? 'DeepSeek V4.1 Flash' : DEFAULT_PROVIDER.model
+      throw new Error(`${opts.dataDir} has no enabled ${model} profile with a readable key`)
+    }
+    const session = openSession(storage, opts, backend, profiles)
     const wall = openReviewWall(
       { signal: brandPhase2AbortSignal(session.graph.signal), runtime: session.graph.runtime },
       opts.wallMs,
@@ -435,13 +471,14 @@ async function runLive(opts: LiveOptions): Promise<LiveReport> {
         },
       )
       const meta = {
-        model: DEFAULT_PROVIDER.model,
+        model: primary.model,
         spendUsd: [...batches.values()].reduce((usd, b) => usd + b.reviewer.spendUsd(), 0),
         tier1Proved: new Set(opts.cases.flatMap(c => (c.tier1Proved ? [c.item.id] : []))),
       }
       const report: LiveReport = {
         ...stratifiedReportOf(opts.cases, trials, meta),
         ...progress,
+        selectedProfiles: profiles.map(({ name, model }) => ({ name, model })),
         corpusDigest: opts.corpus?.digest ?? null,
         maxDecoyFp: opts.maxDecoyFp ?? null,
         shuffleSeed: opts.shuffleSeed,
@@ -462,6 +499,7 @@ async function runLive(opts: LiveOptions): Promise<LiveReport> {
       try {
         await backend.close()
       } finally {
+        unregisterProviderHooks()
         storage.close()
         rmSync(work, { recursive: true, force: true })
       }
@@ -492,6 +530,8 @@ const USAGE = `Usage: node scripts/eval-tier2-stratified-live.mts --dry-run | --
   --dry-run              build and validate every brief of the selected arms ($0, offline)
   --census               partition the create cases and recorded replies ($0, offline)
   --live                 run every conversation on ${DEFAULT_PROVIDER.model} (spends money)
+  --allow-flash-family   allow DeepSeek V4.1 Flash 1017, 1214 and alias profiles in descending priority order
+  --exclude-profile <substr>  exclude matching profile names or model IDs (case-insensitive, repeatable, comma-separated)
   --corpus <dir>         recorded kovo.tier2-corpus/v1 bundle of real-app decoys and violations
   --real-corpus <root>   private corpus (apps/ + cases/) of real-target decoys and blocked Critical/High cases
   --cases <id,id>        only these corpus case ids
@@ -510,6 +550,8 @@ async function main(argv: readonly string[]): Promise<number> {
       options: {
         'dry-run': { type: 'boolean', default: false },
         live: { type: 'boolean', default: false },
+        'allow-flash-family': { type: 'boolean', default: false },
+        'exclude-profile': { type: 'string', multiple: true },
         corpus: { type: 'string' },
         'real-corpus': { type: 'string' },
         cases: { type: 'string' },
@@ -608,6 +650,8 @@ async function main(argv: readonly string[]): Promise<number> {
       concurrency: Math.ceil(positive('--concurrency', values.concurrency)),
       maxDecoyFp,
       shuffleSeed,
+      allowFlashFamily: values['allow-flash-family'],
+      excludeProfiles: values['exclude-profile'] ?? [],
       signal: interrupt.signal,
     })
     const lines = reportLines(report)

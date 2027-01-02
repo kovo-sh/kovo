@@ -3,14 +3,15 @@
  * host owns every credential byte; the script (LLM) owns navigation and differential input synthesis.
  *
  * Two closed modes (`AuthHandshakeSpec`, exhaustive `assertNever`):
- *  - `persona_login`: replays a vault persona's upstream login `repeat` times (`anon.loginAs(owner)`: once).
+ *  - `persona_login`: replays a vault persona's upstream login once (`anon.loginAs(owner)`).
  *    Every login is a frozen `SessionGeneration` (`broker-session-generations.ts`) addressed by a branded
  *    `<persona>#g<n>` `SessionGenerationId`, stamped with a `mintedCredentialFingerprint` bound under the run-scoped
  *    broker HMAC (`WireBindingHmac`). Cookies, Bearer tokens and custom auth headers are all just minted header values
  *    (provenance-masked, never a name wordlist).
  *  - `external_flow`: script-synthesized OAuth / OIDC / SSO / magic-link steps; the host follows each step's redirect
  *    chain strictly inside the run's `allowedOrigins`, and installs the session credential a step names (`Set-Cookie`,
- *    or a response JSON leaf installed as a Bearer / custom header) into a host-held jar. Principal attribution rests
+ *    or a response JSON leaf installed as a Bearer / custom header) into a host-held jar. A `4xx` / `5xx` response never
+ *    establishes a session, whatever cookie it sets: a refused sign-in step fails as `login_rejected`. Principal attribution rests
  *    only on a wire-observed IdP-origin compact JWS (`sub` / `email_verified`) host-bound to EVERY session credential
  *    the flow ends with (`attestedIdToken`); a distinct principal is attributed ONLY when that token says
  *    `email_verified !== true` AND the operator declares >= 2 tenants; the attributed principal is namespaced by IdP
@@ -33,6 +34,7 @@ import {
 } from '../../boundary/auth/factor-custody.ts'
 import { randomBytes } from 'node:crypto'
 import type { HeaderBag } from '../../core/http/header-read.ts'
+import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
 import { creditReading, parseWireJsonText } from '../../core/json/wire-json.ts'
 import type {
   RoundlessHttpRequest,
@@ -41,7 +43,10 @@ import type {
 } from '../../core/ports/kovo-scan-runtime.ts'
 import type { RuntimeForkDial } from '../../core/ports/kovo-scan-runtime-http.ts'
 import { decodeJwtClaims } from '../../boundary/auth/auth-credential-codec.ts'
-import type { PersonaLoginUniverse } from '../../boundary/custody/vault-persona-slots.ts'
+import {
+  vaultSlotsHeld,
+  type PersonaLoginUniverse,
+} from '../../boundary/custody/vault-persona-slots.ts'
 import type { JarCookieEntry } from '../../boundary/transport/broker-jar.ts'
 import { parseSetCookieHeaderEntries } from '../../boundary/transport/broker-jar-cookies.ts'
 import {
@@ -56,6 +61,7 @@ import {
   selectEligibleJarCookies,
 } from '../../boundary/transport/broker-hop-cookies.ts'
 import { type NamedSecret, redactExactValues } from '../../redact.ts'
+import { nextFlowHop, substituteSecrets } from './prove-auth-handshake-hop.ts'
 import {
   type AuthHandshakeSpec,
   type CredentialCapture,
@@ -64,17 +70,8 @@ import {
   misuse,
   parseAuthHandshakeSpec,
 } from './prove-auth-handshake-spec.ts'
-import {
-  PLAIN_CARRIER,
-  holdsSecretPlaceholder,
-  requestFactors,
-  resolveSecretPlaceholders,
-  type SecretCarrier,
-  type SecretPlaceholderEntry,
-  type SecretRefusal,
-} from './prove-secret-placeholders.ts'
+import { requestFactors, type SecretPlaceholderEntry } from './prove-secret-placeholders.ts'
 import { headerOf } from './prove-wire-diff.ts'
-import { wireKeyRecord } from '../wire-key-fold.ts'
 import type { AuthHandshakeFailureReason } from './sdk-surface-types.ts'
 
 /** Live counter: one persona login generation minted. */
@@ -269,7 +266,11 @@ export function kovoSecretPlaceholder(
   slot: string,
 ): string {
   if (session.port.vaultSecret(persona, slot) === null) {
-    throw misuse(`user.secret: no vault value for ${persona}/${slot}`)
+    const held = vaultSlotsHeld(s => session.port.vaultSecret(persona, s))
+    throw misuse(
+      `user.secret: no vault value for ${persona}/${slot} (slots it holds: ${held.join(', ') || 'none'}; ` +
+        "a one-time code is kovo.mint('stepUpFactor', { persona }))",
+    )
   }
   const placeholder = `kovo-secret-${randomBytes(12).toString('hex')}`
   session.placeholders.set(placeholder, { kind: 'vault', persona, slot })
@@ -280,12 +281,6 @@ export function kovoSecretPlaceholder(
 // Spec
 
 export type { AuthHandshakeSpec, CredentialCapture }
-
-export interface MintedGeneration {
-  readonly generation: SessionGenerationId
-  readonly mintedCredentialFingerprint: WireBindingHmac
-  readonly mintedAt: number
-}
 
 /** Agent-visible hop of an external flow: masked URL, status and masked body. */
 export interface VisibleHop {
@@ -298,7 +293,8 @@ export type AuthHandshakeResult =
   | {
       readonly ok: true
       readonly mode: 'persona_login'
-      readonly generations: readonly MintedGeneration[]
+      readonly generation: SessionGenerationId
+      readonly mintedCredentialFingerprint: WireBindingHmac
     }
   | {
       readonly ok: true
@@ -328,7 +324,7 @@ export function runProveAuthHandshake(
   const live = AbortSignal.any([signal, session.closed])
   switch (spec.mode) {
     case 'persona_login':
-      return runPersonaLogin(session, spec.persona, spec.repeat, live)
+      return runPersonaLogin(session, spec.persona, live)
     case 'external_flow':
       return runExternalFlow(session, spec.label, spec.steps, live)
     default:
@@ -350,112 +346,58 @@ function fingerprintOf(session: AuthHandshakeSession, values: readonly string[])
 async function runPersonaLogin(
   session: AuthHandshakeSession,
   persona: string,
-  repeat: number,
   signal: AbortSignal,
 ): Promise<AuthHandshakeResult> {
   const { port } = session
-  const generations: MintedGeneration[] = []
-  for (let i = 0; i < repeat; i += 1) {
-    signal.throwIfAborted() // no upstream login starts once the round (or the session) ended
-    // Allocated synchronously before the await: a concurrent login can never observe (and reuse) this ordinal.
-    const ordinal = port.nextGenerationOrdinal(persona)
-    const id = generationIdOf(persona, ordinal)
-    const jarKey = generationJarKey(session, id)
-    session.jars.add(jarKey)
-    const login = await port.loginPersona(persona, jarKey, signal)
-    signal.throwIfAborted() // a login that outlived the round never mints a generation
-    switch (login.kind) {
-      case 'minted':
-        break
-      case 'mint_unconfirmed':
-        // Never a denial: the credential minted, only its liveness is unproven (counted, the generation registers).
-        port.onCounter(`${AUTH_HANDSHAKE_MINT_UNCONFIRMED_COUNTER}.${login.exchange.kind}`)
-        break
-      case 'wire_auth_denied':
-        return fail('login_rejected', login.status)
-      case 'mint_fault':
-        port.onCounter(AUTH_HANDSHAKE_MINT_FAULT_COUNTER)
-        return fail('login_rejected', null)
-      default:
-        return assertNever(login)
-    }
-    const generation: SessionGeneration = mintSessionGeneration({
-      ordinal,
-      personaHandle: persona,
-      mintedAt: port.now(),
-      headers: login.headers,
-      loginObserved: [], // the handshake fingerprints the minted headers only
-    })
-    if (generation.ownSecrets.length === 0) return fail('no_session_established', null)
-    generations.push(
-      Object.freeze({
-        generation: id,
-        mintedCredentialFingerprint: fingerprintOf(
-          session,
-          generation.ownSecrets.map(s => s.value),
-        ),
-        mintedAt: generation.mintedAt,
-      }),
-    )
-    port.onCounter(AUTH_HANDSHAKE_MINTED_GENERATION_COUNTER)
+  signal.throwIfAborted() // no upstream login starts once the round (or the session) ended
+  // Allocated synchronously before the await: a concurrent login can never observe (and reuse) this ordinal.
+  const ordinal = port.nextGenerationOrdinal(persona)
+  const id = generationIdOf(persona, ordinal)
+  const jarKey = generationJarKey(session, id)
+  session.jars.add(jarKey)
+  const login = await port.loginPersona(persona, jarKey, signal)
+  signal.throwIfAborted() // a login that outlived the round never mints a generation
+  switch (login.kind) {
+    case 'minted':
+      break
+    case 'mint_unconfirmed':
+      // Never a denial: the credential minted, only its liveness is unproven (counted, the generation registers).
+      port.onCounter(`${AUTH_HANDSHAKE_MINT_UNCONFIRMED_COUNTER}.${login.exchange.kind}`)
+      break
+    case 'wire_auth_denied':
+      return fail('login_rejected', login.status)
+    case 'mint_fault':
+      port.onCounter(AUTH_HANDSHAKE_MINT_FAULT_COUNTER)
+      return fail('login_rejected', null)
+    default:
+      return assertNever(login)
   }
-  return Object.freeze({ ok: true, mode: 'persona_login', generations: Object.freeze(generations) })
+  const minted: SessionGeneration = mintSessionGeneration({
+    ordinal,
+    personaHandle: persona,
+    mintedAt: port.now(),
+    headers: login.headers,
+    loginObserved: [], // the handshake fingerprints the minted headers only
+  })
+  if (minted.ownSecrets.length === 0) return fail('no_session_established', null)
+  port.onCounter(AUTH_HANDSHAKE_MINTED_GENERATION_COUNTER)
+  const values = minted.ownSecrets.map(s => s.value)
+  return Object.freeze({
+    ok: true,
+    mode: 'persona_login',
+    generation: id,
+    mintedCredentialFingerprint: fingerprintOf(session, values),
+  })
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// user.secret substitution + masking
-
-type Substitution =
-  | {
-      readonly kind: 'substituted'
-      readonly request: RoundlessHttpRequest
-      readonly used: readonly NamedSecret[]
-    }
-  | { readonly kind: 'refused'; readonly reason: 'secret_in_url' | SecretRefusal }
-
-/** Replace registered placeholders in header / body carriers only; a URL placeholder or foreign origin fails closed. */
-function substituteSecrets(session: AuthHandshakeSession, req: RoundlessHttpRequest): Substitution {
-  const origin = new URL(req.url).origin
-  const used: NamedSecret[] = []
-  // A sign-in signs the factor's own persona in, so its code is that persona's.
-  const factors = requestFactors('draw', OWNER_SENDER)
-  if (holdsSecretPlaceholder(session, req.url)) return { kind: 'refused', reason: 'secret_in_url' }
-  const replace = (
-    carrier: SecretCarrier,
-    text: string,
-  ): string | { readonly refused: SecretRefusal } => {
-    const resolved = resolveSecretPlaceholders(session, carrier, text, origin, factors)
-    if (resolved.kind === 'refused') return { refused: resolved.reason }
-    used.push(...resolved.used)
-    return resolved.text
-  }
-  const headers = wireKeyRecord<string>()
-  for (const [name, value] of Object.entries(req.headers ?? {})) {
-    const next = replace(PLAIN_CARRIER, value)
-    if (typeof next !== 'string') return { kind: 'refused', reason: next.refused }
-    headers[name] = next
-  }
-  let body = req.body
-  if (body !== undefined) {
-    const next = replace({ kind: 'body', headers: req.headers }, body)
-    if (typeof next !== 'string') return { kind: 'refused', reason: next.refused }
-    body = next
-  }
-  return {
-    kind: 'substituted',
-    request: { ...req, headers, ...(body === undefined ? {} : { body }) },
-    used,
-  }
-}
+// masking
 
 const mask = (text: string, secrets: readonly NamedSecret[]): string =>
   redactExactValues(text, secrets)
 
 // ---------------------------------------------------------------------------------------------------------------
 // external_flow
-
-const isRedirect = (status: number): boolean =>
-  status === 301 || status === 302 || status === 303 || status === 307 || status === 308
 
 /** A string leaf of an unambiguous JSON body (malformed / truncated / duplicate-key bodies name no leaf). */
 function jsonLeaf(body: string, path: readonly string[]): string | null {
@@ -499,6 +441,8 @@ interface HopFact {
   /** A bare IdP-session read: only broker jar cookies rode it (no script header, body or query bytes). */
   readonly bareSessionRead: boolean
   redirectsToTarget: boolean
+  /** Answered `4xx` / `5xx`: what it set is custody to mask, never an established session. */
+  refused: boolean
 }
 
 interface IdTokenClaims {
@@ -556,19 +500,26 @@ async function runExternalFlow(
     body: mask(res.body, masks),
   })
 
+  // Status of a refused state-changing step that declared no capture (a sign-up of an account that exists): the flow
+  // goes on, but signs nobody in unless a later step's own declared capture succeeds.
+  let refusedStatus: number | null = null
   for (const [stepIndex, step] of steps.entries()) {
     if (!URL.canParse(step.request.url, port.targetOrigin))
       return fail('step_off_scope', null, hops)
     const first = new URL(step.request.url, port.targetOrigin)
     if (!inScope(first)) return fail('step_off_scope', null, hops)
-    const sub = substituteSecrets(session, { ...step.request, url: first.href })
-    if (sub.kind === 'refused') return fail(sub.reason, null, hops)
-    masks.push(...sub.used)
-    let req = sub.request
+    let asked: RoundlessHttpRequest = { ...step.request, url: first.href }
     let at = first
+    // A sign-in signs the factor's own persona in, so its code is that persona's; a resent step keeps its one code.
+    const factors = requestFactors('draw', OWNER_SENDER)
     const visited = new Set<string>([at.href])
     const satisfied = new Set<CredentialCapture>()
     for (;;) {
+      // Resolved per hop: a resent body or header is checked against the origin it now goes to.
+      const sub = substituteSecrets(session, asked, factors)
+      if (sub.kind === 'refused') return fail(sub.reason, null, hops)
+      masks.push(...sub.used)
+      const req = sub.request
       const crossSite = ridingCookies(jar, at, req.method, true)
       const fact: HopFact = {
         step: stepIndex,
@@ -584,11 +535,13 @@ async function runExternalFlow(
           at.search === '' &&
           crossSite.size > 0,
         redirectsToTarget: false,
+        refused: false,
       }
       jar.facts.push(fact)
       signal.throwIfAborted()
       const res = await port.send(jarKey, withTargetHeaders(req, at.origin, port.targetOrigin, jar))
       signal.throwIfAborted()
+      fact.refused = res.status >= 400
       // Every session value this hop minted is masked before any leaf becomes agent-visible.
       const setCookie = headerOf(res.headers ?? {}, 'set-cookie')
       const writes =
@@ -600,7 +553,8 @@ async function runExternalFlow(
           jar.cookies.delete(entry.key)
           continue
         }
-        for (const c of step.captures) if (c.kind === 'set_cookie') satisfied.add(c)
+        if (!fact.refused)
+          for (const c of step.captures) if (c.kind === 'set_cookie') satisfied.add(c)
         jar.cookies.set(entry.key, entry)
         fact.wrote.push(entry)
         captured(`[redacted:handshake:cookie:${entry.cookie.name}]`, entry.cookie.value)
@@ -612,8 +566,9 @@ async function runExternalFlow(
         if (capture.kind === 'set_cookie') continue
         const leaf = jsonLeaf(res.body, capture.path)
         if (leaf === null) continue
-        satisfied.add(capture)
         captured(`[redacted:handshake:${capture.kind}]`, leaf)
+        if (fact.refused) continue
+        satisfied.add(capture)
         if (capture.kind === 'json_leaf') {
           const carrier = capture.carrier
           const value = carrier.kind === 'bearer' ? `Bearer ${leaf}` : leaf
@@ -630,21 +585,25 @@ async function runExternalFlow(
         }
       }
       hops.push(visible(at.href, res))
-      if (!isRedirect(res.status)) break
-      const location = headerOf(res.headers ?? {}, 'location')
-      if (location === undefined || !URL.canParse(location, at.href)) break
-      const next = new URL(location, at.href)
-      if (!inScope(next)) return fail('redirect_left_scope', res.status, hops)
-      if (visited.has(next.href)) return fail('redirect_loop', res.status, hops)
-      visited.add(next.href)
-      fact.redirectsToTarget = next.origin === port.targetOrigin
-      req = { method: 'GET', url: next.href }
-      at = next
+      if (fact.refused && isStateChangingMethod(req.method)) {
+        if (step.captures.length > 0) return fail('login_rejected', res.status, hops)
+        refusedStatus = res.status
+      }
+      const next = nextFlowHop(asked, at, res)
+      if (next.kind === 'final') break
+      if (!inScope(next.to)) return fail('redirect_left_scope', res.status, hops)
+      if (visited.has(next.to.href)) return fail('redirect_loop', res.status, hops)
+      visited.add(next.to.href)
+      fact.redirectsToTarget = next.to.origin === port.targetOrigin
+      asked = next.asked
+      at = next.to
     }
     if (step.captures.some(c => !satisfied.has(c))) {
       return fail('capture_missing', hops.at(-1)?.status ?? null, hops)
     }
+    if (step.captures.length > 0) refusedStatus = null
   }
+  if (refusedStatus !== null) return fail('login_rejected', refusedStatus, hops)
   return settleExternalFlow(session, jarKey, jar, hops)
 }
 
@@ -767,7 +726,11 @@ function settleExternalFlow(
     ...[...jar.cookies.values()].flatMap(c => (cookieReaches(c, target) ? [c.cookie.value] : [])),
     ...jar.targetHeaders.values(),
   ]
-  if (values.length === 0) return fail('no_session_established', hops.at(-1)?.status ?? null, hops)
+  const isEstablished =
+    jar.targetHeaders.size > 0 ||
+    jar.facts.some(f => !f.refused && f.wrote.some(entry => cookieReaches(entry, target)))
+  if (values.length === 0 || !isEstablished)
+    return fail('no_session_established', hops.at(-1)?.status ?? null, hops)
   const declared = port.declaredPersonas()
   const tenants = new Set(declared.map(p => p.tenant).filter((t): t is string => t !== null))
   let principal: string | null = null

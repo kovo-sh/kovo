@@ -126,7 +126,7 @@ async function labOn(
       ),
     )
   const containers = () =>
-    each('{{.Id}} {{.State.Running}} {{.State.StartedAt}} {{json .NetworkSettings.Networks}}')
+    each('{{.ID}} {{.State.Running}} {{.State.StartedAt}} {{json .NetworkSettings.Networks}}')
   const running = async () => {
     const on = await each('{{.State.Running}}')
     return SERVICES.filter(name => on[name] === 'true')
@@ -379,14 +379,14 @@ test(
     renameSync(pc.repo, other)
     symlinkSync(other, pc.repo)
     markStoppedByDown(pc.h.home, pc.project, pc.repo)
-    const before = Object.values(await pc.each('{{.Id}}'))
+    const before = Object.values(await pc.each('{{.ID}}'))
     const answer = await pc.kovo('setup')
     assert.equal(answer.envelope?.status, 'needs_human', answer.stdout)
     const { message } = answer.data
     assert.ok(message.includes(`${pc.repo} is a link to ${other}`), message)
     assert.match(answer.stdout, /may have run on this lab's data\. Kovo stopped it/)
     assert.deepEqual([await pc.running(), await pc.each(POLICY)], [[], { web: 'no:0', db: 'no:0' }])
-    assert.deepEqual([Object.values(await pc.each('{{.Id}}')), pc.boots()], [before, 1])
+    assert.deepEqual([Object.values(await pc.each('{{.ID}}')), pc.boots()], [before, 1])
     assert.deepEqual(await pc.starts(), [1, 1])
 
     assert.equal(

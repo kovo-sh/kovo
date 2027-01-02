@@ -8,13 +8,22 @@
  * (a type error says nothing about the tests that failed before it).
  * Reader: gate-failure-history.mts, which also closes the record of a branch that landed or was dropped since.
  *
- * A leaf (node builtins only) on purpose, like merge-train-failure-ledger.mts: the reader sits in the gate selector's
- * static closure (`gateSelectorFiles`).
+ * `pre-enqueue-open-container-failures/<branch>.json` is the same record for a check that ended with the reason
+ * `docker-suite`: a container suite of the branch failed. It is a record of its own because a later failure on other tests
+ * replaces the first one, and says nothing about the containers. While it stands, a check whose container suites gave way
+ * to a landing's does not let the branch share a group (`preEnqueueStanding`).
+ *
+ * A leaf (node builtins only) on purpose, like merge-train-failure-ledger.mts.
  */
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
-const OPEN_FAILURES_DIR = 'pre-enqueue-open-failures'
+/** The directory of each kind of record. */
+const OPEN_FAILURES_DIR = {
+  tests: 'pre-enqueue-open-failures',
+  containers: 'pre-enqueue-open-container-failures',
+} as const
+export type OpenFailureKind = keyof typeof OPEN_FAILURES_DIR
 const RECORD_SUFFIX = '.json'
 
 export interface OpenCheckFailure {
@@ -27,20 +36,28 @@ export interface OpenCheckFailure {
   readonly failedTests: readonly string[]
 }
 
-const recordPath = (queueDir: string, branch: string): string =>
-  join(queueDir, OPEN_FAILURES_DIR, `${encodeURIComponent(branch)}${RECORD_SUFFIX}`)
+const recordPath = (queueDir: string, kind: OpenFailureKind, branch: string): string =>
+  join(queueDir, OPEN_FAILURES_DIR[kind], `${encodeURIComponent(branch)}${RECORD_SUFFIX}`)
 
 /** Replace the branch's record (a sibling renamed over it: a reader never sees a torn one from this writer). */
-export function writeOpenCheckFailure(queueDir: string, failure: OpenCheckFailure): void {
-  const file = recordPath(queueDir, failure.branch)
+export function writeOpenCheckFailure(
+  queueDir: string,
+  kind: OpenFailureKind,
+  failure: OpenCheckFailure,
+): void {
+  const file = recordPath(queueDir, kind, failure.branch)
   mkdirSync(dirname(file), { recursive: true })
   const tmp = `${file}.${process.pid}.${Date.now()}.tmp`
   writeFileSync(tmp, `${JSON.stringify(failure)}\n`)
   renameSync(tmp, file)
 }
 
-export function clearOpenCheckFailure(queueDir: string, branch: string): void {
-  rmSync(recordPath(queueDir, branch), { force: true })
+export function clearOpenCheckFailure(
+  queueDir: string,
+  kind: OpenFailureKind,
+  branch: string,
+): void {
+  rmSync(recordPath(queueDir, kind, branch), { force: true })
 }
 
 /** The record in `text`; throws on a malformed one. */
@@ -60,11 +77,26 @@ function parseRecord(text: string): OpenCheckFailure {
   return { at, branch, sha, main, failedTests }
 }
 
-/** Every branch's record; null when nothing was ever recorded here. A damaged one is counted, never thrown. */
+/** The record in `file`; null when there is none, `unreadable` when it is damaged or cannot be read. */
+function readRecord(file: string): OpenCheckFailure | 'unreadable' | null {
+  try {
+    return parseRecord(readFileSync(file, 'utf8'))
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === 'ENOENT' ? null : 'unreadable'
+  }
+}
+
+export const readOpenCheckFailure = (
+  queueDir: string,
+  kind: OpenFailureKind,
+  branch: string,
+): OpenCheckFailure | 'unreadable' | null => readRecord(recordPath(queueDir, kind, branch))
+
+/** Every branch's record of failed tests; null when nothing was ever recorded here. A damaged one is counted, never thrown. */
 export function readOpenCheckFailures(
   queueDir: string,
 ): { readonly failures: readonly OpenCheckFailure[]; readonly unreadable: number } | null {
-  const dir = join(queueDir, OPEN_FAILURES_DIR)
+  const dir = join(queueDir, OPEN_FAILURES_DIR.tests)
   let names: string[]
   try {
     names = readdirSync(dir)
@@ -75,12 +107,9 @@ export function readOpenCheckFailures(
   let unreadable = 0
   for (const name of names.sort()) {
     if (!name.endsWith(RECORD_SUFFIX)) continue // a writer's sibling before its rename
-    try {
-      failures.push(parseRecord(readFileSync(join(dir, name), 'utf8')))
-    } catch (err) {
-      // Removed since the listing (its branch passed): closed. Anything else is a damaged record.
-      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') unreadable += 1
-    }
+    const record = readRecord(join(dir, name))
+    if (record === 'unreadable') unreadable += 1
+    else if (record !== null) failures.push(record) // null: removed since the listing (its branch passed)
   }
   return { failures, unreadable }
 }

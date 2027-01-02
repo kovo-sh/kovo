@@ -47,6 +47,7 @@ import { attestedPersonas, proveHostTestPorts } from './prove-host-test-ports.ts
 import { printedRows, runFakeSqlite3Cli } from './fake-sqlite3-cli.ts'
 import { SealedRunBroker } from './sealed-run-broker.ts'
 import { HERMETIC_READS, noSqliteSearch } from './hermetic-db-reads.ts'
+import { kernelExchangeOf } from './kernel-exchange.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -583,7 +584,7 @@ export async function prove(t: Pick<TestContext, 'after'>, s: Scenario) {
             ),
           }
         : {}
-      factLog.recordBrokerExchange(exchangeId, brokerReq, ex, {
+      factLog.recordBrokerExchange(exchangeId, brokerReq, kernelExchangeOf(ex), {
         ...custody,
         armIdentity: ex.armIdentity,
       })

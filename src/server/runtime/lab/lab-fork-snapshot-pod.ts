@@ -39,6 +39,7 @@ import { SQLITE_HELPER_IMAGE } from './db-plant-sqlite-client.ts'
 import type { DbConnection } from './db-plant.ts'
 import { appImageOf, waitForForkHealthOrExit } from './lab-attach-fork-launch.ts'
 import { withLabContainerExitDiagnostics } from './lab-container-exit-diagnostics.ts'
+import { quotasOnEngine, readEngineCpus } from './lab-engine-cpus.ts'
 import { bridgeMirroring } from './lab-fork-cloned-server-contracts.ts'
 import type { MirroredBridges } from './lab-fork-cloned-server-contracts.ts'
 import { forkVolumeIo, startForkIsolation } from './lab-fork-cloned-server.ts'
@@ -331,10 +332,14 @@ async function startPod(
   })
   const step = `VM pod of run ${runId}`
   const helperImage = guestImageOf(images, candidate.relayImage)
+  const engineCpus = await readEngineCpus(engine.docker, signal)
   const isolated = {
     ...{ runId, peers: [], signal, appNetworks: s0.appNetworks },
     resolver: { kind: 'engine_internal' },
-    siblings: s0.siblings.map(s => ({ ...s, image: guestImageOf(images, s.image) })),
+    siblings: s0.siblings.map(s => ({
+      ...{ ...s, image: guestImageOf(images, s.image) },
+      launch: { ...s.launch, quotas: quotasOnEngine(s.launch.quotas, engineCpus) },
+    })),
     ...{ helperImage, env: candidate.env, readyTimeoutMs: target.healthTimeoutMs },
   } as const
   const copySources = async (): Promise<Result<ForkSources, VolumeCloneFault>> => {
@@ -369,7 +374,7 @@ async function startPod(
   const launch = target.runArgs({
     ...{ runId, containerName, isolation, ownMounts, droppedMounts },
     ...{ forkUser: s0.app.user, rootfs: s0.app.rootfs },
-    ...{ addedMounts: witnessMounts, owner: host.supervisor.ownerExtraLabels() },
+    ...{ addedMounts: witnessMounts, owner: host.supervisor.ownerExtraLabels(), engineCpus },
   })
   const argv = runOnGuestImage(launch, appImage, images)
   const on = { name: containerName, further: isolation.appBridges }

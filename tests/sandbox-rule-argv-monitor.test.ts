@@ -50,6 +50,7 @@ function labRunArgs(): string[] {
     pidsLimit: 256,
     user: '1000:1000',
     writableTmpfs: ['/var/run/app:rw,nosuid,nodev,size=16m,uid=1000,gid=1000,mode=0775'],
+    extraLabels: { 'dev.kovo.owner-pid': '4242' },
     resolver: { kind: 'lab_sinkhole', ip: admittedBridgeIp('10.220.4.14') },
     networkIdentity: { kind: 'service_aliases' },
   })
@@ -765,7 +766,7 @@ describe('ContainerEngineRunner spawn choke point', () => {
   })
 
   test('the production runner forwards admitted argv and counts it', async () => {
-    const argv = ['inspect', '-f', '{{.Id}}', 'kovo-lab-app-abc']
+    const argv = ['inspect', '-f', '{{.ID}}', 'kovo-lab-app-abc']
     assert.equal(await runDocker(argv, AbortSignal.timeout(4_000)), `${argv.join('|')}|`)
     assert.deepEqual(counts.splice(0), [{ by: 1, verb: 'inspect' }])
     assert.equal(existsSync(marker), true)

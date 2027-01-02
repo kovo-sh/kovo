@@ -147,6 +147,8 @@
  * of its spec byte-identical.
  * The note naming the restricted-field premise and the optional restrictionAnchor / restriction params that cite it
  * re-pinned authority_twin_mass_assign, the rest of its spec byte-identical.
+ * The host-minted mutation value a cross-site write must carry (note, and the state_mutation example) re-pinned
+ * browser_csrf and browser_cswsh.
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -198,10 +200,10 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['route:auth_bypass', 'dcfa93445975cf4f'],
   ['route:xff_ratelimit_bypass', 'f02e9faad54bc506'],
   ['route:app_stated_limits', 'ffc6f4b7db431042'],
-  ['route:browser_csrf', '58a9f7c89d700d27'],
+  ['route:browser_csrf', 'e720e1f04a077147'],
   ['route:browser_clickjacking', '3843f275e803fb7f'],
   ['route:browser_sso', 'c4e98674870920d4'],
-  ['route:browser_cswsh', '266a485fad08bdf7'],
+  ['route:browser_cswsh', '8eace95df7dbf64c'],
   ['route:xss_stored', '0e0dca519b08f93c'],
   ['route:economic_conservation', '33dd77d139b9a824'],
   ['v8_family:dual_tenant_abac', '15b8564698eb3854'],
@@ -210,7 +212,7 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['v8_family:parser_cache_differential', '529bf35b5dc4735a'],
   ['v8_family:cross_surface_pivot', '0b7bb4e2a391a9de'],
 ]
-const PRE_SPLIT_REGISTRY_SHA256 = '6b7f5dd113ebbc5275178ba5f989abca4a7ff8717ec696e8fa03c0d39292d276'
+const PRE_SPLIT_REGISTRY_SHA256 = '0d23e66eb0691a225c43ec0f7cb8fb291bdcc1a944cd18ec6302d51858a95727'
 
 describe('oracle-spec-registry per-route rows: byte parity', () => {
   it('every resolved oracle spec matches its pre-split digest, in routing-table order', () => {

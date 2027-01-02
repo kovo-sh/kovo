@@ -141,7 +141,7 @@ export function effectWindow(effect: CausalEffect): EffectWindow | null {
   }
 }
 
-/** The denial arms whose contrast must still hold at the probe (a served or toggle arm is judged by its primitive). */
+/** The denial arms whose contrast must still hold at the probe (a served arm is judged by its primitive). */
 export function denialArms(input: AuthzCausalInput): readonly CustodyArm[] {
   if (input.dimension === 'cross_tenant') return [input.outsider.ctrl, input.anon]
   const e = input.entitlement
@@ -154,8 +154,6 @@ export function denialArms(input: AuthzCausalInput): readonly CustodyArm[] {
       return [c.ctrl, ...peer]
     case 'capability_dominance':
       return c.dominance.kind === 'wire_witnessed' ? [c.dominance.denied, ...peer] : peer
-    case 'policy_toggle_diff':
-      return peer
     default:
       return assertNever(c)
   }

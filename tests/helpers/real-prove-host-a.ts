@@ -11,6 +11,7 @@ import type { LiveNavCustody } from '../../src/server/boundary/browser/scoped-br
 import { createRoleWitnessPort } from '../../src/server/engine/coding-swarm/seam-role-witness-port.ts'
 import { LiveRoleDenialLedger } from '../../src/server/engine/live-role-denial-ledger.ts'
 import type { ProveRoleWitnessPort } from '../../src/server/verify/coding-prove/prove-host-ports.ts'
+import { sentHeadersOf } from '../../src/server/boundary/transport/broker-outbound-request-plane.ts'
 
 /** A page one account of a tenant was served and another account of it was refused (`403`), both as JSON. */
 export interface SeenDenial {
@@ -33,6 +34,7 @@ export function ledgerRoleWitnesses(denials: readonly SeenDenial[] = []): ProveR
       ledger.recordExchange({
         ...{ exchangeId: `seen-${i}-${credKey}`, origin, method: 'GET', pathAndQuery: path },
         ...{ status, credKey, tenant, dispatchedAfter: seq - 1 },
+        requestHeaders: sentHeadersOf({}),
         responseHeaders: { 'content-type': 'application/json' },
         responseBody: status === 200 ? '{"ok":true}' : '{"error":"forbidden"}',
         session: { kind: 'unattested' },

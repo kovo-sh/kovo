@@ -10,10 +10,8 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import '../src/server/terminal-oracle-registry.ts'
 import type { HRec } from '../src/server/kernel/oracles/family-1.ts'
-import {
-  checkConservationWindow,
-  evaluateStateDeltaAndConservation,
-} from '../src/server/kernel/oracles/family-3.ts'
+import { checkConservationWindow } from '../src/server/kernel/oracles/family-3.ts'
+import { evaluateLegacyEquationConservation } from '../src/server/kernel/oracles/family-6.ts'
 
 const WALLET = '/api/v1/wallets/w_7Hk3'
 const rec = (
@@ -44,10 +42,12 @@ const window = (baseActor: string | null, finActor: string | null, finBalance = 
   finalReadback: rec('fin', 'GET', 3000, finActor, finBalance),
 })
 const conservation = (baseActor: string | null, finActor: string | null) =>
-  evaluateStateDeltaAndConservation({
+  evaluateLegacyEquationConservation({
     ...window(baseActor, finActor),
-    quantitySelector: '$.balance',
-    authorizedDelta: 0,
+    equation: 'balance_minting',
+    balancesBefore: { w_1: 100 },
+    balancesAfter: { w_1: 150 },
+    authorizedDeposits: 0,
   })
 
 const BLANK_PAIRS: ReadonlyArray<readonly [string, string | null, string | null]> = [
@@ -65,7 +65,7 @@ describe('conservation window: blank actor fails closed (c60-5c7226d52f)', () =>
     assert.equal(checkConservationWindow(window('Member_A', ' member_a ')), null)
     const d = conservation('member_a', 'member_a')
     assert.equal(d.satisfied, true)
-    assert.equal(d.reason, 'conservation_violated')
+    assert.equal(d.reason, 'balance_conservation_violated_value_minted')
   })
 
   test('distinct non-blank actors still reject', () => {
@@ -79,19 +79,10 @@ describe('conservation window: blank actor fails closed (c60-5c7226d52f)', () =>
     test(`${label}: window rejects`, () => {
       assert.equal(checkConservationWindow(window(b, f)), 'baseline_and_final_actor_mismatch')
     })
-    test(`${label}: quantity conservation never confirms`, () => {
+    test(`${label}: balance conservation never confirms`, () => {
       const d = conservation(b, f)
       assert.equal(d.satisfied, false)
       assert.equal(d.reason, 'baseline_and_final_actor_mismatch')
     })
   }
-
-  test('structural delta also fails closed on a blank actor', () => {
-    const d = evaluateStateDeltaAndConservation({
-      ...window(null, 'member_a'),
-      structuralOnly: true,
-    })
-    assert.equal(d.satisfied, false)
-    assert.equal(d.reason, 'baseline_and_final_actor_mismatch')
-  })
 })

@@ -5,6 +5,7 @@
  *   (b) a Root row of the app's acted operations says `untested=anonymous` until a signed-out request is answered there;
  *   (c) `kovo-board open` names unsent forms and unretired wire anomalies, and never an anomaly of a public read.
  */
+import { NO_PROVES } from './helpers/root-surface-host.ts'
 import { confirmedOn } from './helpers/attested-operation.ts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -113,7 +114,7 @@ function harness(t: TestContext) {
     unsentWrites: () => adapter.coverage().unsent_mutating_ops.map(r => r.op),
     /** The facts of each row of the Root's acted operations, by operation. */
     rootRows: () =>
-      Object.fromEntries(rootOpenWorkOf(adapter.tally(), [], []).unproved_served_claims),
+      Object.fromEntries(rootOpenWorkOf(adapter.tally(), [], [], NO_PROVES).unproved_served_claims),
     /** The `kovo-board open` row of `op` (`''`: it has none). */
     row: (op: string): string => {
       const out = command('open')
@@ -177,7 +178,10 @@ describe('(b) untested=anonymous', () => {
       'POST /orders': UNASKED,
       'GET /orders': UNASKED,
     })
-    const shown = renderRootOpenWork(rootOpenWorkOf(h.adapter.tally(), [], []), FRESH_OPEN_WORK)
+    const shown = renderRootOpenWork(
+      rootOpenWorkOf(h.adapter.tally(), [], [], NO_PROVES),
+      FRESH_OPEN_WORK,
+    )
     assert.ok(shown.includes(`GET /orders ${UNASKED}`), shown)
     h.send('GET /orders', 'anonymous', 401)
     assert.deepEqual(h.rootRows(), {

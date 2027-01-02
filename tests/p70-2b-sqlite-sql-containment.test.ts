@@ -39,7 +39,10 @@ import {
   sensorFrame,
   type LoopbackSensorOptions,
 } from './helpers/kovo-sensor-bpf-loopback.ts'
-import { loopbackProveHost } from './helpers/universal-prove-loopback.ts'
+import {
+  loopbackProveHost,
+  type LoopbackProveHostPorts,
+} from './helpers/universal-prove-loopback.ts'
 
 const EPOCH = 'epoch-p70-2b-sqlite' as OrderEpochId
 const RUN_A = 'Qw7ZkP2mXv9LtR4b'
@@ -368,12 +371,17 @@ const OPERANDS = `const o = kovo.mint('booleanOperands')
   const arm = b => \`7' AND '\${o.a}'='\${b}\`
   const m = { base: '7', trueArm: arm(o.bEqual), falseArm: arm(o.bUnequal) }`
 
-async function prove(t: TestContext, lab: Awaited<ReturnType<typeof sqliteLab>>, mints: string) {
+async function prove(
+  t: TestContext,
+  lab: Awaited<ReturnType<typeof sqliteLab>>,
+  mints: string,
+  ports: Pick<LoopbackProveHostPorts, 'sensorFaults'> = {},
+) {
   const { host, counters } = loopbackProveHost(
     t,
     lab.origin,
     [{ handle: 'alice', tenant: 't-a', role: 'member', token: 'sess-alice-p702b' }],
-    { statementJournal: lab.port },
+    { statementJournal: lab.port, ...ports },
   )
   // The target's own earlier traffic: the log is attached once a statement was witnessed.
   await (await fetch(`${lab.origin}/items?q=7`)).text()
@@ -388,7 +396,9 @@ async function prove(t: TestContext, lab: Awaited<ReturnType<typeof sqliteLab>>,
     script,
   })
   assert.ok((counters.get('coding_prove.query_diff.statement_probe_sent') ?? 0) >= 1)
-  return out
+  const journal = (read: 'read' | 'unavailable') =>
+    counters.get(`coding_prove.sensors.statement_journal.${read}`) ?? 0
+  return { ...out, journal: { read: journal('read'), unavailable: journal('unavailable') } }
 }
 
 describe('SQLite statements witnessed by the host sensor: collector to verdict', () => {
@@ -433,6 +443,7 @@ describe('SQLite statements witnessed by the host sensor: collector to verdict',
     it(`clean twin: ${name} never confirms`, async t => {
       const out = await prove(t, await sqliteLab(t, query), mints)
       assert.equal(out.confirmed, false, JSON.stringify(out))
+      assert.ok(out.journal.read >= 1 && out.journal.unavailable === 0, 'the journal was read')
     })
 
   for (const [name, frameOf] of [
@@ -443,8 +454,11 @@ describe('SQLite statements witnessed by the host sensor: collector to verdict',
     ],
   ] as readonly [string, (sql: string, own: string) => string][])
     it(`an interpolated slot never confirms on ${name}`, async t => {
-      const out = await prove(t, await sqliteLab(t, QUOTED, { frameOf }), PAIR('single_quote'))
+      const lab = await sqliteLab(t, QUOTED, { frameOf })
+      const out = await prove(t, lab, PAIR('single_quote'), { sensorFaults: 'injected' })
       assert.equal(out.confirmed, false, JSON.stringify(out))
+      assert.equal(out.journal.read, 0)
+      assert.ok(out.journal.unavailable >= 1, 'the cut journal is counted as no reading')
     })
 
   it("no log is attached for a target that prepared nothing, nor on a fork's statements", async t => {

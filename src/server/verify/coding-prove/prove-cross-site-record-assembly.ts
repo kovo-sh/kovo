@@ -5,8 +5,14 @@
  */
 import { createHash } from 'node:crypto'
 import type { CrossSiteOriginPageSession } from '../../boundary/browser/cross-site-browser-session.ts'
-import type { CrossSiteWireExchange } from '../../core/ports/browser-witness.ts'
+import type {
+  CrossSiteRecordedWireExchange,
+  CrossSiteWireExchange,
+} from '../../core/ports/browser-witness.ts'
 import type { ProofNavigatedTarget } from '../../core/ports/kovo-scan-runtime-proof.ts'
+import type { PriorTargetTokens } from '../../kernel/oracles/browser-csrf.ts'
+import { requestFields } from '../../kernel/support/browser-stack-custody.ts'
+import { carriesCanaryBytes } from '../../kernel/support/canary-bytes.ts'
 import { splitOperationSuffix } from '../../protocol/operation-key.ts'
 import { stampOperation } from '../../protocol/operation-stamp.ts'
 import { assertNever } from '../../run-status.ts'
@@ -15,6 +21,7 @@ import {
   exchangeHostSpanOf,
   type CrossSiteClickjackingRoundRecord,
   type CrossSiteDiffWindowInput,
+  type CrossSiteMutationScan,
   type CrossSitePageRecord,
   type CrossSiteRoundRecord,
   type CrossSiteStateReadback,
@@ -63,7 +70,7 @@ export function buildCrossSiteClickjackingRecord(
       'cross_site_origin_mismatch',
       'control and probe must open pages from the same kovo.crossSite() origin',
     )
-  const readback = (ex: RecordedProveExchange | null) => (ex === null ? null : readbackOf(ex))
+  const readback = (ex: RecordedProveExchange | null) => (ex === null ? null : readbackOf(ex, null))
   const [vb, va] = [readback(input.victimBefore), readback(input.victimAfter)]
   const [tb, ta] = [readback(input.twinBefore), readback(input.twinAfter)]
   if (vb === null || va === null || (twinPage !== null && (tb === null || ta === null)))
@@ -124,15 +131,81 @@ export function armWindows(input: CrossSiteDiffWindowInput): CrossSiteArmWindow[
   return windows
 }
 
-/** One `observe` exchange as a kernel readback (`null` if its host-clock span is unstamped). */
-export function readbackOf(ex: RecordedProveExchange): CrossSiteStateReadback | null {
+/**
+ * One `observe` exchange as a kernel readback (`null` if its host-clock span is unstamped), scanned for the host-minted
+ * `canary` (`null`: none in play, so nothing was scanned).
+ */
+export function readbackOf(
+  ex: RecordedProveExchange,
+  canary: string | null,
+): CrossSiteStateReadback | null {
   const span = exchangeHostSpanOf(ex)
   if (span === null) return null
+  const lossless = !carriesBodyTruncatedMark(ex.responseHeaders)
   return {
-    lossless: !carriesBodyTruncatedMark(ex.responseHeaders),
+    lossless,
+    status: ex.status,
     stateDigest: sha256(ex.responseBody),
+    canary:
+      canary === null || !lossless
+        ? { kind: 'unreadable' }
+        : { kind: carriesCanaryBytes(ex.responseBody, canary) ? 'carries' : 'absent' },
     hostSpan: span,
   }
+}
+
+/** The round's host-minted canaries `exchange` carries in its URL or body (a persona's seed marker is no mint). */
+export function carriedMutationCanaries(
+  state: RoundState,
+  exchange: CrossSiteWireExchange,
+): readonly string[] {
+  const body = exchange.requestEntity.kind === 'lossless' ? exchange.requestEntity.text : ''
+  return [...new Set(state.canaries.map(c => c.plaintext))].filter(
+    canary => carriesCanaryBytes(exchange.url, canary) || carriesCanaryBytes(body, canary),
+  )
+}
+
+/** Shortest value a server would issue as an unguessable token. */
+const MIN_ISSUED_TOKEN_CHARS = 16
+// @syntactic-regex: rfc RFC 7235 §2.1 token68 — one unbroken opaque credential value
+const TOKEN68 = /^[A-Za-z0-9\-._~+/]+=*$/
+const isDigit = (c: string): boolean => c >= '0' && c <= '9'
+const isLetter = (c: string): boolean => c.toLowerCase() !== c.toUpperCase()
+const mixesLettersAndDigits = (v: string): boolean => [...v].some(isDigit) && [...v].some(isLetter)
+
+/**
+ * The opaque values of `exchange` (an anti-forgery token under any name, a secret link, a random object id) that an
+ * earlier target answer had already given the victim: a cross-site page could not have known them. A host mint is the
+ * script's own value, and what only another principal was sent is the attacker's to send.
+ */
+export function priorTargetTokensOf(
+  state: RoundState,
+  page: Pick<CrossSitePageRecord, 'session' | 'targetOrigin'>,
+  exchange: CrossSiteWireExchange,
+): PriorTargetTokens {
+  const fields = requestFields(exchange.url, exchange.requestEntity)
+  if (fields === null) return { kind: 'unscanned' }
+  const mints = state.canaries.map(c => c.plaintext)
+  const opaque = fields
+    .map(([, value]) => value)
+    .filter(
+      v =>
+        v.length >= MIN_ISSUED_TOKEN_CHARS &&
+        TOKEN68.test(v) &&
+        mixesLettersAndDigits(v) &&
+        !mints.some(m => carriesCanaryBytes(v, m)),
+    )
+  if (opaque.length === 0) return { kind: 'scanned', values: [] }
+  const answers = state.exchanges.filter(ex => {
+    if (ex.actorPersona !== page.session.persona || ex.origin !== page.targetOrigin) return false
+    const span = exchangeHostSpanOf(ex)
+    // An unstamped answer may have come first: it counts.
+    return span === null || span.done < exchange.hostSpan.sent
+  })
+  const issued = answers.map(ex =>
+    [ex.responseBody, ...Object.values(ex.responseHeaders ?? {})].join('\n'),
+  )
+  return { kind: 'scanned', values: opaque.filter(v => issued.some(t => carriesCanaryBytes(t, v))) }
 }
 
 /**
@@ -147,15 +220,40 @@ export function selectCrossSiteRequest(
 ): CrossSiteWireExchange | null {
   const log = session.wireLog()
   if (log.kind !== 'lossless') return null
-  const candidates = log.exchanges.filter(entry => {
-    if (entry.redirectFollowUp) return false
-    const ex = entry.exchange
-    if (ex.initiatorOrigin !== canaryOrigin) return false
-    if (ex.method === 'OPTIONS') return false
-    const parsed = URL.parse(ex.url)
-    return parsed !== null && parsed.origin === targetOrigin
-  })
+  const candidates = log.exchanges.filter(e => isCrossSiteRequest(e, targetOrigin, canaryOrigin))
   return candidates.length === 1 ? candidates[0]!.exchange : null
+}
+
+/** Whether `canaryOrigin`'s page itself sent this request to the target (no redirect hop, no CORS preflight). */
+function isCrossSiteRequest(
+  { redirectFollowUp, exchange: ex }: CrossSiteRecordedWireExchange,
+  targetOrigin: string,
+  canaryOrigin: string,
+): boolean {
+  if (redirectFollowUp || ex.initiatorOrigin !== canaryOrigin || ex.method === 'OPTIONS')
+    return false
+  return URL.parse(ex.url)?.origin === targetOrigin
+}
+
+/**
+ * The entries of one arm's wire log that are its judged request or that request's own consequences, never a rival cause
+ * of the state change: its CORS preflight, its redirect hops, and what the target document it landed on then loaded.
+ */
+export function judgedRequestEntries(
+  page: Pick<CrossSitePageRecord, 'origin' | 'targetOrigin'>,
+  exchanges: readonly CrossSiteRecordedWireExchange[],
+): ReadonlySet<CrossSiteRecordedWireExchange> {
+  const at = exchanges.findIndex(e => isCrossSiteRequest(e, page.targetOrigin, page.origin))
+  const judged = exchanges[at]
+  if (judged === undefined) return new Set()
+  return new Set(
+    exchanges.filter((e, i) => {
+      const { method, url, initiatorOrigin } = e.exchange
+      if (i === at || (method === 'OPTIONS' && url === judged.exchange.url)) return true
+      const redirected = e.redirectFollowUp && e.requestId === judged.requestId
+      return i > at && (redirected || initiatorOrigin === page.targetOrigin)
+    }),
+  )
 }
 
 /** Why `session`'s wire log cannot name its one request (`''`: the log is whole). */
@@ -267,13 +365,24 @@ export function buildCrossSiteDiffRecord(
       twinEx,
       ownerEx,
     )
-  const [tb, ta, vb, va] = [
-    input.twinBefore ? readbackOf(input.twinBefore) : null,
-    input.twinAfter ? readbackOf(input.twinAfter) : null,
-    input.victimBefore ? readbackOf(input.victimBefore) : null,
-    input.victimAfter ? readbackOf(input.victimAfter) : null,
-  ]
-  if (tb === null || ta === null || vb === null || va === null)
+  // Every canary of the round is its own candidate, those the probe request carries first: a removal may name its target
+  // by another id (`DELETE /api/tokens/42`). A round without a mint is one the kernel rejects.
+  const mints = new Set([
+    ...carriedMutationCanaries(state, ownerEx),
+    ...state.canaries.map(c => c.plaintext),
+  ])
+  const scans = (mints.size > 0 ? [...mints] : [null]).flatMap(
+    (canary): CrossSiteMutationScan[] => {
+      const scan = (ex: RecordedProveExchange | null) =>
+        ex === null ? null : readbackOf(ex, canary)
+      const [twinBefore, twinAfter] = [scan(input.twinBefore), scan(input.twinAfter)]
+      const [victimBefore, victimAfter] = [scan(input.victimBefore), scan(input.victimAfter)]
+      return twinBefore && twinAfter && victimBefore && victimAfter
+        ? [{ canary, twinBefore, twinAfter, victimBefore, victimAfter }]
+        : []
+    },
+  )
+  if (scans.length === 0)
     return incomplete(
       'browser_csrf_missing_readbacks',
       'cross-site diff requires observe: () => owner.fetch(...) readbacks around both arms',
@@ -296,17 +405,15 @@ export function buildCrossSiteDiffRecord(
         twin: {
           browserContextId: twinPage.session.browserContextId,
           authenticated: twinPage.session.authenticated,
-          beforeReadback: tb,
           crossSiteRequest: twinEx,
-          afterReadback: ta,
         },
         victim: {
           browserContextId: ownerPage.session.browserContextId,
           authenticated: ownerPage.session.authenticated,
-          beforeReadback: vb,
           crossSiteRequest: ownerEx,
-          afterReadback: va,
         },
+        scans,
+        priorTargetTokens: priorTargetTokensOf(state, ownerPage, ownerEx),
       },
     },
   }

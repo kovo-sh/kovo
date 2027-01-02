@@ -28,6 +28,7 @@ import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host
 import { epochFilteredRoleWitnesses } from '../src/server/verify/coding-prove/choreography/families/rbac.choreography.ts'
 import { settlementPersonaOrder } from '../src/server/verify/coding-prove/prove-rbac-premise-query.ts'
 import { custodyStamps } from './helpers/live-denial-sequential.ts'
+import { sentHeadersOf } from '../src/server/boundary/transport/broker-outbound-request-plane.ts'
 
 const TENANT = 'tenant-a'
 const HTML = { 'content-type': 'text/html; charset=utf-8' }
@@ -102,7 +103,7 @@ function ledgerOf(
       credKey: h.who,
       tenant: h.who === null ? null : (h.tenant ?? TENANT),
       dispatchedAfter: ledger.dispatchOrder(),
-      requestHeaders: { accept: h.html ? 'text/html' : 'application/json' },
+      requestHeaders: sentHeadersOf({ accept: h.html ? 'text/html' : 'application/json' }),
       responseHeaders: {
         ...(h.html ? HTML : JSON_HDR),
         ...(h.cut ? { 'x-kovo-truncated': '1' } : {}),

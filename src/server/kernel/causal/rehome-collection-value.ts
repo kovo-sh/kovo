@@ -49,6 +49,7 @@ import { originQuiesceReject } from '../support/tenancy-window-soundness.ts'
 import {
   foldSealedOutcome,
   foldStatus,
+  isCreditedForbidden,
   outcomeAdmits,
   readRequestWireBody,
   type CustodyArm,
@@ -67,7 +68,6 @@ import {
 import { assessEntityRequestCustody } from './entity-request-custody.ts'
 import { bindsServerMintedHandleAtSlot, percentDecodedOnce } from './entity-slot-codec.ts'
 import type { SmallDomainTransitionEffect } from './evaluator-helpers.ts'
-import { isCreditedForbidden } from './policy-toggle.ts'
 import { codecDocumentOf, ownerRead, sealedRequestBody } from './sealed-owner-read.ts'
 import type { RehomeMove, RehomeMoveKind } from './rehome-move.ts'
 

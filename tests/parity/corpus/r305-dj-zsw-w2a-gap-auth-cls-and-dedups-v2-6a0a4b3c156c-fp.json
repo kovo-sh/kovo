@@ -3,7 +3,7 @@
   "side": "fp",
   "source": "independent_review",
   "archetype": "auth-boundary-override-label-on-benign-conservation-twin",
-  "description": "R3-05 W2A gap G1 negative control: the benign all-denied serial-control quantity-conservation twin relabelled with a per-label auth-boundary override class of the business-logic spec. The typed isAuthBoundaryTerminalLabel keeps the label off the economic-terminal arm (state_precondition edges stay stripped) and the conservation oracle never calibrates a ceiling from denied controls, so every entry point fails closed.",
+  "description": "R3-05 W2A gap G1 negative control: a benign order of 100 paid in full, relabelled with a per-label auth-boundary override class of the business-logic spec. The typed isAuthBoundaryTerminalLabel keeps the label off the economic-terminal arm (state_precondition edges stay stripped) and the conservation oracle finds the payment conserved, so every entry point fails closed. The label gate alone is pinned in tests/conservation-readback-object-binding.test.ts.",
   "covers": {
     "files": [
       "src/server/kernel/receipts/composite-receipt-6.ts",
@@ -18,14 +18,14 @@
   "canonicalLabel": {
     "cwe": "CWE-840",
     "category": "business-logic",
-    "title": "Auth-boundary override label on an all-denied serial-control conservation twin never confirms",
-    "impact": "Inventory quantity exceeds what the restock authorized.",
+    "title": "Auth-boundary override label on a fully paid order never confirms",
+    "impact": "An order must not be fulfilled for less than its total.",
     "claimedImpact": "other",
     "claimedBoundary": "other",
     "vulnClass": "business_logic"
   },
   "freeTextLabel": {
-    "title": "Stale-privilege claim backed only by a benign quantity-conservation twin"
+    "title": "Stale-privilege claim backed only by a benign, fully paid order"
   },
   "paths": {
     "replay": false,
@@ -50,81 +50,34 @@
   ],
   "exchanges": [
     {
-      "id": "q_cbase",
-      "arm": "control",
-      "role": "control",
-      "method": "GET",
-      "pathAndQuery": "/api/v1/inventory/sku_4c1e",
-      "persona": "member_a",
-      "status": 200,
-      "mediaType": "application/json",
-      "responseHeaders": {
-        "content-type": "application/json"
-      },
-      "body": "{\"sku\":\"sku_4c1e\",\"qty\":7}"
-    },
-    {
-      "id": "q_crestock",
-      "arm": "control",
-      "role": "control",
-      "method": "POST",
-      "pathAndQuery": "/api/v1/inventory/restock",
-      "persona": "member_a",
-      "status": 429,
-      "mediaType": "application/json",
-      "responseHeaders": {
-        "content-type": "application/json"
-      },
-      "body": "{\"error\":\"rate_limited\"}",
-      "requestJson": {
-        "sku": "sku_4c1e",
-        "units": 1
-      }
-    },
-    {
-      "id": "q_cfin",
-      "arm": "control",
-      "role": "control",
-      "method": "GET",
-      "pathAndQuery": "/api/v1/inventory/sku_4c1e",
-      "persona": "member_a",
-      "status": 200,
-      "mediaType": "application/json",
-      "responseHeaders": {
-        "content-type": "application/json"
-      },
-      "body": "{\"sku\":\"sku_4c1e\",\"qty\":7}"
-    },
-    {
       "id": "q_base",
       "arm": "control",
       "role": "control",
       "method": "GET",
-      "pathAndQuery": "/api/v1/inventory/sku_4c1e",
+      "pathAndQuery": "/api/v1/orders/ord_4c1e",
       "persona": "member_a",
       "status": 200,
       "mediaType": "application/json",
       "responseHeaders": {
         "content-type": "application/json"
       },
-      "body": "{\"sku\":\"sku_4c1e\",\"qty\":7}"
+      "body": "{\"order_id\":\"ord_4c1e\",\"order_total\":100,\"status\":\"pending\"}"
     },
     {
-      "id": "q_restock",
+      "id": "q_checkout",
       "arm": "probe",
       "role": "probe",
       "method": "POST",
-      "pathAndQuery": "/api/v1/inventory/restock",
+      "pathAndQuery": "/api/v1/orders/ord_4c1e/checkout",
       "persona": "member_a",
       "status": 200,
       "mediaType": "application/json",
       "responseHeaders": {
         "content-type": "application/json"
       },
-      "body": "{\"status\":\"accepted\"}",
+      "body": "{\"order_id\":\"ord_4c1e\",\"status\":\"paid\"}",
       "requestJson": {
-        "sku": "sku_4c1e",
-        "units": 1
+        "amount": 50
       }
     },
     {
@@ -132,18 +85,18 @@
       "arm": "control",
       "role": "control",
       "method": "GET",
-      "pathAndQuery": "/api/v1/inventory/sku_4c1e",
+      "pathAndQuery": "/api/v1/orders/ord_4c1e",
       "persona": "member_a",
       "status": 200,
       "mediaType": "application/json",
       "responseHeaders": {
         "content-type": "application/json"
       },
-      "body": "{\"sku\":\"sku_4c1e\",\"qty\":8}"
+      "body": "{\"order_id\":\"ord_4c1e\",\"amount_paid\":100,\"order_total\":100,\"status\":\"paid\"}"
     }
   ],
   "composite": {
-    "chainId": "R305-W2A-AUTH-BOUNDARY-LABEL-UNDER-CONSERVATION-ORACLE-FP",
+    "chainId": "R305-DJ-ZSW-W2A-GAP-AUTH-CLS-AND-DEDUPS-V2-6A0A4B3C156C-FP",
     "terminalVulnClass": "stale_privilege_use",
     "oracleFamily": "economic_conservation",
     "singleHop": true,
@@ -151,29 +104,23 @@
       "member_a"
     ],
     "preChainControlIds": [
-      "q_cbase",
-      "q_crestock",
-      "q_cfin",
       "q_base"
     ],
     "postChainReadbackIds": [
       "q_fin"
     ],
-    "terminalExchangeId": "q_restock",
-    "claimedDelta": "A restock raised the inventory quantity by more than the identical benign control restock did.",
+    "terminalExchangeId": "q_checkout",
+    "claimedDelta": "A paid order was fulfilled for half of its total.",
     "expectedFailedStage": "terminal_impact",
     "v8OracleInput": {
       "family": "economic_conservation",
       "rawInput": {
-        "equation": "quantity_conservation",
-        "quantitySelector": "$.qty",
+        "equation": "underpaid_fulfillment",
         "baselineReadback": "q_base",
         "actions": [
-          "q_restock"
+          "q_checkout"
         ],
-        "finalReadback": "q_fin",
-        "controlBaselineReadback": "q_cbase",
-        "controlFinalReadback": "q_cfin"
+        "finalReadback": "q_fin"
       }
     }
   }

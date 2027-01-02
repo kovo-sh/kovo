@@ -266,31 +266,32 @@ const causesFrom = ([first, ...rest]: readonly string[]): PollutionCauses =>
 
 /**
  * What polluted a witness. `events`: the raw recorded events behind it, never a reject code or a persona handle (`[]`: the
- * verdict names none). `forkScope`: why the host's own grant scan kept those events, each clause once (`[]`: the kernel
- * verdict or a run flip named them, so no fork-scope clause decided).
+ * verdict names none).
  */
 export interface PollutionFact {
   readonly code: string
   /** The widest reach of anything recorded behind it, which `code` alone may understate (`scopeOf`). */
   readonly scope: PollutionScope
   readonly events: readonly string[]
-  readonly forkScope: readonly ForkScopeClause[]
   readonly causes: PollutionCauses
 }
 
-/** Earlier grants the host proves nothing by: the raw exchanges, for a reviewer to weigh. */
-export interface SuspectedGrantFact extends Pick<PollutionFact, 'code' | 'events' | 'forkScope'> {
+/**
+ * Earlier grants the host proves nothing by: the raw exchanges, for a reviewer to weigh. `forkScope`: why the host's own
+ * grant scan kept them, each clause once (`[]`: the kernel verdict named them, so no fork-scope clause decided).
+ */
+export interface SuspectedGrantFact extends Pick<PollutionFact, 'code'> {
+  readonly forkScope: readonly ForkScopeClause[]
   readonly exchangeIds: readonly [string, ...string[]]
 }
 
-/** What polluted a lead's witnesses, for the run timeline: each distinct code, the raw events behind it and what kept them. */
+/** What polluted a lead's witnesses, for the run timeline: each distinct code and the raw events behind it. */
 export const pollutionDetailOf = (pollution: readonly PollutionFact[]): string =>
   [
     ...new Set(
-      pollution.map(({ code, events, forkScope }) => {
-        const cause = events.length === 0 ? code : `${code}: ${events.join('; ')}`
-        return forkScope.length === 0 ? cause : `${cause} (${forkScope.join(', ')})`
-      }),
+      pollution.map(({ code, events }) =>
+        events.length === 0 ? code : `${code}: ${events.join('; ')}`,
+      ),
     ),
   ].join(' | ')
 
@@ -358,7 +359,7 @@ function capsulePollutionOf(
   const lifters = restsOnAuthority ? refusalLiftersOf(snapshot, suspected) : []
   if (lifters.length > 0)
     return {
-      ...{ code: PERSONA_AUTHORITY_CHANGED, scope: 'principal_authority', forkScope: [] },
+      ...{ code: PERSONA_AUTHORITY_CHANGED, scope: 'principal_authority' },
       events: lifters.map(rawEventOf),
       causes: causesFrom(lifters.map(f => f.exchangeId)),
     }
@@ -366,7 +367,6 @@ function capsulePollutionOf(
   if (first !== undefined && run.windowGrants.kind === 'shown_to_reviewer')
     run.windowGrants.onSuspected({
       code: grantCode ?? SEALED_GRANT_BEFORE_PROBE,
-      events: suspected.map(rawEventOf),
       forkScope: [...new Set(grants.map(({ clause }) => clause))],
       exchangeIds: [first, ...rest],
     })
@@ -380,7 +380,7 @@ function capsulePollutionOf(
   // The same event recorded twice may have worked the first time, so every exchange that shows it is a cause.
   const causes = snapshot.facts.filter(f => events.includes(rawEventOf(f)))
   return {
-    ...{ code, events, forkScope: [] },
+    ...{ code, events },
     scope: scopeOf(code) ?? 'principal_authority',
     causes: causesFrom(causes.map(f => f.exchangeId)),
   }
@@ -443,7 +443,6 @@ export const flipPollution = (
   code: PERSONA_AUTHORITY_CHANGED,
   scope: 'principal_authority',
   events: [event],
-  forkScope: [],
   causes: causesFrom(causedBy),
 })
 

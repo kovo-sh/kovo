@@ -14,6 +14,7 @@ import {
   pairSequential,
   recordSequential,
 } from './helpers/live-denial-sequential.ts'
+import { sentHeadersOf } from '../src/server/boundary/transport/broker-outbound-request-plane.ts'
 
 const ORIGIN = 'http://app.local'
 const JSON_HDR = { 'content-type': 'application/json' }
@@ -26,7 +27,10 @@ const ex = (over: Partial<SequentialDenialExchange>): SequentialDenialExchange =
   status: 200,
   credKey: 'owner',
   tenant: 'acme',
-  requestHeaders: { accept: 'application/json', authorization: 'Bearer owner-token' },
+  requestHeaders: sentHeadersOf({
+    accept: 'application/json',
+    authorization: 'Bearer owner-token',
+  }),
   responseHeaders: JSON_HDR,
   responseBody: JSON.stringify({ reports: [{ id: 1, title: 'q1' }] }),
   ...over,
@@ -35,7 +39,10 @@ const member = (over: Partial<SequentialDenialExchange> = {}): SequentialDenialE
   ex({
     credKey: 'member',
     status: 403,
-    requestHeaders: { accept: 'application/json', authorization: 'Bearer member-token' },
+    requestHeaders: sentHeadersOf({
+      accept: 'application/json',
+      authorization: 'Bearer member-token',
+    }),
     responseBody: JSON.stringify({ error: 'forbidden' }),
     ...over,
   })
@@ -51,11 +58,19 @@ const withCounter = (maxPairs?: number) => {
 test('same-tenant owner 200 vs member 403 pairs and fires the counter (credential headers ignored)', () => {
   const { ledger, counts } = withCounter()
   const o = ex({
-    requestHeaders: { Accept: 'application/json', Cookie: 'sid=a', 'X-CSRF-Token': 'a' },
+    requestHeaders: sentHeadersOf({
+      Accept: 'application/json',
+      Cookie: 'sid=a',
+      'X-CSRF-Token': 'a',
+    }),
   })
   recordSequential(ledger, o)
   const m = member({
-    requestHeaders: { accept: 'application/json', cookie: 'sid=b', 'x-csrf-token': 'b' },
+    requestHeaders: sentHeadersOf({
+      accept: 'application/json',
+      cookie: 'sid=b',
+      'x-csrf-token': 'b',
+    }),
   })
   recordSequential(ledger, m)
   assert.equal(ledger.pairsRecorded, 1)
@@ -104,11 +119,11 @@ test('non-credential request-header mismatch never pairs', () => {
   const { ledger } = withCounter()
   recordSequential(
     ledger,
-    ex({ requestHeaders: { accept: 'application/json', 'x-tenant-id': 't1' } }),
+    ex({ requestHeaders: sentHeadersOf({ accept: 'application/json', 'x-tenant-id': 't1' }) }),
   )
   recordSequential(
     ledger,
-    member({ requestHeaders: { accept: 'application/json', 'x-tenant-id': 't2' } }),
+    member({ requestHeaders: sentHeadersOf({ accept: 'application/json', 'x-tenant-id': 't2' }) }),
   )
   assert.equal(ledger.pairsRecorded, 0)
 })
@@ -128,13 +143,13 @@ test('typed-denied 2xx GraphQL envelope pairs as an operation_denial via recordP
   const base = { method: 'POST', pathAndQuery: '/graphql', requestBody: reqBody }
   const owner = ex({
     ...base,
-    requestHeaders: JSON_HDR,
+    requestHeaders: sentHeadersOf(JSON_HDR),
     responseBody: JSON.stringify({ data: { adminStats: { total: 3 } } }),
   })
   const denied = member({
     ...base,
     status: 200,
-    requestHeaders: JSON_HDR,
+    requestHeaders: sentHeadersOf(JSON_HDR),
     responseBody: JSON.stringify({
       data: null,
       errors: [{ message: 'no', extensions: { code: 'FORBIDDEN' } }],

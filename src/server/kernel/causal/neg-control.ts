@@ -18,10 +18,8 @@
  *  - `intra_tenant_role` (CT5: a peer or anonymous denial never proves a role boundary): `role_denied` (a same-tenant
  *    principal denied the same request), `sibling_op_denied` (the probe's own principal wire-`403`-denied a sibling
  *    operation on the same origin and request plane), wire-witnessed `capability_dominance` (another same-tenant principal served an
- *    operation the probe's principal is denied; a model-declared dominance is a `Claimed` value and never credits),
- *    `policy_toggle_diff` (`./policy-toggle.ts`, with the probe outside the relaxed window and no
- *    host-recorded write between it and the enforced bracket), or C101 M2 `same_request_withheld` (a same-tenant
- *    principal served a request the probe's principal is served WITHOUT the value: only its principal contrast and
+ *    operation the probe's principal is denied; a model-declared dominance is a `Claimed` value and never credits), or
+ *    C101 M2 `same_request_withheld` (a same-tenant principal served a request the probe's principal is served WITHOUT the value: only its principal contrast and
  *    custody are checked here; it never discharges alone, since the evaluator pairs it with the
  *    `role_withheld_projection` entitlement that judges the served projection in `./role-entitlement.ts`).
  * Tenancy of a control principal is host persona custody (`PersonaTenancy`), never a model claim; a control whose
@@ -35,7 +33,7 @@ import type { Claimed } from '../../../shared/brands.ts'
 import { htmlDomTokens } from '../../core/http/html-dom-codec.ts'
 import { decodeHtmlWireCharRefs } from '../../core/http/html-wire-codec.ts'
 import { isPlainOkStatus } from '../../protocol/wire-outcome.ts'
-import { all, evaluateObligationTree, need, quiet } from '../primitives/obligation-core.ts'
+import { all, evaluateObligationTree, need } from '../primitives/obligation-core.ts'
 import type { CodesOf, ObligationUnsat } from '../primitives/obligation-types.ts'
 import { canaryByteForms, canaryByteView } from '../support/canary-bytes.ts'
 import { planesWitnessAbsence } from '../support/plane-decode.ts'
@@ -44,6 +42,7 @@ import {
   assessBoundDenialControl,
   exchangeNamesCreatedLocation,
   foldSealedOutcome,
+  isCreditedForbidden,
   outcomeAdmits,
   SERVED_2XX_ONLY,
   type CustodyArm,
@@ -56,12 +55,6 @@ import {
 import type { RequestSlotCarrier } from '../support/jwt-wire-carrier.ts'
 import { htmlVetoText } from '../wire-html-leaves.ts'
 import { sealedBodyText } from '../wire-leaves.ts'
-import {
-  isCreditedForbidden,
-  verifyPolicyToggle,
-  type PolicyToggleReject,
-  type PolicyToggleWitness,
-} from './policy-toggle.ts'
 import {
   classifyCrossTenantControl,
   type CrossTenantCode,
@@ -114,7 +107,6 @@ export interface NegControlsByDimension {
     | { readonly kind: 'role_denied'; readonly ctrl: CustodyArm; readonly tenancy: PersonaTenancy }
     | { readonly kind: 'sibling_op_denied'; readonly ctrl: CustodyArm }
     | { readonly kind: 'capability_dominance'; readonly dominance: CapabilityDominance }
-    | { readonly kind: 'policy_toggle_diff'; readonly toggle: PolicyToggleWitness }
     | SameRequestWithheldControl<CustodyArm>
 }
 /** A negative control admissible for dimension `D` (distinct from the obligation-IR proof token of the same name). */
@@ -142,31 +134,10 @@ const DOMINANCE = all(
     'dominance_op_not_contrasted',
   ),
 )
-const TOGGLE_BOUND = need(
-  { kind: 'same', a: 'probe', b: 'ctrl', axis: ['origin', 'operation', 'principal'] },
-  'toggle_request_unbound',
-)
-const OUTSIDE_RELAXED = quiet('off', 'on', 'probeGroup', 'probe_inside_relaxed_window')
-/** R3-05: no host-recorded write between the probe and the enforced bracket (a later re-relaxation is no contract violation). */
-const PROBE_FIRST = all(need({ kind: 'before', a: 'probe', b: 'ctrl' }, 'probe_unordered'))
-const TOGGLED_PROBE_FIRST = all(
-  TOGGLE_BOUND,
-  OUTSIDE_RELAXED,
-  need({ kind: 'before', a: 'probe', b: 'ctrl' }, 'probe_unordered'),
-  quiet('probe', 'ctrl', 'otherWrites', 'probe_enforcement_intruded'),
-)
-const TOGGLED_PROBE_LATER = all(
-  TOGGLE_BOUND,
-  OUTSIDE_RELAXED,
-  need({ kind: 'before', a: 'ctrl', b: 'probe' }, 'probe_unordered'),
-  quiet('ctrl', 'probe', 'otherWrites', 'probe_enforcement_intruded'),
-)
 export type NegControlCode =
   | CodesOf<typeof PRINCIPAL_CONTRAST>
   | CodesOf<typeof SIBLING_OP>
   | CodesOf<typeof DOMINANCE>
-  | CodesOf<typeof TOGGLED_PROBE_FIRST>
-  | CodesOf<typeof TOGGLED_PROBE_LATER>
   | SameTenantCode
   | CrossTenantCode
 
@@ -183,7 +154,6 @@ export type NegControlReject =
   | { readonly reason: 'control_not_credentialed' }
   | { readonly reason: 'dominance_unwitnessed' }
   | { readonly reason: 'obligation_unsat'; readonly unsat: ObligationUnsat<NegControlCode> }
-  | { readonly reason: 'policy_toggle'; readonly toggle: PolicyToggleReject }
   | CrossTenantReject
 
 export type NegControlResult<D extends BoundaryDimension> =
@@ -209,7 +179,6 @@ function dimensionOf(kind: NegControlKind): BoundaryDimension {
     case 'role_denied':
     case 'sibling_op_denied':
     case 'capability_dominance':
-    case 'policy_toggle_diff':
     case 'same_request_withheld':
       return 'intra_tenant_role'
     default:
@@ -461,28 +430,6 @@ function dominance(
   )
 }
 
-function toggled(
-  p: FactEvidenceProjection,
-  w: PolicyToggleWitness,
-  probe: CustodyArm,
-): Rejected | null {
-  const verdict = verifyPolicyToggle(p, w)
-  if (!verdict.ok) return no({ reason: 'policy_toggle', toggle: verdict.reject })
-  const arms = {
-    probe: probe.fact.exchangeId,
-    ctrl: w.enforcedBefore.fact.exchangeId,
-    off: w.toggleOff.fact.exchangeId,
-    on: w.toggleOn.fact.exchangeId,
-  }
-  const groups = { probeGroup: [probe.fact.exchangeId], otherWrites: w.otherWrites }
-  // The enforced span runs from the probe to `enforcedBefore` (probe first) or from `enforcedBefore` through the
-  // probe (probe later; the toggle's own `Quiet` already covers the bracket, this extends it to the probe).
-  const r = evaluateObligationTree(PROBE_FIRST, p.view, { arms, groups: {} }).ok
-    ? evaluateObligationTree(TOGGLED_PROBE_FIRST, p.view, { arms, groups })
-    : evaluateObligationTree(TOGGLED_PROBE_LATER, p.view, { arms, groups })
-  return r.ok ? null : no({ reason: 'obligation_unsat', unsat: r })
-}
-
 /**
  * R3-05 (`594099f0ee`): the request was sent as a principal, never the complement of {@link hasNoCredential}: a jar
  * cookie any signed-out visitor is handed is neither. Beside sealed custody only a persona's vault credential the broker
@@ -540,8 +487,6 @@ function contrast(
       return siblingOpDenied(p, control.ctrl, probe)
     case 'capability_dominance':
       return dominance(p, control.dominance, probe)
-    case 'policy_toggle_diff':
-      return toggled(p, control.toggle, probe)
     case 'same_request_withheld':
       return withheldControl(p, control, probe)
     default:

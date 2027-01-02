@@ -31,7 +31,7 @@ export type ForkIsolationRefusal =
   | 'exchange_outside_window'
   /** An exchange rode a session of another fork. */
   | 'cross_fork_session'
-  /** No exchange carried a persona session, so there is no session custody to attest. */
+  /** The round recorded no exchange, so there is no session custody to attest. */
   | 'no_persona_session'
   | ForkSessionGap
 
@@ -41,8 +41,11 @@ export type ForkIsolationAttestation =
       readonly forkId: string
       readonly s0Epoch: string
       readonly heapEpoch: 0
-      /** `fork_local_login` once any persona signed in on the fork; else every session is the pre-run vault's. */
-      readonly sessionCustody: 's0_immutable_vault' | 'fork_local_login'
+      /**
+       * `fork_local_login` once any persona signed in on the fork; else every session is the pre-run vault's.
+       * `anonymous_only`: no exchange rode a session, so no AuthZ core may read the round (`projector/attested-round.ts`).
+       */
+      readonly sessionCustody: 's0_immutable_vault' | 'fork_local_login' | 'anonymous_only'
       /** Every recorded exchange of the round, in record order. */
       readonly exchangeIds: readonly string[]
     }
@@ -116,7 +119,9 @@ export function sealForkIsolationAttestation(round: ForkIsolationFacts): ForkIso
     ? 'fork_local_login'
     : custodies.has('s0_immutable_vault')
       ? 's0_immutable_vault'
-      : null
+      : custodies.has('anonymous')
+        ? 'anonymous_only'
+        : null
   if (sessionCustody === null) return refused('no_persona_session')
   return Object.freeze({
     kind: 'attested',

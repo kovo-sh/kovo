@@ -16,6 +16,7 @@ import type { DockerRunner } from '../../lab-proxy.ts'
 import { keep } from '../../interlock/memory.ts'
 import { Lab, lab, isBootingIn, isStoppingIn, On, servingIn, stackIn } from '../lab/lab-machine.ts'
 import type { LabTools } from '../lab/lab-machine.ts'
+import type { LabRunId } from '../lab/lab-run-id.ts'
 import {
   emptyResources,
   isDisowned,
@@ -259,7 +260,7 @@ export abstract class ContainerSupervisorRegistry {
     }
   }
 
-  hasActiveRun(runId: string): boolean {
+  hasActiveRun(runId: LabRunId): boolean {
     return this.getActiveRun(runId) !== undefined
   }
 
@@ -334,12 +335,12 @@ export abstract class ContainerSupervisorRegistry {
     return isBootingIn(this.labs.read(runId))
   }
 
-  getActiveRun(runId: string): SupervisedTargetState | undefined {
+  getActiveRun(runId: LabRunId): SupervisedTargetState | undefined {
     return servingIn(this.labs.read(runId))
   }
 
   listActiveRuns(): SupervisedTargetState[] {
-    return this.labs.known().flatMap(runId => this.getActiveRun(runId) ?? [])
+    return this.labs.known().flatMap(runId => servingIn(this.labs.read(runId)) ?? [])
   }
 
   /** The booted lab answers: from here on it is listed, and only a stop ends it. */
@@ -413,7 +414,7 @@ export abstract class ContainerSupervisorRegistry {
    * (rows never name networks, volumes, images, or scratch dirs). A claim the state now names is the state's.
    */
   persistState(runId: string): void {
-    const state = this.getActiveRun(runId)
+    const state = servingIn(this.labs.read(runId))
     if (state) this.persistStack(runId, state)
   }
 

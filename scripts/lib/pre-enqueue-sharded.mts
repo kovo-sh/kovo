@@ -3,8 +3,8 @@ import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'nod
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { type ExtraFiles, runExtraTests } from './pre-enqueue-extra-tests.mts'
 import { deliverGateBatch, PRE_ENQUEUE_REMOTE_TIMEOUT_MS } from './gate-batch-dispatch.mts'
+import { forcedFullPrefix } from './forced-full-gate.mts'
 import { laneExecCmd } from './gate-priority-lane.mts'
 import { preEnqueueCpuLane } from './pool-scheduler-priority.mts'
 import { resolveKovoTmpDir } from './kovo-tmpdir.mjs'
@@ -151,10 +151,6 @@ const onShardLease = <T,>(id: string, run: () => Promise<T>) => holdShardLease(i
  * no such machine may run and every open file. It gets nothing else until that work has waited for a machine in vain
  * (pre-enqueue-mac-wait.mts); the queue then opens to it and to every other worker. A primary that runs the checks plans
  * beside them, and runs every file the first plan lacks.
- *
- * A branch with an open merge-gate failure of its own: once the stream is over, the tests-only machines that are free then
- * run the affected tests its plan leaves to the gate, and, after a failing file, what that left in the queue
- * (pre-enqueue-extra-tests.mts).
  */
 async function dispatchPreEnqueue(
   req: UnplacedRequest,
@@ -174,8 +170,6 @@ async function dispatchPreEnqueue(
   const trustOf = (n: Node) => nodeTrust(configured.get(n.node))
   const testsOnly = (n: Node) => trustOf(n).kind === 'tests-only'
   const linuxLeases = leaseClock()
-  const endsAt = performance.now() + PRE_ENQUEUE_REMOTE_TIMEOUT_MS
-  let extraFiles: ExtraFiles | null = null
   /** `run` under `node`'s shard lease. */
   const leased = <T,>(node: Node, id: string, run: () => Promise<T>) =>
     testsOnly(node) ? onShardLease(id, run) : linuxLeases.during(() => onShardLease(id, run))
@@ -222,9 +216,10 @@ async function dispatchPreEnqueue(
       checksNode !== null && nodes.some(n => n.testsOnly === true)
         ? { checksNodeOs: os ?? ('linux' as const) }
         : {}
-    const extras = extraFiles ? { extraFiles } : {}
-    const timed = { ...slowTestsField([...slow.values()]), ...early, ...at, linuxLeaseMs }
-    return conclusive({ plan, result: { ...result, ...timed, ...extras } })
+    return conclusive({
+      plan,
+      result: { ...result, ...slowTestsField([...slow.values()]), ...early, ...at, linuxLeaseMs },
+    })
   }
   const cancel = () => {
     if (stopped.signal.aborted) return
@@ -284,10 +279,11 @@ async function dispatchPreEnqueue(
     const clean = process.env.KOVO_NO_TSC_CACHE === '1' || process.env.KOVO_TSC_INCREMENTAL === '0'
     const tree =
       role.kind === 'tests' ? treeTestsCmd(req, role.files, role.stream) : treeCommand(req, role)
+    const forced = forcedFullPrefix(process.env)
     // A tests-only machine runs the whole shard at the lowest priority (pool-remote-gate.mts): no lane there.
     const command = testsOnly(node)
-      ? tree
-      : `${clean ? 'KOVO_NO_TSC_CACHE=1 ' : ''}${laneExecCmd(preEnqueueCpuLane(process.env), tree)}`
+      ? `${forced}${tree}`
+      : `${forced}${clean ? 'KOVO_NO_TSC_CACHE=1 ' : ''}${laneExecCmd(preEnqueueCpuLane(process.env), tree)}`
     const handle = spawnShardProcess(
       treeGateArgv({
         repo: req.repo,
@@ -424,9 +420,9 @@ async function dispatchPreEnqueue(
   }
 
   /** The second run of a tests-only machine's `open` files; it decides for all the files that machine was handed. */
-  const runAgain = async (
+  const secondRun = async (
     shard: number,
-    tree: Pick<TreeRun, 'node' | 'files'>,
+    tree: TreeRun,
     open: readonly OpenFile[],
   ): Promise<ShardResult> => {
     const files = open.map(o => o.file)
@@ -461,14 +457,11 @@ async function dispatchPreEnqueue(
         `verdict=${result.kind === 'inconclusive' ? 'none' : result.value.ok ? 'pass' : 'fail'} ` +
         `wall_ms=${Math.round(performance.now() - started)}`,
     )
-    if (result.kind === 'inconclusive') return result
+    if (result.kind === 'inconclusive') {
+      unsettled ??= result
+      return result
+    }
     return result.value.ok ? conclusive({ ...result.value, ran: [...tree.files] }) : result
-  }
-  /** The same for files the check has to settle. */
-  const secondRun = async (shard: number, tree: TreeRun, open: readonly OpenFile[]) => {
-    const result = await runAgain(shard, tree, open)
-    if (result.kind === 'inconclusive') unsettled ??= result
-    return result
   }
   /** What a tests-only machine's run leaves open; null: its verdict stands (all proven, or none given). */
   const openAfter = (
@@ -742,22 +735,7 @@ async function dispatchPreEnqueue(
     work.push(stream)
     const { settled, pending } = await stream
     const sharded = settled.length
-    const over = req.gateFailures.ownGateFailed ? (selected.extra ?? []) : []
-    const extra = over.length && failures.length ? [...pending, ...over] : over
-    const extras =
-      extra.length && !stopped.signal.aborted
-        ? runExtraTests({
-            ...{ req, files: extra, dir, endsAt, signal: stopped.signal, say },
-            spawn: spawnShardProcess,
-            // They belong to no shard of the stream: 0.
-            secondRun: (tree, open) => runAgain(0, tree, open),
-          }).then(got => void (extraFiles = got))
-        : Promise.resolve()
-    work.push(extras)
-    if (failures.length) {
-      await extras
-      await Promise.allSettled([...placedRuns])
-    }
+    if (failures.length) await Promise.allSettled([...placedRuns])
     const firstFailure = failedWith(selected, sharded, clock)
     if (firstFailure) return firstFailure
     if (stopped.signal.aborted) return cancelled()
@@ -771,7 +749,6 @@ async function dispatchPreEnqueue(
     })
     work.push(...retries)
     const results = await Promise.all([...retries, ...(kept ? [kept] : [])])
-    await extras
     const retryFailure = failedWith(selected, sharded, clock)
     if (retryFailure) return retryFailure
     if (stopped.signal.aborted) return cancelled()

@@ -22,6 +22,14 @@ import {
   writeFileAtomic,
   writeFileAtomicAsync,
 } from '../../core/scratch/shared-plane-files.ts'
+import { foldSecretSegments } from '../../core/redact/redact-path-projection.ts'
+import {
+  operationPartsOf,
+  parseCanonicalOperationKey,
+  splitLeadOperationKey,
+  surfaceOperationOf,
+  type SurfaceOperation,
+} from '../../core/url/lead-operation-key.ts'
 import { ROOT_TERMINAL_DISPOSITIONS } from './coordinator-tool-surface.ts'
 import type { RootFooterKey } from './host-facts.ts'
 import type { BoardLeadRow } from './board-lead-lifecycle.ts'
@@ -33,7 +41,11 @@ import {
 import { renderPersonaExchanges, type PersonaExchangeCount } from './persona-exchange-coverage.ts'
 import { renderAnchoredDirs, type AnchoredDirShare } from './live-source-dirs.ts'
 import type { RunSharedPlane } from './run-artifacts.ts'
-import { proveDispositionOf } from './prove-rejection-disposition.ts'
+import {
+  attestedOperationOf,
+  proveDispositionOf,
+  settledOracleOf,
+} from './prove-rejection-disposition.ts'
 import { assertNever } from './seam-contracts.ts'
 import type { MethodSiblings } from './method-sibling-frontier.ts'
 import type { RefusedWriteRow } from './refused-write-lead.ts'
@@ -74,6 +86,10 @@ export const splitTotal = (s: OracleClassSplit): number => s.authz + s.nonAuthz
 export const renderSplit = (s: OracleClassSplit): string =>
   `${splitTotal(s)} (authz=${s.authz} non_authz=${s.nonAuthz})`
 
+/** `proves by class: authz=A, non_authz=B`, zeros included: the same tally as the open work states it every turn. */
+export const renderProvesByClass = (s: OracleClassSplit): string =>
+  `proves by class: authz=${s.authz}, non_authz=${s.nonAuthz}`
+
 /** Open board leads by the oracle each one names, `untagged` when it names none. */
 export interface OpenLeadSplit extends OracleClassSplit {
   readonly untagged: number
@@ -99,14 +115,55 @@ function openLeadSegment(s: OpenLeadSplit, served: readonly ServedLeadRow[]): Ro
   return total === 0 ? [] : [{ key: 'open_leads', text: `${text}${servedLeadNames(served)}` }]
 }
 
-/** Prove keys (`oracle` + `opId`, else `pathTemplate`) whose LATEST verdict is a transport failure (`http_error`). */
+/** The operation `text` names, its parameter names erased (`GET /items/42` and `GET /items/{itemId}` are one). */
+function namedOperationOf(text: string): SurfaceOperation | null {
+  const key = parseCanonicalOperationKey(text)
+  if (key === null) return null
+  const { method, path } = splitLeadOperationKey(key)
+  return surfaceOperationOf(method, path, 'template')
+}
+
+/** One spelling of an operation text; a text that names no operation is kept as written. */
+const operationNameOf = (text: string): string => namedOperationOf(text)?.key ?? text.trim()
+
+/** A path no method is known for; the leading blank keeps it apart from every operation name. */
+const pathNameOf = (path: string): string =>
+  ` ${namedOperationOf(`GET ${foldSecretSegments(path)}`)?.template ?? path}`
+
+/** What a verdict names its operation by, best first: the host-attested one, the `--op` claim, then the bare paths. */
+function proveNamesOf(
+  { opId }: Pick<ProofScriptInput, 'opId'>,
+  outcome: ProofScriptOutcome,
+): string[] {
+  const attested = attestedOperationOf(outcome)
+  const { pathTemplate } = outcome
+  return [
+    ...(attested === null ? [] : [operationNameOf(attested)]),
+    ...(opId === undefined ? [] : [operationNameOf(opId)]),
+    ...(pathTemplate === undefined ? [] : [pathNameOf(pathTemplate)]),
+    ...(attested === null ? [] : [pathNameOf(operationPartsOf(attested).template)]),
+  ]
+}
+
+/** The name of a failed prove that attests, claims and infers no operation (its first send never got an answer). */
+const UNNAMED = ''
+
+/**
+ * Proves (oracle + operation) whose LATEST verdict is a transport failure (`http_error`). A failed send often attests no
+ * probe, so a failure is kept under its best name and a later verdict clears every name it goes by, and the oracle's
+ * unnamed failure. A preflight refusal sent nothing: it neither opens nor clears one.
+ */
 export class ProveTransportErrorLedger {
   private readonly open = new Set<string>()
 
-  settle(input: ProofScriptInput, outcome: ProofScriptOutcome): void {
-    const key = `${input.oracle} ${input.opId ?? outcome.pathTemplate ?? ''}`
-    if (outcome.errorClass === 'http_error') this.open.add(key)
-    else this.open.delete(key)
+  settle(input: Pick<ProofScriptInput, 'oracle' | 'opId'>, outcome: ProofScriptOutcome): void {
+    if (outcome.preflightRefused === true) return
+    const failed = outcome.errorClass === 'http_error'
+    const names = proveNamesOf(input, outcome)
+    const keyOf = (oracle: string, name: string): string => JSON.stringify([oracle, name])
+    for (const oracle of [input.oracle, settledOracleOf(input.oracle, outcome)])
+      for (const name of failed ? names : [...names, UNNAMED]) this.open.delete(keyOf(oracle, name))
+    if (failed) this.open.add(keyOf(input.oracle, names[0] ?? UNNAMED))
   }
 
   unresolved(): number {

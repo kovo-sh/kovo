@@ -16,6 +16,7 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { after, before, describe, it } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
@@ -926,12 +927,33 @@ function defineSuite(): void {
       // Seeded runs sit 30s/60s/120s in the past, so a 90s skew flips "just now" / "N minutes ago"
       // between the server render and hydration (slow CI runners hit this naturally). Any useNow()
       // label rendered without suppressHydrationWarning surfaces as React #418 in pageErrors.
+      const db = new DatabaseSync(join(main!.dataDir, 'kovo.sqlite'))
+      try {
+        db.prepare("INSERT INTO project_specs (id, project_id, name, kind, content, created_at) VALUES (?, ?, 'api.yaml', 'openapi', '{}', ?)")
+          .run(randomUUID(), ids!.workbench, Date.now())
+        // A worker still at work gives the run its "1h 00m elapsed" label.
+        db.prepare(`INSERT INTO assignments (id, run_id, phase, status, scope_revision, goal_revision, session_id, parent_fact_ids,
+            source_origins, title, objective, created_at)
+          SELECT ?, id, 'investigation', 'running', 1, 1, 'session', '[]', '[]', 'Worker', 'Work', created_at
+          FROM runs WHERE project_id = ? AND goal = 'Stress run with large counters'`).run(randomUUID(), ids!.workbench)
+      } finally {
+        db.close()
+      }
       await withPage(main!, desktop, 'light', async page => {
         await page.clock.install({ time: Date.now() + 90_000 })
         await page.goto(main!.origin + '/', { waitUntil: 'domcontentloaded' })
         await page.getByRole('heading', { name: 'Projects', level: 1 }).waitFor()
         await settle(page)
-        for (const tab of [undefined, 'runs']) await openProject(page, main!, ids!.workbench, tab)
+        for (const [tab, label] of [
+          [undefined, /\d minutes? ago/],
+          ['runs', /\d+m elapsed/],
+          ['sources', /Updated .*Imported /s],
+        ] as const) {
+          const before = pageErrors.length
+          await openProject(page, main!, ids!.workbench, tab)
+          assert.match(await page.locator('main').innerText(), label, `${tab}: the time label is on the page`)
+          assert.deepEqual(pageErrors.slice(before), [], `${tab ?? 'overview'}: no hydration mismatch`)
+        }
       })
     })
 

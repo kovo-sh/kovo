@@ -24,6 +24,10 @@ function parseVaultSlot(raw: string): PersonaVaultSlot | null {
 const nonEmpty = (value: string | undefined | null): string | null =>
   typeof value === 'string' && value.length > 0 ? value : null
 
+/** The slot names `read` answers with a value (names alone: a refused slot names the ones that would resolve). */
+export const vaultSlotsHeld = (read: (slot: string) => string | null): readonly string[] =>
+  PERSONA_VAULT_SLOTS.filter(slot => read(slot) !== null)
+
 /** The raw value of `slot` in `persona`'s vault record, `null` when the record holds none (fail closed). */
 export function personaVaultSlotValue(persona: ResolvedPersona, rawSlot: string): string | null {
   const slot = parseVaultSlot(rawSlot)

@@ -12,6 +12,7 @@
  */
 import { randomBytes, randomUUID } from 'node:crypto'
 import { channel } from 'node:diagnostics_channel'
+import { once } from 'node:events'
 import { mkdirSync, rmSync } from 'node:fs'
 import { setTimeout as delay } from 'node:timers/promises'
 import { QMP_REPLY_TIMEOUT_MS } from '../../../../../packages/cli/src/runtime/qmp.mjs'
@@ -22,7 +23,6 @@ import { startLapClock } from './vm-clone-materializer.ts'
 import { readVmGuestClock, sendVmGuestGeneration } from './vm-guest-agent.ts'
 import type { VmGuestAgentTarget } from './vm-guest-agent.ts'
 import {
-  awaitVmExit,
   claimVm,
   createOverlayDisk,
   errorText,
@@ -107,13 +107,21 @@ export type CapturedTemplate = {
   readonly dispose: () => Promise<void>
 }
 
-/** Wait for the guest's agent; a booting guest drops connections, so each attempt ends with the QMP reply timeout. */
-async function awaitGuestAgent(agent: VmGuestAgentTarget, signal: AbortSignal): Promise<void> {
+/**
+ * Wait for the guest's agent; a booting guest drops connections, so each attempt ends with the QMP reply timeout. Throws
+ * at once when the machine `ended`.
+ */
+async function awaitGuestAgent(
+  agent: VmGuestAgentTarget,
+  ended: AbortSignal,
+  signal: AbortSignal,
+): Promise<void> {
   let last = 'no attempt ended'
   for (;;) {
+    ended.throwIfAborted()
     if (signal.aborted) throw new Error(`the guest agent never answered: ${last}`)
     try {
-      const attempt = AbortSignal.any([signal, AbortSignal.timeout(QMP_REPLY_TIMEOUT_MS)])
+      const attempt = AbortSignal.any([signal, ended, AbortSignal.timeout(QMP_REPLY_TIMEOUT_MS)])
       return void (await readVmGuestClock(agent, attempt))
     } catch (err) {
       if (!signal.aborted) last = errorText(err)
@@ -169,15 +177,17 @@ async function capture(input: CaptureTemplateInput, templateDir: string): Promis
     const relays = await ports.openRelays({ forkId: templateId, socketBaseDir, overlayDir })
     machineScope.defer(() => relays.close())
     const prepare = clock.lap()
-    const { qmp, agent, appHostPort, ...launched } = await launchVm(machineScope, {
+    const { qmp, agent, appHostPort, ended, ...launched } = await launchVm(machineScope, {
       ...{ host, vm, guest, relays, signal: healthy() },
       machine: {
         ...{ mode: 'capture', ramFile, ramWrites: 'to_file' },
         ...{ overlayDisk: files.disk, backingDisk: backing, generationId: templateGenId },
       },
     })
-    await awaitGuestAgent(agent, healthy())
-    await sendVmGuestGeneration(agent, guest.shape, templateGenId, healthy())
+    /** One step of the target's, over at once when its machine ends. */
+    const alive = (): AbortSignal => AbortSignal.any([healthy(), ended])
+    await awaitGuestAgent(agent, ended, healthy())
+    await sendVmGuestGeneration(agent, guest.shape, templateGenId, alive())
     // The engine's streams end before the machine stops: none may be frozen into the snapshot.
     const staging = await RunScope.run(async engineScope => {
       const engine = await openGuestEngine(engineScope, {
@@ -189,7 +199,7 @@ async function capture(input: CaptureTemplateInput, templateDir: string): Promis
       const staged = { images, cachedImages, guest: engine, hostEnv, scratchDir, signal }
       const { guestImages, imageStages } = await stageImagesIntoGuest(staged)
       const imagesMs = clock.lap()
-      await input.bringUpS0(engine, healthy(), guestImages)
+      await input.bringUpS0(engine, alive(), guestImages)
       return { boot, imagesMs, imageStages }
     }, input.signal)
     const bringUp = clock.lap()
@@ -198,7 +208,8 @@ async function capture(input: CaptureTemplateInput, templateDir: string): Promis
     const migrated = await qmp.migrateOnce(vmFileMigrationUri(files.vmstate), snapshotting)
     if (migrated.kind === 'error') throw new Error(`QMP migrate: ${migrated.reason}`)
     qmpValue('quit', await migrated.session.quit())
-    await awaitVmExit(vm, snapshotting)
+    // It flushes its disk before it exits.
+    if (!ended.aborted) await once(ended, 'abort', { signal: snapshotting })
     const { boot, imagesMs, imageStages } = staging
     machine = {
       ...{ topologyDigest: launched.topologyDigest, imageStages },

@@ -47,6 +47,7 @@ import {
   requestBinaryPayloads,
 } from '../../boundary/transport/broker-wire-body.ts'
 import { hostWireAuthCustodyOf } from '../../boundary/transport/wire-auth-atoms.ts'
+import { type SentRequestHeaders, sentHeaderFields } from '../../core/http/header-planes.ts'
 import { egressUniverseOf } from '../../core/ids/exchange-universe.ts'
 import { NO_CSRF_BOUND, personaHopWireProvenance } from '../../core/ports/kernel-host-ports.ts'
 import type { RuntimeHttpRequest, RuntimeHttpResponse } from '../../core/ports/kovo-scan-runtime.ts'
@@ -164,8 +165,9 @@ const carriesWireBody = (req: BrokerHttpRequest): boolean =>
  */
 function recordedRequestHeaders(
   req: BrokerHttpRequest,
-  outbound: Readonly<Record<string, string>>,
+  sentHeaders: SentRequestHeaders,
 ): Record<string, string> {
+  const outbound = sentHeaderFields(sentHeaders)
   const sent = new Set(Object.keys(outbound).map(k => k.toLowerCase()))
   const names = Object.keys(req.headers ?? {}).map(k => k.toLowerCase())
   const isRecordedAsSent = (name: string) =>
@@ -232,7 +234,8 @@ function recordBrokerProveHop(hop: BrokerProveHop): {
       // As `live-egress.ts`: the answer as the wire spelled it, never its masked octets.
       { status: res.status, body: res.bodyTruncated ? '' : (wire?.body ?? projected) },
     ),
-    rawRequestBody: recordedRequestBody(hop.scriptRequest, res.reqHeaders) ?? null,
+    rawRequestBody:
+      recordedRequestBody(hop.scriptRequest, sentHeaderFields(res.reqHeaders)) ?? null,
     ...(binaryUploadCanariesCarried ? { binaryUploadCanariesCarried } : {}),
     responseHeaders: factHeaders,
     rawResponseBody: factBody,

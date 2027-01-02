@@ -49,6 +49,7 @@ import type { JudgedAssessment } from '../src/server/verify/policy-corroboration
 import {
   assertNoHighImpact,
   assertWarnsOfNoObservedChange,
+  nonConvictingReplies,
 } from './helpers/accepted-write-invariants.ts'
 import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 import { rankedAbove } from './helpers/wire-dominance.ts'
@@ -247,6 +248,20 @@ describe('cross-route unrelated-denial decoy (POST search, authenticated-open wi
     assert.deepEqual([summary.judged, recorded], [1, ['lead-search']])
     const { vulnClass, method } = lead('kis-decoy')
     assertNoHighImpact({ vulnClass, method, effect: verdicts[0]!.effect, snapshot: decoy() })
+  })
+
+  it('with no sensor, the search is never convicted short of a high verdict on resolved source', async () => {
+    for (const { args, outcome } of nonConvictingReplies(PERMITTING)) {
+      const { summary, briefs, recorded } = await passOf(
+        new Map([['kis-decoy', decoy()]]),
+        lead('kis-decoy'),
+        UNRELATED,
+        () => ({ kind: 'submitted', args }),
+      )
+      assert.deepEqual([briefs.length, summary.effects.accepted_write], [1, 1], outcome)
+      assert.deepEqual([summary.judged, recorded], [0, []], outcome)
+      assert.deepEqual(summary.outcomes, { [outcome]: 1 })
+    }
   })
 
   it('the same search is refused unargued where a sensor saw it change no row', async () => {

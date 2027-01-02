@@ -285,6 +285,7 @@ describe('a live browser_csrf verdict names the navigated write (real Chromium)'
       const run = await prove(t, twin, FORGED)
       assert.deepEqual([run.out.confirmed, run.out.reasonCode], [false, reasonCode], run.dump)
       assertNamesTheWrite(run)
+      assert.equal(attestedOperationOf(run.out), `POST ${WRITE}`, run.dump)
       assert.equal(run.recorded.outcomes.length, 0)
     })
 

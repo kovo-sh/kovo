@@ -103,6 +103,7 @@ import {
 } from '../policy-corroboration/anon-crossing-proof.ts'
 import { anonymousWriteEffectOf } from '../policy-corroboration/anonymous-write-effect.ts'
 import { selectionClassOf } from './lead-admission-control-gap.ts'
+import { isPromotableRejection } from './lead-promotable.ts'
 import { addsWitness, objectAttemptOf, type ObjectAttempt } from './lead-object-attempts.ts'
 import { isLivePrgProbe } from './lead-prg-probe.ts'
 import { reviewedContractOf } from '../policy-corroboration/verdict-facts-shared.ts'
@@ -452,9 +453,7 @@ function boundSummaryOf(
   const latticeCls = classifyKernelRejectCode(code, witness)
   const stageE = stageEReadingOf(s, code)
   const refutes = refutationOf(s, latticeCls, code, stageE)
-  // Never promoted: a row that refutes its own object (inconclusive evidence would become a veto that stands alone), and
-  // an unregistered code, which is dropped and reported as such.
-  const isPromotable = refutes.reach === 'none' && isClassifiedRejectCode(code)
+  const isPromotable = isPromotableRejection(s, probe, refutes, code)
   const cls = isPromotable ? selectionClassOf(s, probe, latticeCls, code) : latticeCls
   const space = op.indexOf(' ')
   const target = exactTargetOf(s, probe)

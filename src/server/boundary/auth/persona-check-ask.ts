@@ -44,6 +44,9 @@ export interface PendingCheck {
   unanswered: string | null
 }
 
+/** A sign-in check belongs to no scan: what the app answers it is kept under this key, apart from every scan's. */
+const OUTSIDE_ANY_RUN = normalizeRunKey(null)
+
 /** Everything one check asks the app with: the persona, its page, and the kill switch over it. */
 export interface CheckScope {
   readonly storage: Store
@@ -151,7 +154,7 @@ export async function withCheckSessions<T>(
   try {
     return await check(name)
   } finally {
-    broker.releaseRoundSessionJar(normalizeRunKey(), name)
+    broker.releaseRoundSessionJar(OUTSIDE_ANY_RUN, name)
   }
 }
 
@@ -272,11 +275,8 @@ export function askAgain(
 export function askMadeUp(scope: CheckScope, followed: string | null): Promise<CheckAnswer> {
   const { persona: real, origin, broker } = scope
   return askAs(scope, 'with a made-up credential', followed, ({ method, path }) => {
-    const made = madeUpAccountOf(
-      real,
-      origin,
-      broker.credentialPlaceAt(real, method, new URL(path, origin)),
-    )
+    const at = { runKey: OUTSIDE_ANY_RUN, persona: real, method, url: new URL(path, origin) }
+    const made = madeUpAccountOf(real, origin, broker.credentialPlaceAt(at))
     if (made === null) throw new Error('the account sends no credential Kovo could make up')
     const { persona, secrets } = made
     const grant = checkGrant(scope)
@@ -297,7 +297,10 @@ export function triedCredentials(
   path: string,
   { status, wireCredentialProvenance: wire }: BrokerExchangeResult,
 ): readonly CredentialAnswer[] {
-  const asked = broker.credentialAnswersAt(persona, new URL(path, origin))
+  const asked = broker.credentialAnswersAt({
+    ...{ runKey: OUTSIDE_ANY_RUN, persona },
+    url: new URL(path, origin),
+  })
   if (asked.length > 0) return asked
   const cookie = (wire?.cookieNames.length ?? 0) > 0
   const token = wire?.vaultHeaderNames.includes('authorization') === true

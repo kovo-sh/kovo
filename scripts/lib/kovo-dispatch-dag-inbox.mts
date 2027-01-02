@@ -43,11 +43,11 @@ import { recordDagAppendRejection, settleWrittenAppend } from './kovo-dispatch-d
 import { leaseOverlapIsDagExempt } from './dispatch-lease-overrun.mts'
 import { dagOwnerRoom, pickLatestLiveRun } from './kovo-dispatch-dag-room.mts'
 import { validateDispatchJobs } from './kovo-dispatch-job-validate.mts'
+import { retiredJobKeysLine } from './kovo-dispatch-retired-job-keys.mts'
 import type { RunKernelFlags } from './kovo-dispatch-kernel-launch.mts'
 import { defaultGit } from './kovo-dispatch-kernel-overlap.mts'
 import { isExternalRepo } from './kovo-dispatch-repo.mts'
 import { rejectAppendSignoffOrigin, type DispatchSignoffs } from './kovo-dispatch-signoff.mts'
-import type { RepeatPatchExemptionFields } from './repeat-patch-tripwire.mts'
 import { resolveKovoStateDir } from './kovo-state-dir.mts'
 import { dagLeaseOf } from './raw-facts-brief-gate.mts'
 
@@ -55,7 +55,7 @@ type Env = Record<string, string | undefined>
 type UsageErrorCtor = new (message: string) => Error
 type RawEntry = Record<string, unknown>
 
-interface DagJob extends RepeatPatchExemptionFields {
+interface DagJob {
   stream: string
   promptFile: string
   model: string
@@ -213,6 +213,8 @@ function planAppend(
   const { baseDir, live, normalizeJob, UsageError } = o
   if (!Array.isArray(entries) || entries.length === 0)
     throw new UsageError(`${APPEND_FLAG}: need at least one job`)
+  const retired = retiredJobKeysLine(entries)
+  if (retired !== null) o.companion.say(retired)
   const nodes = entries.map((raw, i) =>
     dag.parseDagEntry(raw, `${APPEND_FLAG}[${i}]`, { baseDir, normalizeJob, UsageError }),
   )
@@ -239,14 +241,13 @@ function planAppend(
       : stub
   })
   dag.validateDag([...stubs, ...nodes], UsageError)
-  // The launch's one per-job validator (agent-docs leases, sync-review reason + audit, repeat-patch tripwire, sign-off origin).
+  // The launch's one per-job validator (agent-docs leases, kernel lease flags, sign-off origin).
   const io = {
     readFile: o.readFile,
     UsageError,
     notice: o.companion.say,
     repoDir: o.companion.repoRoot,
     externalRepo: isExternalRepo(o.companion.repoRoot, defaultGit),
-    env: o.companion.env,
   }
   validateDispatchJobs(nodes, { ...io, origin: { kind: 'append', live, runFlags: o.kernelFlags } })
   const ancestors = dag.orderingAncestors(new Map([...stubs, ...nodes].map(n => [n.id, n])))

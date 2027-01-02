@@ -151,16 +151,18 @@ http.server.ThreadingHTTPServer(("0.0.0.0", 3000), App).serve_forever()
 `
 
 /**
- * `sh -c <this> sh <evidence dir> <the real QEMU's launcher and arguments>`: starts the real QEMU, which daemonizes with its
- * snapshot not loaded yet, stops that process where it is, notes its pid and never returns.
+ * `sh -c <this> sh <evidence dir> <the real QEMU's launcher and arguments>`: starts the real QEMU, stops it
+ * once its control socket is there and its snapshot not loaded yet, notes its pid and never returns.
  */
 const FREEZE_QEMU = `
 evidence=$1; shift
 printf '%s\\n' "$@" > "$evidence/argv"
-"$@" || exit 1
 take=
-for arg; do [ "$take" ] && pidfile=$arg; take=; [ "$arg" = -pidfile ] && take=1; done
-read -r pid < "$pidfile"
+for arg; do [ "$take" ] && qmp=$arg; take=; [ "$arg" = -qmp ] && take=1; done
+qmp=\${qmp#unix:}; qmp=\${qmp%%,*}
+"$@" &
+pid=$!
+until [ -S "$qmp" ]; do kill -0 "$pid" || exit 1; sleep 0.01; done
 kill -STOP "$pid"
 echo "$pid" > "$evidence/pid"
 exec sleep 600
@@ -280,7 +282,8 @@ it(
     const pid = readFileSync(join(evidence, 'pid'), 'utf8').trim()
     const argv = readFileSync(join(evidence, 'argv'), 'utf8').split('\n')
     const after = (flag: string): string => argv[argv.indexOf(flag) + 1] ?? assert.fail(flag)
-    const overlayDir = dirname(after('-pidfile'))
+    const disk = /,file\.filename=([^,]+)/.exec(after('-blockdev'))?.[1]
+    const overlayDir = dirname(disk ?? assert.fail('no disk'))
     const socketDir = dirname(after('-qmp').slice('unix:'.length).split(',')[0] ?? '')
     assert.match(pid, /^\d+$/)
     for (const vmDir of [overlayDir, socketDir]) {

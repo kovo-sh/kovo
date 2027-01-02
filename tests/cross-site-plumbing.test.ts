@@ -88,7 +88,7 @@ const FRAMED_PAGE =
 
 /** A notes app with one state-changing GET, one framed action, one `/live` socket and one OAuth code flow. */
 async function startApp(t: TestContext, twin: Twin): Promise<string> {
-  const state = { changes: 0, note: '' }
+  const state = { changes: 0, note: '', label: '' }
   const codes = new Set<string>()
   const { server, origin } = await listenDisposable(t, (req, res) => {
     let body = ''
@@ -106,11 +106,12 @@ async function startApp(t: TestContext, twin: Twin): Promise<string> {
       const change = () => {
         if (!may) return reply(403, 'text/plain', 'forbidden')
         state.changes += 1
+        state.label = url.searchParams.get('label') ?? ''
         reply(200, 'text/html', '<p>changed</p>')
       }
       switch (`${req.method} ${url.pathname}`) {
         case 'GET /api/me':
-          return authed ? json(200, { changes: state.changes }) : json(401, {})
+          return authed ? json(200, { changes: state.changes, label: state.label }) : json(401, {})
         case 'POST /notes':
           if (authed) state.note = body
           return json(authed ? 200 : 401, {})
@@ -173,8 +174,9 @@ const SEED = `
 
 const SCRIPTS = {
   browser_csrf: `${USERS}
+    const label = kovo.mint('mutationCanary', { format: 'slug' })
     const xs = await kovo.crossSite({
-      '/': '<script>location.assign("' + kovo.origin + '/items/delete")</script>',
+      '/': '<script>location.assign("' + kovo.origin + '/items/delete?label=' + label + '")</script>',
     })
     const visit = async who => (await xs.newPage(who)).goto(xs.origin)
     const observe = () => owner.fetch('/api/me')

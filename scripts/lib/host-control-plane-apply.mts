@@ -42,12 +42,12 @@ interface ActivationIntent {
 
 /**
  * Runs `fn` (read -> plan -> apply) holding `<state>/host-control-plane-sync.lock`. The lock budget is derived from
- * the manifest: a run makes at most one `daemon-reload` plus one `enable` and one `try-restart` per guardian unit,
- * each bounded by SYSTEMCTL_TIMEOUT_MS. A waiter waits out a whole holder run; a dead holder is reclaimed at once.
+ * the manifest: a run makes at most one `daemon-reload` plus one timer `disable`, one `enable` and one `try-restart` per guardian
+ * unit, each bounded by SYSTEMCTL_TIMEOUT_MS. A waiter waits out a whole holder run; a dead holder is reclaimed at once.
  */
 export function withHostSyncLock<T>(paths: HostPaths, guardianUnitCount: number, fn: () => T): T {
   mkdirSync(paths.stateDir, { recursive: true, mode: 0o700 })
-  const runMs = SYSTEMCTL_TIMEOUT_MS * (1 + 2 * guardianUnitCount) + SYNC_FS_SLACK_MS
+  const runMs = SYSTEMCTL_TIMEOUT_MS * (1 + 3 * guardianUnitCount) + SYNC_FS_SLACK_MS
   return withFileLockSync(join(paths.stateDir, SYNC_LOCK_FILE), fn, {
     staleMs: runMs,
     timeoutMs: runMs,
@@ -81,6 +81,7 @@ export interface ApplyReport {
   readonly hooksWritten: boolean
   readonly unitFilesWritten: readonly string[]
   readonly dropInsRemoved: readonly string[]
+  readonly timersRemoved: readonly string[]
   readonly systemctl: readonly {
     readonly args: readonly string[]
     readonly problem: string | null
@@ -101,7 +102,7 @@ export function applyPlan(plan: Planned, paths: HostPaths): ApplyReport {
   const pendingPath = join(paths.stateDir, PENDING_FILE)
   // Persist both operations before file changes can hide drift from a retry.
   let pending: ActivationIntent = {
-    units: [...plan.activate, ...plan.reloadOnly],
+    units: [...plan.activate.map(u => u.name), ...plan.reloadOnly],
     restart: plan.restart,
   }
   const hasIntent = pending.units.length > 0 || pending.restart.length > 0
@@ -125,9 +126,19 @@ export function applyPlan(plan: Planned, paths: HostPaths): ApplyReport {
     calls.push({ args, problem })
     return problem === null
   }
+  // `disable` needs the unit file, so a timer is removed only after it succeeded; a kept file is drift for the next run.
+  const timersRemoved = plan.retireTimers.filter(name =>
+    stepSucceeded(['disable', '--now', `${name}.timer`]),
+  )
+  for (const name of timersRemoved) rmSync(join(paths.systemdDir, `${name}.timer`), { force: true })
   if (hasIntent && stepSucceeded(['daemon-reload'])) {
     pending = {
-      units: plan.activate.filter(name => !stepSucceeded(['enable', '--now', `${name}.timer`])),
+      units: plan.activate
+        .filter(u => {
+          const enabled = stepSucceeded(['enable', '--now', u.enable])
+          return !enabled || (plan.retireTimers.includes(u.name) && !timersRemoved.includes(u.name))
+        })
+        .map(u => u.name),
       restart: plan.restart.filter(name => !stepSucceeded(['try-restart', `${name}.service`])),
     }
     if (pending.units.length === 0 && pending.restart.length === 0)
@@ -138,6 +149,7 @@ export function applyPlan(plan: Planned, paths: HostPaths): ApplyReport {
     hooksWritten: plan.hooksWrite !== null,
     unitFilesWritten: plan.unitWrites.map(w => w.fileName),
     dropInsRemoved: plan.dropInRemovals,
+    timersRemoved: timersRemoved.map(name => `${name}.timer`),
     systemctl: calls,
     stillPending: [...new Set([...pending.units, ...pending.restart])],
   }

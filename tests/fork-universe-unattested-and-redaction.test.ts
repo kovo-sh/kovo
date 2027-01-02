@@ -33,11 +33,12 @@ import type {
   KernelInputSnapshotV1,
   KisFact,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
-import { grantFactOf } from './helpers/earlier-grants.ts'
+import { grantReadingOf } from './helpers/earlier-grants.ts'
 import { evidenceOf, leadWitness, leadWitnessesOf } from './helpers/lead-witness.ts'
 import { NO_SOURCE_FACTS, WIRE_ONLY } from './helpers/review-offer.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
+import { sentHeadersOf } from '../src/server/boundary/transport/broker-outbound-request-plane.ts'
 
 const ORIGIN = 'http://127.0.0.1:4433'
 const TEAM = '7c9e6679-7425-40de-944b-e07fc1f90ae7'
@@ -123,7 +124,7 @@ async function decide(
       ...{ run, assignmentId: worker.id, secrets: [] },
       exchange: {
         ...{ origin: ORIGIN, method, pathAndQuery, personaHandle: who, status },
-        reqHeaders: brokerHeaderFields(JSON_TYPE),
+        reqHeaders: sentHeadersOf(JSON_TYPE),
         respHeaders: brokerHeaderFields(answered),
         ...{ mediaType: 'application/json', body, bodyTruncated: false },
         reqBody:
@@ -168,7 +169,8 @@ async function decide(
     },
     hostDrawOf({ kind: 'seeded', seed: 1 }),
   )
-  const forkScope = grantFactOf(snapshot, evidence.authority)?.forkScope ?? []
+  const { refused, shown } = grantReadingOf(snapshot, evidence.authority)
+  const forkScope = refused === null ? (shown?.forkScope ?? []) : []
   evidence.release()
   return { goes: entry?.kind === 'excluded' ? entry.reason : entry?.kind, forkScope }
 }

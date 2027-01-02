@@ -26,7 +26,8 @@ const PRE_KERNEL = { kind: 'pre_kernel', stage: 'oracle_unroutable' } as const
 const UNATTRIBUTED = { kind: 'unattributed', gap: 'no_recorded_exchange' } as const
 const verdictOf = (confirmed: boolean, reasonCode: string | null) => ({
   ...{ confirmed, oracle: 'tenancy_canary', reasonCode, failedStage: 'kernel_prove' },
-  ...{ findingId: confirmed ? 'finding' : null, witnessKind: null },
+  findingId: confirmed ? 'finding' : null,
+  reject: { witnessKind: null, factKind: null, errorClass: null, errorLine: null },
 })
 
 /** A run whose live seam settles one kernel verdict per attempt, then one rejection no kernel judged. */
@@ -57,7 +58,7 @@ async function settledRun(t: TestContext, cohort: string, attempts: readonly boo
     assert.deepEqual(verdict, before, 'the tap never mutates the live verdict')
     assert.deepEqual(judgeRecordedTenancy(input), before, 'nor the input it was judged from')
     const settled = verdictOf(confirmed, verdict.rejectedBy ?? null)
-    const judged = { kind: 'kernel', probeExchangeId: probe } as const
+    const judged = { kind: 'kernel', probeExchangeId: probe, proofExchanges: [] } as const
     reportSeamVerdict(sink, 'two_round', 'agent_prove', settled, judged, UNATTRIBUTED)
   }
   const unrouted = verdictOf(false, 'oracle_not_routable')

@@ -77,9 +77,9 @@ import { roundBrowserOf } from './prove-round-browser.ts'
 import { openLivePageWriteSeal } from './prove-live-page-write-seal.ts'
 import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
 import { phaseRemainingMs } from './prove-settlement-clock.ts'
+import { scopedRenderSweepPort } from './prove-browser-render-sweep-port.ts'
 import {
   failedManualNavigationUrls,
-  scopedRenderSweepPort,
   sweepCrossPrincipalRenders,
   type RenderSweepBrowserPort,
   type RenderSweepBudget,
@@ -97,9 +97,9 @@ import {
 import {
   kernelReasonFacts,
   probeNonceReflectionOf,
-  recordNavigationSubresources,
   withUnreadPages,
 } from './prove-browser-exec-reason-facts.ts'
+import { recordNavigationSubresources } from './prove-browser-sweep-telemetry.ts'
 import { prewriteTwinsOf, sweepHostOf } from './prove-browser-exec-prewrite-capture.ts'
 import { reflectedInertGate } from './prove-browser-exec-reflected-gate.ts'
 import { manualProbeReopens, sealOnSettledVisit } from './prove-browser-exec-settled-visit.ts'
@@ -223,8 +223,7 @@ export function roundBrowserCustody(
     remainingRoundMs: () =>
       phaseRemainingMs(state.clock, effectiveRoundSignal(state.signal)) ?? null,
     recordNavigation: ({ subresources, ...nav }: ProveBrowserNavigation) => {
-      const rec = recordBrowserAttestation(state, nav)
-      if (subresources !== null) recordNavigationSubresources(rec, subresources)
+      const rec = recordNavigationSubresources(recordBrowserAttestation(state, nav), subresources)
       const projected = projectBrowserTrace(traces.evidence, rec)
       switch (projected.kind) {
         case 'recorded':

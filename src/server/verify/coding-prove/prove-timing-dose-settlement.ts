@@ -37,7 +37,11 @@ export type TimingDoseCollection =
         'timing_dose_schedule_over_budget'
       >
     }
-  | { readonly kind: 'over_budget'; readonly why: string }
+  | {
+      readonly kind: 'over_budget'
+      readonly why: string
+      readonly carrier: RecordedRoundExchange
+    }
   | {
       readonly kind: 'timed'
       readonly mechanism: string
@@ -142,7 +146,7 @@ export async function collectTimingDoseTrials(
   if (baselineCarrier === null) return { kind: 'gap', reasonCode: 'missing_timing_dose_baseline' }
   const { mechanism } = mint
   const run = runSchedule(mechanism, mint.schedule, budgetMs, onCounter)
-  if (run.kind === 'refused') return { kind: 'over_budget', why: run.why }
+  if (run.kind === 'refused') return { kind: 'over_budget', why: run.why, carrier }
   const { schedule, note: rescaleNote } = run
 
   // Sequential host-timed trials: each replay is awaited (or censored at its deadline) before the next is sent.
