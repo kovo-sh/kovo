@@ -142,14 +142,20 @@ export async function detectActiveScans(ctx, config, flags = {}, session) {
   if (scans.checked) return scans
   // Another program can answer at the address of a server that does not run.
   if (health.ok && (await lookAtServer(ctx, config)).kind === 'off') return NO_SCANS
-  return look === null || scans.wantsSignIn ? scans : { ...scans, look }
+  if (scans.wantsSignIn) return scans
+  const isElsewhere = !speaks(health) && (health.status !== 0 || HUNG_UP.includes(health.error))
+  return { ...scans, look, isCutOff: isElsewhere || look?.kind === 'unknown' }
 }
+
+/** Nobody takes the connection, or what takes it only forwards it. */
+const HUNG_UP = ['ECONNREFUSED', 'ECONNRESET']
 
 /**
  * @typedef {{ checked: true, active: OpenRun[] }
- *   | { checked: false, reason: string, wantsSignIn: boolean, look: ServerLook | null, active: [] }} ScansSeen
+ *   | { checked: false, reason: string, wantsSignIn: boolean, look: ServerLook | null, isCutOff: boolean, active: [] }} ScansSeen
  *   `checked: false`: nobody could say, so a scan may run; `reason`: a clause without its period; `wantsSignIn`: the server answers, and
- *   a sign-in is what it lacks; `look`: what Docker says about a server that does not answer
+ *   a sign-in is what it lacks; `look`: what Docker says about a server that does not answer; `isCutOff`: a start of Kovo can bring back
+ *   what this lacked: the session in the container, the port of the dashboard, or Docker. Else the server itself gives no answer
  */
 
 /**
@@ -164,7 +170,9 @@ const NO_SCANS = { checked: true, active: [] }
 const clause = error => redactText(error?.message ?? error, { max: 200 }).replace(/\.$/, '')
 
 /** @param {any} error @returns {ScansSeen} */
-const notChecked = (error, wantsSignIn = false) => ({ checked: false, reason: clause(error), wantsSignIn, look: null, active: [] })
+const notChecked = (error, wantsSignIn = false) => ({
+  ...{ checked: false, reason: clause(error), wantsSignIn, look: null, isCutOff: wantsSignIn, active: [] },
+})
 
 /**
  * The scans that have not finished, from a server that may run.
@@ -180,7 +188,13 @@ export async function listActiveScans(ctx, conn, token) {
 }
 
 /** Nobody could say whether a scan runs, so the command did nothing. */
-export class UncheckedScansError extends CliError {}
+export class UncheckedScansError extends CliError {
+  /** @param {string} message @param {object} options @param {Extract<ScansSeen, { checked: false }>} seen */
+  constructor(message, options, { isCutOff }) {
+    super(message, options)
+    this.isCutOff = isCutOff
+  }
+}
 
 /** The command that goes on with a scan that waits for a person. @param {OpenRun} run @returns {string[]} */
 function goOnWith({ id, status }) {
@@ -287,15 +301,16 @@ export async function askBeforeNewServer(ctx, config, flags, { again, now }) {
     .map(({ id }) => ({ code: 'next_step', message: `Wait until ${id} is over`, command: commandFor(ctx, flags)(['wait', id]) }))
   const message = `Kovo left its server as it is, because ${why}. ${how} Then \`${again}\` goes on. ` +
     `To go on at once, which ends a scan at work: \`${now}\`.`
-  const Question = scans.checked ? CliError : UncheckedScansError
-  throw new Question(message, {
+  /** @type {{ status: 'needs_human', remediation: { code: string, message: string, command: string }[] }} */
+  const asks = {
     status: 'needs_human',
     remediation: [
       ...waits,
       { code: 'next_step', message: 'Then go on', command: again },
       { code: 'next_step', message: 'Only to end the scan: go on at once', command: now },
     ],
-  })
+  }
+  throw scans.checked ? new CliError(message, asks) : new UncheckedScansError(message, asks, scans)
 }
 
 /**
@@ -331,7 +346,7 @@ export async function refuseWhileScanning(ctx, config, flags, { verb, doing, doe
         : `${scans.look === null ? '' : `${dockerSays(scans.look)} `}Run the same command again in a moment`
       throw new UncheckedScansError(`Could not check for active scans (${scans.reason}) — refusing to restart a running Kovo`, {
         hint: `${fix}, or re-run with --force to ${verb} anyway.`,
-      })
+      }, scans)
     }
     say(`[kovo] --force: ${doing} without an active-scan check (${scans.reason}); any running scan will be interrupted.`)
   }

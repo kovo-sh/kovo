@@ -92,10 +92,16 @@ export async function bringStackUp(local, home, state, deps, deadline, announce,
     // This one looks for itself. Why one failed is still told.
     await settleReport(local, home, jobReport(START_JOB), deps, async () => 'no')
     // It asked about a scan that can be over by now: the new one asks anew.
-    forgetEnd(local, home, START_JOB, end => end.kind === 'finished' && end.result.kind === 'error' &&
-      end.result.fixes.some(({ command }) => command === SETUP_LINES.now))
+    forgetEnd(local, home, START_JOB, end => end.kind === 'finished' && end.result.kind === 'error' && isAboutScan(end.result))
     const task = { kind: /** @type {const} */ ('start'), ...(local.force ? { force: /** @type {const} */ (true) } : {}) }
-    const started = startRevival(await pollTask(local, home, task, deps, deadline, whileRunning))
+    let started
+    try {
+      started = startRevival(await pollTask(local, home, task, deps, deadline, whileRunning))
+    } catch (error) {
+      const asks = isQuestion(error) ? asQuestion(error) : null
+      if (asks === null || !isAboutScan(asks)) throw error
+      return asks
+    }
     if (started.kind !== 'live') return started
     tell(started.note)
     return { kind: started.kind, lab: started.lab }
@@ -155,8 +161,9 @@ export async function bringStackUp(local, home, state, deps, deadline, announce,
 
 /**
  * What setup asks before the start job puts the server of this CLI in the place of an older one; null when the server names no scan in the
- * way. Asked here anew by each call, as the end of a job could be read after the scan. This call only looks: where nobody can say whether a
- * scan is at work, the job asks, once it has brought back what is missing, such as Docker or the port of the dashboard.
+ * way. Asked here anew by each call, as the end of a job could be read after the scan. This call only looks: where the server is cut off,
+ * the job asks, once it has brought back what is missing, such as Docker or the port of the dashboard. A server that hangs is asked about
+ * here: waiting for it takes longer than a call waits for its job.
  * @param {JobCtx} local @param {string} home @returns {Promise<JobError | null>}
  */
 async function askForServer(local, home) {
@@ -164,11 +171,17 @@ async function askForServer(local, home) {
     await askBeforeNewServer(onlyLooking(local), resolveStackConfig(local, home), { json: true, force: local.force }, SETUP_LINES)
     return null
   } catch (error) {
-    if (error instanceof UncheckedScansError) return null
+    if (error instanceof UncheckedScansError && error.isCutOff) return null
     if (!isQuestion(error)) throw error
-    return { kind: 'error', reason: error.message, status: 'needs_human', fixes: errorFixes(error) }
+    return asQuestion(error)
   }
 }
+
+/** @param {import('./util.mjs').CliError} error that asks the user something @returns {JobError} */
+const asQuestion = error => ({ kind: 'error', reason: error.message, status: 'needs_human', fixes: errorFixes(error) })
+
+/** Is it the question of {@link askBeforeNewServer}? @param {Pick<JobError, 'fixes'>} asks */
+const isAboutScan = ({ fixes }) => fixes.some(({ command }) => command === SETUP_LINES.now)
 
 /** The repo setup booted a lab from, so reviving it probes the lab through the engine. @param {SetupState} state */
 export const labRecorded = state => (isPassed(state.steps.lab_boot) ? appRepo(state) : null)

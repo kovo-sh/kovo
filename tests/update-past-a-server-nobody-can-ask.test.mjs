@@ -4,12 +4,15 @@
  * network and a temp home.
  */
 import assert from 'node:assert/strict'
+import { readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import test from 'node:test'
 import { writeSession } from '../packages/cli/src/rpc.mjs'
 import { SETUP_LINES } from '../packages/cli/src/setup-job-poll.mjs'
 import { runJobTask } from '../packages/cli/src/setup-jobs.mjs'
 import { restartServer, startStack, writeState } from '../packages/cli/src/stack.mjs'
-import { createContext } from '../packages/cli/src/util.mjs'
+import { writeStarted } from '../packages/cli/src/stack-started.mjs'
+import { CliError, createContext } from '../packages/cli/src/util.mjs'
 import {
   DEFAULT_IMAGE_TAG,
   DEFAULT_KOVO_IMAGE,
@@ -68,13 +71,21 @@ async function updated(t) {
     /** Another program at a port: what it answers. */
     others: {},
     silent: false,
+    hangs: false,
     ups: 0,
     replaced: [],
     onImageLook: () => {},
   }
   const startedAt = '2027-01-01T00:00:00Z'
-  const runner = async (_command, args, options) => {
+  const runner = async (command, args, options) => {
     const line = args.join(' ')
+    // What a command that only looks asks, to find the Docker that answers.
+    if (command === 'uname') return ok('x86_64\n')
+    if (command === 'id') return ok(args[0] === '-u' ? '1000\n' : 'ana\n')
+    if (command === 'podman') return no('not here')
+    if (args[0] === '--version') return ok('Docker version 27.3.1\n')
+    if (args[0] === 'info')
+      return ok(line.includes('DockerRootDir') ? '/var/lib/docker\n' : '27.3.1\n')
     if (args[0] === 'version')
       return ok(JSON.stringify({ Server: { Version: '27.3.1', ApiVersion: '1.47' } }))
     const { server } = world
@@ -139,6 +150,8 @@ async function updated(t) {
     const { port, pathname } = new URL(url)
     if (world.others[port]) return world.others[port]
     if (world.server?.port !== port || world.silent) throw failed('ECONNREFUSED')
+    // It takes the connection and never answers: the request ends at its own time-out (`http.mjs`).
+    if (world.hangs) throw new CliError(`Request to ${OLD_URL} timed out after 3s.`)
     if (pathname === '/health') return { status: 200, headers: {}, text: 'ok' }
     if (options.headers.cookie !== `kovo_local=${world.token}`)
       return { status: 401, headers: {}, text: '{"error":"Local session required."}' }
@@ -228,6 +241,22 @@ test('a server that runs and gives no answer may have a scan: setup stops, and n
   const forced = await cli(command.split(' ').slice(1))
   assert.equal(forced.envelope.status, 'lab_file_needed', forced.stdout)
   assert.equal(world.ups, 1)
+})
+
+test('a server that hangs: the call itself asks, as a job would take longer to find out than a call waits for it', async t => {
+  const { world, cli, home } = await silentWithScan(t)
+  Object.assign(world, { silent: false, hangs: true })
+  // Kovo runs in the Docker of the user, which answers also a call that only looks.
+  const path = join(home, 'setup-state.json')
+  const runtime = { setting: 'native', engine: 'native' }
+  const state = { ...JSON.parse(readFileSync(path, 'utf8')), runtime }
+  writeFileSync(path, JSON.stringify(state), { mode: 0o600 })
+  writeStarted(home, { fingerprint: null, engine: 'docker', host: null })
+  const spawnJob = () => async (_home, name) => assert.fail(`no job expected: ${name}`)
+  const { envelope, stdout } = await cli(['setup', '--json'], { spawnJob })
+  assert.equal(envelope.status, 'needs_human', stdout)
+  assert.match(envelope.data.message, /could not check whether a scan is at work/)
+  assert.match(envelope.remediation.at(-1).command, /^kovo setup .*--force/)
 })
 
 /** The CLI on a computer with Kovo's own Docker was updated; the older server is the last one that ran there. */

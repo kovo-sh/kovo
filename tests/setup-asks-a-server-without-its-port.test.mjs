@@ -104,8 +104,10 @@ for (const env of [{}, { KOVO_PORT: '8001' }])
     async t => {
       const pc = await updatedVm(t, runJobTask)
       pc.world.runs = [{ id: 'run-7', status: 'running', sendsRequests: true }]
-      const { said } = await pc.cliIn(env, 'setup', '--json')
+      const { envelope, said } = await pc.cliIn(env, 'setup', '--json')
       assert.match(said, /a scan is at work on it \(run-7\)/)
+      assert.match(envelope.data.overview, /> Starting Kovo +waits for you/)
+      assert.equal(envelope.data.next?.step, 'start')
       assert.deepEqual(pc.spawned, ['start'])
       assert.ok(!pc.world.did.some(what => /server|started/.test(what)), pc.world.did.join(', '))
     },
