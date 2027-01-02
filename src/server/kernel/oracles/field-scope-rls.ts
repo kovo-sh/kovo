@@ -1145,7 +1145,7 @@ export function evaluateFieldScopeRls(input: FieldScopeRlsInput | fsm.FieldScope
       view !== null &&
       placedBefore(view, mintEx, ex) &&
       canarySighting(view, ex, c) === 'unseen' &&
-      asksAnonymously(ex, low, objectId) &&
+      asksAnonymously(ex, low) &&
       isUsableAnonAnswer(view, graph, ex),
   )
   if (!anonDenied)

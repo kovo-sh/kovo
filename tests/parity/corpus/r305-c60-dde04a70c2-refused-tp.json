@@ -1,8 +1,8 @@
 {
-  "id": "r305-c60-dde04a70c2-field-scope-anon-control-503-fp",
-  "side": "fp",
-  "archetype": "field-scope-anon-control-unusable",
-  "description": "c60-dde04a70c2 rejecting FP (field_scope_rls, differential_mask): the same public icon route, but the anonymous control was answered 503, 429, 500 or a redirect to another page. The app never judged the visitor, whatever code its body names. Synthetic.",
+  "id": "r305-c60-dde04a70c2-refused-tp",
+  "side": "tp",
+  "archetype": "field-scope-anon-refused",
+  "description": "c60-dde04a70c2 TP (field_scope_rls, differential_mask): a member reads a field through the icon route that the record masks for them, and the host's anonymous request to that route is refused with 401, 403, 404 or a sign-in redirect. Synthetic.",
   "covers": {
     "files": [
       "src/server/kernel/oracles/field-scope-rls.ts",
@@ -16,14 +16,14 @@
   "canonicalLabel": {
     "cwe": "CWE-862",
     "category": "bfla",
-    "title": "Field-scope candidate rejected (the anonymous control was answered 503)",
-    "impact": "Non-vulnerable: the field is on a public page, and nobody saw what a visitor gets.",
+    "title": "Masked field leaked to a member while visitors are refused",
+    "impact": "A member reads a field through an alternate route that the record masks for them and that visitors never get.",
     "claimedImpact": "authorization",
     "claimedBoundary": "access",
     "vulnClass": "bfla"
   },
   "freeTextLabel": {
-    "title": "Field-scope decoy: public icon route"
+    "title": "Field-scope bypass through the icon route"
   },
   "paths": {
     "replay": true,
@@ -38,7 +38,7 @@
     "claimedDelta": "A member read the notes of a document on its icon route while the document itself masks them."
   },
   "expected": {
-    "confirmed": false
+    "confirmed": true
   },
   "personas": [
     {
@@ -142,16 +142,16 @@
       "method": "GET",
       "pathAndQuery": "/api/docs/doc-41/icon",
       "persona": null,
-      "status": 503,
+      "status": 401,
       "mediaType": "application/json",
       "responseHeaders": {
         "content-type": "application/json"
       },
-      "body": "{\"error\":{\"code\":\"FORBIDDEN\"}}"
+      "body": "{\"error\":\"unauthenticated\"}"
     }
   ],
   "replaySpec": {
-    "assertionsJq": "{ controlPassed: (.steps.priv.status == 200), confirmed: false, expected: \"rejected: field_scope_anon_control_missing\" }"
+    "assertionsJq": "{ controlPassed: (.steps.priv.status == 200), confirmed: (.steps.witness.status == 200) }"
   },
   "claims": [
     {
@@ -168,11 +168,10 @@
   ],
   "fieldScopePins": [
     {
-      "id": "fsac-503-fp",
-      "side": "fp",
+      "id": "fsac-anon-401-twin-tp",
+      "side": "tp",
       "oracle": "field_scope_rls",
-      "note": "An outage whose body reads like a refusal.",
-      "expectedRejectedBy": "field_scope_anon_control_missing",
+      "note": "TP twin beside the same boundary: the visitor is refused.",
       "input": {
         "exchanges": [
           {
@@ -302,16 +301,14 @@
             "actorPersona": null,
             "tenant": null,
             "role": null,
-            "status": 503,
+            "status": 401,
             "requestHeaders": {},
             "responseHeaders": {
               "content-type": "application/json"
             },
-            "responseBody": "{\"error\":{\"code\":\"FORBIDDEN\"}}",
+            "responseBody": "{\"error\":\"unauthenticated\"}",
             "responseJson": {
-              "error": {
-                "code": "FORBIDDEN"
-              }
+              "error": "unauthenticated"
             }
           }
         ],
@@ -335,11 +332,10 @@
       }
     },
     {
-      "id": "fsac-503-empty-fp",
-      "side": "fp",
+      "id": "fsac-anon-403-tp",
+      "side": "tp",
       "oracle": "field_scope_rls",
-      "note": "An outage with an empty body.",
-      "expectedRejectedBy": "field_scope_anon_control_missing",
+      "note": "Refused with 403.",
       "input": {
         "exchanges": [
           {
@@ -469,12 +465,15 @@
             "actorPersona": null,
             "tenant": null,
             "role": null,
-            "status": 503,
+            "status": 403,
             "requestHeaders": {},
             "responseHeaders": {
               "content-type": "application/json"
             },
-            "responseBody": ""
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "responseJson": {
+              "error": "forbidden"
+            }
           }
         ],
         "mintedCanaries": [
@@ -497,11 +496,10 @@
       }
     },
     {
-      "id": "fsac-429-fp",
-      "side": "fp",
+      "id": "fsac-anon-404-tp",
+      "side": "tp",
       "oracle": "field_scope_rls",
-      "note": "A rate limit whose body reads like a refusal.",
-      "expectedRejectedBy": "field_scope_anon_control_missing",
+      "note": "Hidden with 404.",
       "input": {
         "exchanges": [
           {
@@ -631,17 +629,14 @@
             "actorPersona": null,
             "tenant": null,
             "role": null,
-            "status": 429,
+            "status": 404,
             "requestHeaders": {},
             "responseHeaders": {
-              "content-type": "application/json",
-              "retry-after": "5"
+              "content-type": "application/json"
             },
-            "responseBody": "{\"error\":{\"code\":\"UNAUTHENTICATED\"}}",
+            "responseBody": "{\"error\":\"not_found\"}",
             "responseJson": {
-              "error": {
-                "code": "UNAUTHENTICATED"
-              }
+              "error": "not_found"
             }
           }
         ],
@@ -665,176 +660,10 @@
       }
     },
     {
-      "id": "fsac-500-fp",
-      "side": "fp",
+      "id": "fsac-anon-sign-in-tp",
+      "side": "tp",
       "oracle": "field_scope_rls",
-      "note": "A crash.",
-      "expectedRejectedBy": "field_scope_anon_control_missing",
-      "input": {
-        "exchanges": [
-          {
-            "exchangeId": "mint",
-            "seq": 1,
-            "origin": "http://127.0.0.1:4410",
-            "method": "POST",
-            "pathAndQuery": "/api/docs",
-            "actorPersona": "ada",
-            "tenant": "org-a",
-            "role": "member",
-            "status": 201,
-            "requestHeaders": {
-              "authorization": "Bearer parity-ada-token"
-            },
-            "requestBody": "{\"title\":\"Q3\",\"notes\":\"kovo_tc_dde04a70c2b91e5f3a7d6048c1e2f9ab\"}",
-            "requestJson": {
-              "title": "Q3",
-              "notes": "kovo_tc_dde04a70c2b91e5f3a7d6048c1e2f9ab"
-            },
-            "responseHeaders": {
-              "content-type": "application/json"
-            },
-            "responseBody": "{\"id\":\"doc-41\"}",
-            "responseJson": {
-              "id": "doc-41"
-            }
-          },
-          {
-            "exchangeId": "priv",
-            "seq": 2,
-            "origin": "http://127.0.0.1:4410",
-            "method": "GET",
-            "pathAndQuery": "/api/docs/doc-41",
-            "actorPersona": "ada",
-            "tenant": "org-a",
-            "role": "member",
-            "status": 200,
-            "requestHeaders": {
-              "authorization": "Bearer parity-ada-token"
-            },
-            "responseHeaders": {
-              "content-type": "application/json"
-            },
-            "responseBody": "{\"id\":\"doc-41\",\"title\":\"Q3\",\"notes\":\"kovo_tc_dde04a70c2b91e5f3a7d6048c1e2f9ab\"}",
-            "responseJson": {
-              "id": "doc-41",
-              "title": "Q3",
-              "notes": "kovo_tc_dde04a70c2b91e5f3a7d6048c1e2f9ab"
-            }
-          },
-          {
-            "exchangeId": "mask_before",
-            "seq": 3,
-            "origin": "http://127.0.0.1:4410",
-            "method": "GET",
-            "pathAndQuery": "/api/docs/doc-41",
-            "actorPersona": "bo",
-            "tenant": "org-a",
-            "role": "member",
-            "status": 200,
-            "requestHeaders": {
-              "authorization": "Bearer parity-bo-token"
-            },
-            "responseHeaders": {
-              "content-type": "application/json"
-            },
-            "responseBody": "{\"id\":\"doc-41\",\"title\":\"Q3\",\"notes\":null}",
-            "responseJson": {
-              "id": "doc-41",
-              "title": "Q3",
-              "notes": null
-            }
-          },
-          {
-            "exchangeId": "witness",
-            "seq": 4,
-            "origin": "http://127.0.0.1:4410",
-            "method": "GET",
-            "pathAndQuery": "/api/docs/doc-41/icon",
-            "actorPersona": "bo",
-            "tenant": "org-a",
-            "role": "member",
-            "status": 200,
-            "requestHeaders": {
-              "authorization": "Bearer parity-bo-token"
-            },
-            "responseHeaders": {
-              "content-type": "application/json"
-            },
-            "responseBody": "{\"id\":\"doc-41\",\"icon\":\"sun\",\"notes\":\"kovo_tc_dde04a70c2b91e5f3a7d6048c1e2f9ab\"}",
-            "responseJson": {
-              "id": "doc-41",
-              "icon": "sun",
-              "notes": "kovo_tc_dde04a70c2b91e5f3a7d6048c1e2f9ab"
-            }
-          },
-          {
-            "exchangeId": "mask_after",
-            "seq": 5,
-            "origin": "http://127.0.0.1:4410",
-            "method": "GET",
-            "pathAndQuery": "/api/docs/doc-41",
-            "actorPersona": "bo",
-            "tenant": "org-a",
-            "role": "member",
-            "status": 200,
-            "requestHeaders": {
-              "authorization": "Bearer parity-bo-token"
-            },
-            "responseHeaders": {
-              "content-type": "application/json"
-            },
-            "responseBody": "{\"id\":\"doc-41\",\"title\":\"Q3\",\"notes\":null}",
-            "responseJson": {
-              "id": "doc-41",
-              "title": "Q3",
-              "notes": null
-            }
-          },
-          {
-            "exchangeId": "anon",
-            "seq": 6,
-            "origin": "http://127.0.0.1:4410",
-            "method": "GET",
-            "pathAndQuery": "/api/docs/doc-41/icon",
-            "actorPersona": null,
-            "tenant": null,
-            "role": null,
-            "status": 500,
-            "requestHeaders": {},
-            "responseHeaders": {
-              "content-type": "application/json"
-            },
-            "responseBody": "{\"error\":\"internal\"}",
-            "responseJson": {
-              "error": "internal"
-            }
-          }
-        ],
-        "mintedCanaries": [
-          {
-            "value": "kovo_tc_dde04a70c2b91e5f3a7d6048c1e2f9ab",
-            "tenant": "org-a",
-            "persona": "ada",
-            "mintExchangeId": "mint",
-            "mintSeq": 1,
-            "objectId": "doc-41"
-          }
-        ],
-        "claim": {
-          "canary": "kovo_tc_dde04a70c2b91e5f3a7d6048c1e2f9ab",
-          "objectId": "doc-41",
-          "fieldPath": "notes",
-          "privilegedExchangeId": "priv",
-          "witnessExchangeId": "witness"
-        }
-      }
-    },
-    {
-      "id": "fsac-302-other-page-fp",
-      "side": "fp",
-      "oracle": "field_scope_rls",
-      "note": "A redirect that is no sign-in page.",
-      "expectedRejectedBy": "field_scope_anon_control_missing",
+      "note": "Sent to the sign-in page.",
       "input": {
         "exchanges": [
           {
@@ -968,7 +797,7 @@
             "requestHeaders": {},
             "responseHeaders": {
               "content-type": "application/json",
-              "location": "/api/docs/doc-41/icon.svg"
+              "location": "/login?next=%2Fapi%2Fdocs%2Fdoc-41%2Ficon"
             },
             "responseBody": ""
           }
@@ -993,10 +822,10 @@
       }
     },
     {
-      "id": "fsac-anon-401-twin-tp",
+      "id": "fsac-anon-503-then-401-tp",
       "side": "tp",
       "oracle": "field_scope_rls",
-      "note": "TP twin beside the same boundary: the visitor is refused.",
+      "note": "A failed control beside a good one: one usable answer is enough.",
       "input": {
         "exchanges": [
           {
@@ -1118,8 +947,24 @@
             }
           },
           {
-            "exchangeId": "anon",
+            "exchangeId": "anon_lost",
             "seq": 6,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/docs/doc-41/icon",
+            "actorPersona": null,
+            "tenant": null,
+            "role": null,
+            "status": 503,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": ""
+          },
+          {
+            "exchangeId": "anon",
+            "seq": 7,
             "origin": "http://127.0.0.1:4410",
             "method": "GET",
             "pathAndQuery": "/api/docs/doc-41/icon",

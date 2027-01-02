@@ -1,5 +1,5 @@
 {
-  "id": "r305-c60-dde04a70c2-field-scope-anon-value-left-out-tp",
+  "id": "r305-c60-dde04a70c2-empty-200-tp",
   "side": "tp",
   "archetype": "field-scope-anon-value-left-out",
   "description": "c60-dde04a70c2 TP (field_scope_rls, differential_mask): a member reads a field through the icon route that the record masks for them, and a visitor gets the whole icon page without that field. Synthetic.",

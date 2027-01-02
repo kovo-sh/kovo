@@ -3,23 +3,60 @@
  * gets from the same operation. A lost, cut, throttled or failed request says nothing about that.
  * Pure and synchronous: no I/O, clocks, randomness, or module-level mutable state.
  */
+import { classifyAntiForgeryFormField } from '../../core/http/credential-headers.ts'
+import { parseDecodedFormUrlEncodedPlane } from '../../core/http/decoded-param-plane.ts'
+import { hasMediaType } from '../../core/http/header-read.ts'
+import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import type { EvidenceView } from '../evidence-view/types.ts'
+import { stableJson } from '../fact-graph/oracle-fact-adapter.ts'
 import type { EvidenceFactGraph, FactExchange } from '../fact-graph/types.ts'
 import { anonIdentityOf, isFollowedLoginBounceRefusal } from './anon-replay-refusal.ts'
 import { bindEvidence, operationRequirement } from './evidence-binding.ts'
+import { isHostCsrfScrubDigest } from './host-csrf-placeholder.ts'
 import { nonCredHeadersCover } from './request-credentials.ts'
 import {
   isMethodOverridden,
-  requestContainsLiteral,
-  sameBodyReading,
   sameConcreteTarget,
+  sameExactBodyReading,
   sameQueryReading,
+  sealedRequestOf,
 } from './tenancy-visibility-helpers.ts'
 import { foldSealedOutcome, isWholeOkStatus, outcomeAdmits } from './typed-outcome.ts'
 import { isBrowserAmbientHeader } from './viewer-planes.ts'
 
-/** `ex` sends `low`'s request without an account: same operation, target, query, headers and, where the body names it, object. */
-export const asksAnonymously = (ex: FactExchange, low: FactExchange, objectId: string): boolean =>
+/** The fields of a form or a JSON object body (`null`: any other body, or one without a single reading). */
+function bodyFields(f: FactExchange): ReadonlyMap<string, unknown> | null {
+  const text = sealedRequestOf(f)?.text ?? ''
+  if (hasMediaType(f.requestHeaders, 'application/x-www-form-urlencoded')) {
+    const plane = parseDecodedFormUrlEncodedPlane(text)
+    if ('rawSegment' in plane) return null
+    const fields = new Map<string, unknown>(plane.entries)
+    return fields.size === plane.entries.length ? fields : null
+  }
+  const json = parseWireJsonText(text)
+  if (json.kind !== 'unique' || json.exactNumerals.size > 0) return null
+  const v = json.value
+  if (v === null || typeof v !== 'object' || Array.isArray(v)) return null
+  return new Map(Object.entries(v))
+}
+
+/** The host drops the account's anti-forgery fields from a visitor's body; every other field must stay as it was sent. */
+function onlyDropsAntiForgery(ex: FactExchange, low: FactExchange): boolean {
+  const [kept, sent] = [bodyFields(ex), bodyFields(low)]
+  if (kept === null || sent === null || ex.transport !== low.transport) return false
+  const isToken = (k: string, v: unknown): boolean =>
+    typeof v === 'string' &&
+    (isHostCsrfScrubDigest(v) || classifyAntiForgeryFormField(k, v) === 'canonical')
+  return (
+    [...kept.keys()].every(k => sent.has(k)) &&
+    [...sent].every(([k, v]) =>
+      kept.has(k) ? stableJson(kept.get(k)) === stableJson(v) : isToken(k, v),
+    )
+  )
+}
+
+/** `ex` sends `low`'s request without an account: same operation, target, query, headers and body. */
+export const asksAnonymously = (ex: FactExchange, low: FactExchange): boolean =>
   anonIdentityOf({ labelledAnon: ex.isAnonymous, fingerprint: null, fact: ex }) !==
     'credentialed' &&
   ex.method === low.method &&
@@ -29,9 +66,8 @@ export const asksAnonymously = (ex: FactExchange, low: FactExchange, objectId: s
   sameQueryReading(ex.pathAndQuery, low.pathAndQuery) &&
   // A visitor holds another anti-forgery token than the account, or none; such a header never names the object.
   nonCredHeadersCover(low, ex, isBrowserAmbientHeader) &&
-  // The host blanks its mints in a replayed REST body, so the two texts may differ, but never in the object they name.
-  sameBodyReading(ex, low) &&
-  (!requestContainsLiteral(low, objectId) || requestContainsLiteral(ex, objectId))
+  // A body that asks for less (`{fields:[..]}`) proves nothing; a `403` to a dropped token may be the token check's own.
+  (sameExactBodyReading(ex, low) || (ex.status !== 403 && onlyDropsAntiForgery(ex, low)))
 
 /**
  * `ex` is an answer that says what a visitor gets: complete, and a clean refusal (`401`, `403`, `404`, a sign-in redirect)
