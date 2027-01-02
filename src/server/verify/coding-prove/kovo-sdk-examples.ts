@@ -255,7 +255,7 @@ console.log('statuses', [control_arm?.status, variant_arm.status])
 // Use a configured user: the host signs it in for this round, logs that session out and replays the same credential.
 // A kovo.jar() session never confirms here: the target issued it to the script, not the host to a configured user.
 const configured = kovo.personas.find(p => p.authenticated)
-const user = kovo.users.disposableUser ?? (configured && kovo.user(configured.id))
+const user = configured && kovo.user(configured.id)
 if (!user) throw new Error('needs one configured user')
 await kovo.probe(() => user.fetch('/fixture-a/logout', { method: 'POST', json: {} }), {
   // Runs before and after the logout. /me is the replayed read; /settings must answer 401 after it (the logout took effect).
