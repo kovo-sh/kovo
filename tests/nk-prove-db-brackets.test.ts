@@ -373,11 +373,15 @@ describe('R5A-NA-02: an auth-sink redirect is the DB insert bracket sibling guar
     })
   }
 
-  it('clean twin prg_sibling: a non-login 302 is no guard, so the bracket never arms', async t => {
+  it('clean twin prg_sibling: a non-login 302 is no guard, so the reads cite none and never confirm', async t => {
     const { out, count, debug } = await run(t, 'prg_sibling')
     assert.equal(out.confirmed, false, debug)
-    assert.ok(count('unarmed.db_insert_sibling_guard_missing') >= 1, debug)
-    assert.equal(count('read.complete'), 0, debug)
+    const unguarded = count('unarmed.db_insert_sibling_guard_missing')
+    assert.ok(unguarded >= 1, debug)
+    assert.equal(count('confirmed'), 0, debug)
+    // The reads are sealed for policy review alone: the kernel refuses every one of them for its uncited guard.
+    assert.equal(count('vetoed.arm_uncited'), unguarded, debug)
+    assert.equal(count('read.complete'), 7 * unguarded, debug)
   })
 
   it('clean twin guarded_upload: an upload that bounces to the login page never confirms', async t => {
