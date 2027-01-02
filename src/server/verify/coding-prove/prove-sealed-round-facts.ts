@@ -206,7 +206,7 @@ export const SILENT_HOST_SENSORS: HostSensorDigest = Object.freeze<HostSensorDig
   oob: { kind: 'none' },
   browserExec: { kind: 'none' },
   fsSentinel: { kind: 'none' },
-  dbDiff: { kind: 'unavailable' },
+  dbDiff: { kind: 'none' },
 })
 
 export interface SealedRoundFacts extends RoundClaimFacts {

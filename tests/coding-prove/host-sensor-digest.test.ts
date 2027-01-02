@@ -25,7 +25,7 @@ const SILENT: HostSensorReadings = {
   oob: { mints: [], custody: null, facts: [] },
   browser: { nonces: [], navigations: [] },
   fsSentinels: [],
-  dbMutation: null,
+  dbWrite: { kind: 'unbracketed' },
 }
 const digest = (over: Partial<HostSensorReadings>) =>
   buildHostSensorDigest({ ...SILENT, ...over }, live => live)
@@ -39,7 +39,7 @@ test('a round that armed no sensor reads four quiet sensors, and nothing else', 
     oob: { kind: 'none' },
     browserExec: { kind: 'none' },
     fsSentinel: { kind: 'none' },
-    dbDiff: { kind: 'unavailable' },
+    dbDiff: { kind: 'none' },
   })
 })
 
@@ -125,22 +125,24 @@ test('browserExec: fires only on a counted callback of a nonce this round minted
     digest({ browser: { nonces, navigations } }).browserExec
   assert.deepEqual(read(nav('n1', 1)), { kind: 'fired', navigationIds: ['nav-n1'] })
   assert.deepEqual(read(nav('n1', 0), nav('foreign', 3)), { kind: 'minted_silent' })
+  // No page armed with the round's own nonce was read: nothing was silent.
+  assert.deepEqual(read(), { kind: 'unobserved' })
+  assert.deepEqual(read(nav('foreign', 3)), { kind: 'unobserved' })
 })
 
 test('fsSentinel: a served secret is a disclosure; an echo of the request is not', () => {
-  const fsSentinels = [{ secret: 'f00d', snapshots: [] }]
+  const fsSentinels = [{ secret: 'f00d', nonce: 'beef', snapshots: [] }]
   const read = (...exchanges: SensedExchange[]) => digest({ exchanges, fsSentinels }).fsSentinel
   assert.deepEqual(read(exchange('p', { responseBody: 'root:f00d' })), {
     kind: 'disclosed',
     exchangeIds: ['p'],
   })
   const echo = exchange('p', { responseBody: 'no f00d', sentPlaintexts: new Set(['f00d']) })
-  assert.deepEqual(read(echo, exchange('q')), { kind: 'planted', hasSnapshots: false })
-  const listed = [{ secret: 'f00d', snapshots: [{ seq: 1, atMs: 1, entries: [] }] }]
-  assert.deepEqual(digest({ fsSentinels: listed }).fsSentinel, {
-    kind: 'planted',
-    hasSnapshots: true,
-  })
+  assert.deepEqual(read(echo, exchange('q')), { kind: 'planted' })
+  const listed = [
+    { secret: 'f00d', nonce: 'beef', snapshots: [{ seq: 1, atMs: 1, entries: [] }] },
+  ]
+  assert.deepEqual(digest({ fsSentinels: listed }).fsSentinel, { kind: 'planted' })
 })
 
 describe('dbDiff', () => {
@@ -152,11 +154,19 @@ describe('dbDiff', () => {
     ...{ beforeOwner: owned('bob'), afterOwner: owned('bob') },
     ...over,
   })
-  const read = (capture: Capture, ambientTables: readonly string[] = []) =>
+  const read = (
+    capture: Capture,
+    ambientTables: readonly string[] = [],
+    wholeScopeUnchanged = false,
+  ) =>
     digest({
       exchanges: [exchange('p')],
-      dbMutation: { probeExchangeId: 'p', ambientTables, capture },
+      dbWrite: {
+        ...{ kind: 'sealed', wholeScopeUnchanged },
+        mutation: { probeExchangeId: 'p', ambientTables, capture },
+      },
     }).dbDiff
+  const unavailable = (reason: string) => ({ kind: 'unavailable', reason })
   const rows = (...r: Row[]): Capture => ({ kind: 'complete', rows: r, omittedTables: [] })
 
   test("a change to another principal's row names the probe", () => {
@@ -175,14 +185,17 @@ describe('dbDiff', () => {
       afterOwner: { kind: 'no_owner_fk' },
     })
     for (const r of [own, shared]) assert.deepEqual(read(rows(r)), { kind: 'mutated_unattributed' })
-    assert.deepEqual(read(rows()), { kind: 'no_mutation' })
+    assert.deepEqual(read(rows(), [], true), { kind: 'no_mutation' })
+    // The bracket alone never read the other tables.
+    assert.deepEqual(read(rows()), { kind: 'bracket_unchanged' })
   })
 
   test('a delta that is not whole, or moved without the probe, is unavailable, never "no mutation"', () => {
-    assert.deepEqual(read({ kind: 'truncated', cause: 'row_ceiling' }), { kind: 'unavailable' })
-    assert.deepEqual(read(rows(row({})), ['notes']), { kind: 'unavailable' })
+    assert.deepEqual(read({ kind: 'truncated', cause: 'row_ceiling' }), unavailable('capture_incomplete'))
+    assert.deepEqual(read(rows(row({})), ['notes']), unavailable('ambient_only'))
     const omittedTables = [{ table: 'audit', reason: 'no_primary_key' }] as const
-    assert.deepEqual(read({ kind: 'complete', rows: [], omittedTables }), { kind: 'unavailable' })
+    assert.deepEqual(read({ kind: 'complete', rows: [], omittedTables }), unavailable('tables_omitted'))
+    assert.deepEqual(digest({ dbWrite: { kind: 'unsealed' } }).dbDiff, unavailable('unsealed'))
   })
 })
 
@@ -203,6 +216,8 @@ test('a real proof round seals one digest of its own sensors', async t => {
   assert.equal(out.confirmed, false, JSON.stringify(out))
   const count = (name: string) => counters.get(`coding_prove.sensors.${name}`) ?? 0
   assert.ok(count('digest_sealed') > 0)
-  assert.equal(count('browser_exec.minted_silent'), count('digest_sealed'))
+  // The script minted a nonce and opened no page, and its read opened no write bracket.
+  assert.equal(count('browser_exec.unobserved'), count('digest_sealed'))
+  assert.equal(count('db_diff.none'), count('digest_sealed'))
   assert.equal(count('oob.none'), count('digest_sealed'))
 })

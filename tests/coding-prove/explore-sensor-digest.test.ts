@@ -194,7 +194,7 @@ describe('rendering', () => {
     oob: { kind: 'none' },
     browserExec: { kind: 'none' },
     fsSentinel: { kind: 'none' },
-    dbDiff: { kind: 'unavailable' },
+    dbDiff: { kind: 'none' },
   }
   const facts = (
     digest: Partial<HostSensorDigest>,
@@ -215,13 +215,13 @@ describe('rendering', () => {
     )
     const seen: readonly [Partial<HostSensorDigest>, RegExp][] = [
       [{ oob: { kind: 'landed_unattributed' } }, /not exactly one exchange carried its token/],
+      [{ browserExec: { kind: 'unobserved' } }, /read no page armed .*not evidence of silence/],
       [{ browserExec: { kind: 'minted_silent' } }, /no page executed/],
       [{ browserExec: { kind: 'fired', navigationIds: ['nav-1'] } }, /executed in nav-1/],
-      [{ fsSentinel: { kind: 'planted', hasSnapshots: false } }, /no response disclosed/],
+      [{ fsSentinel: { kind: 'planted' } }, /no response disclosed/],
+      [{ fsSentinel: { kind: 'landed', entries: 1 } }, /1 dropped entry\(s\) carry the write nonce/],
+      [{ fsSentinel: { kind: 'unexpected_entry', entries: 2 } }, /2 entry\(s\) .*none carrying/],
       [{ fsSentinel: { kind: 'disclosed', exchangeIds: ['2'] } }, /disclosed by #2/],
-      [{ dbDiff: { kind: 'no_mutation' } }, /no row changed/],
-      [{ dbDiff: { kind: 'mutated', foreignActorExchangeIds: ['3'] } }, /changed after #3/],
-      [{ dbDiff: { kind: 'mutated_unattributed' } }, /none attested/],
     ]
     for (const [digest, expected] of seen) {
       const [line, ...rest] = lines(facts(digest))
