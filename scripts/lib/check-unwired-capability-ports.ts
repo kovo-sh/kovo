@@ -109,6 +109,7 @@ const UNFILLED_LIVE_PARTS: readonly string[] = [
   'ExecutionOptions.personaAuth',
   'ExecutionOptions.serverPlace',
   'ExportAdvisoryBundleInput.now',
+  'HostTimeoutOptions.now',
   'LabRunnerEngine.docker',
   'LabRunnerEngine.listSqliteFiles',
   'LabSignalHookOptions.reap',
