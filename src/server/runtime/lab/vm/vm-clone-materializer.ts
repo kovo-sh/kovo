@@ -67,10 +67,9 @@ export interface CloneRestoreStepMs {
   readonly engine: number
 }
 
-/** The clock of one restore, and the host's event-loop delay until `stop` (idempotent). */
-function startRestoreTiming() {
+/** A clock whose laps follow each other without a gap, so they add up to its total. */
+export function startLapClock() {
   const startedAt = performance.now()
-  const loopDelay = startEventLoopDelayMonitor()
   let lapAt = startedAt
   return {
     /** Milliseconds since the last lap, or since the start. */
@@ -81,9 +80,14 @@ function startRestoreTiming() {
     },
     /** From the start to the last lap. */
     totalMs: (): number => lapAt - startedAt,
-    maxEventLoopDelayMs: loopDelay.maxMs,
-    stop: loopDelay.stop,
   }
+}
+
+/** The clock of one restore, and the host's event-loop delay until `stop` (idempotent). */
+function startRestoreTiming() {
+  const clock = startLapClock()
+  const loopDelay = startEventLoopDelayMonitor()
+  return { ...clock, maxEventLoopDelayMs: loopDelay.maxMs, stop: loopDelay.stop }
 }
 
 export type ClonePhase = 'restored_paused' | 'gated' | 'serving'

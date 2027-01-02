@@ -161,12 +161,10 @@ describe('addressed-to-prober veto: a view grant never vetoes a write or delete'
     assert.equal(settle(snapshotOf(probe, ADDRESSED, readback)), 'live_effect:state_delta')
   })
 
-  test('a write with no readback delta is no live effect, addressed or not', () => {
+  test('a write with no readback delta is an accepted write alone, addressed or not', () => {
     const probe = fact('probe', 12, 'pat', 'DELETE', '/items/41', 204, null, { responseBody: '' })
     const readback = [ownerRead('before', 11, 200, OBJECT), ownerRead('after', 13, 200, OBJECT)]
-    assert.equal(
-      thinWireEffectOf(snapshotOf(probe, ADDRESSED, readback), WIRE_ONLY).kind,
-      'source_only',
-    )
+    for (const title of [ADDRESSED, NOBODY])
+      assert.equal(settle(snapshotOf(probe, title, readback)), 'live_effect:accepted_write')
   })
 })

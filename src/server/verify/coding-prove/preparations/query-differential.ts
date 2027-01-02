@@ -126,7 +126,7 @@ async function replayWindows(
 
   const abba = [trueEx, falseEx, pair2.trueEx, pair2.falseEx]
   const first = await sixArmWindow(replayCtx, baselineEx, abba)
-  if (first.kind === 'refused') return { ...first, path }
+  if (first.kind === 'refused') return { ...first, path, trueEx }
   /** The window's screen verdict, or its randomized schedule's when entropy is the screen's one missing premise. */
   const judgeWindow = async (window: HostSixArmWindow): Promise<SettledWindow> => {
     const judged = buffer.judge(port =>

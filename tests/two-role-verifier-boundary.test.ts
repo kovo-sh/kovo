@@ -351,7 +351,8 @@ describe('(d) clean twins leave zero rows on every tier', () => {
     assert.ok(sealed !== undefined)
     assert.ok(hopsOn(fx.live, ARCHIVE).some(h => h.actor === 'member' && h.status === 200))
     assert.equal(rowsOf(fx.live, 'invoices')[0]?.['archived'], 0, 'the row never changed')
-    assert.equal(thinWireEffectOf(sealed.snapshot, WIRE_ONLY).kind, 'source_only')
+    const bare = thinWireEffectOf(sealed.snapshot, WIRE_ONLY)
+    assert.ok(bare.kind === 'live_effect' && bare.effect.kind === 'accepted_write')
 
     // SYNTHETIC seal of the no-op just read from the database: the in-process seam binds no DB sensor of its own.
     const sensor: SealedEffectSource = {

@@ -10,9 +10,10 @@ import type {
   LosslessHeaderList,
   RawCallerHeaders,
   ScrubbedOutboundHeaders,
+  SentRequestHeaders,
 } from '../../../shared/brands.ts'
 
-export type { LosslessHeaderList, RawCallerHeaders, ScrubbedOutboundHeaders }
+export type { LosslessHeaderList, RawCallerHeaders, ScrubbedOutboundHeaders, SentRequestHeaders }
 
 export type SingleHeaderValue =
   | { readonly kind: 'absent' }
@@ -28,6 +29,11 @@ export function asRawCallerHeaders(headers: Readonly<Record<string, string>>): R
   return Object.freeze({ ...headers }) as RawCallerHeaders
 }
 
+/** The sent headers as a plain record, for a reader that looks up names or stores them (the kernel's included). */
+export function sentHeaderFields(sent: SentRequestHeaders): Record<string, string> {
+  return Object.fromEntries(Object.entries(sent))
+}
+
 export function toLosslessHeaderList(
   lines: Iterable<readonly [string, string]> | Readonly<Record<string, string>>,
 ): LosslessHeaderList {
@@ -39,7 +45,7 @@ export function toLosslessHeaderList(
 
 /** Mint the scrubbed plane; fails closed on any fingerprint that is not a lowercase SHA-256 hex digest. */
 export function asScrubbedOutboundHeaders<R>(input: {
-  readonly headers: Readonly<Record<string, string>>
+  readonly headers: SentRequestHeaders
   readonly routingHeaders: Readonly<Record<string, R>>
   readonly credentialFingerprint: string | null
 }): ScrubbedOutboundHeaders<R> {
@@ -48,7 +54,7 @@ export function asScrubbedOutboundHeaders<R>(input: {
     throw new TypeError('credentialFingerprint must be a lowercase SHA-256 hex digest')
   }
   return Object.freeze({
-    headers: Object.freeze({ ...input.headers }),
+    headers: input.headers,
     routingHeaders: Object.freeze({ ...input.routingHeaders }),
     credentialFingerprint: fp,
   }) as ScrubbedOutboundHeaders<R>

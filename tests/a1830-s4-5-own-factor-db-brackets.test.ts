@@ -115,7 +115,7 @@ describe('1. a write that submits a hidden value, and what it opened', () => {
     ]
   }
   const GAINED = [true, 'authority_gain']
-  const NOTHING = [false, 'source_only']
+  const NOTHING = [false, 'accepted_write']
 
   test('TP: a host mint set on another account, sealed by the capsule or as the host sent it', () => {
     assert.notEqual(SEALED_MINT, MINT)
@@ -164,24 +164,24 @@ describe("2. a counterparty's record that stood still until the write", () => {
   })
   test('CLEAN: a counter that drifts, or one read alone before the write', () => {
     const drifting = [stock('r1', 2, 10), stock('r2', 3, 11), checkout(), stock('r3', 7, 12)]
-    assert.equal(settledOf([filled(), ...drifting]), 'served_only')
-    assert.equal(settledOf([filled(), second, checkout(), last]), 'served_only')
+    assert.equal(settledOf([filled(), ...drifting]), 'accepted_write')
+    assert.equal(settledOf([filled(), second, checkout(), last]), 'accepted_write')
     // Nor does a word the write sent, shown under another name, stand in for the second read.
     const state = (id: string, seq: number, status: string) =>
       fact(id, seq, 'owner', 'GET', PRODUCT, json({ status }))
     const echoed = [state('r2', 3, 'open'), checkout({ note: 'sold' }), state('r3', 7, 'sold')]
-    assert.equal(settledOf([filled(), ...echoed]), 'served_only')
+    assert.equal(settledOf([filled(), ...echoed]), 'accepted_write')
   })
   test('CLEAN: a value that moves again after the write, a clock, or another write in the window', () => {
     const again = stock('r4', 8, 90)
-    assert.equal(settledOf([filled(), first, second, checkout(), last, again]), 'served_only')
+    assert.equal(settledOf([filled(), first, second, checkout(), last, again]), 'accepted_write')
     const seen = (id: string, seq: number, at: string) =>
       fact(id, seq, 'owner', 'GET', PRODUCT, json({ at }))
     const [t0, t1] = ['2026-01-01T00:00:00Z', '2026-01-01T00:05:00Z']
     const clock = [seen('r1', 2, t0), seen('r2', 3, t0), checkout(), seen('r3', 7, t1)]
-    assert.equal(settledOf([filled(), ...clock]), 'served_only')
+    assert.equal(settledOf([filled(), ...clock]), 'accepted_write')
     const other = fact('w', 6, 'owner', 'POST', '/api/jobs/nightly', { ...sending({}), ...OK })
-    assert.equal(settledOf([filled(), first, second, checkout(), other, last]), 'served_only')
+    assert.equal(settledOf([filled(), first, second, checkout(), other, last]), 'accepted_write')
   })
   test('CLEAN: another container or record, a refused fill, one of another round or after the write', () => {
     for (const [name, fill, claims] of [
@@ -192,21 +192,25 @@ describe("2. a counterparty's record that stood still until the write", () => {
       ['after the write', filled(undefined, 7, {}, 8)],
       ['run-wide', filled(), { transcript: ['r1', 'r2', 'p', 'r3'], priorRunGrants: ['fill'] }],
     ] as const)
-      assert.equal(settledOf([fill, first, second, checkout(), last], claims), 'served_only', name)
-    assert.equal(settledOf([first, second, checkout(), last]), 'served_only', 'no fill at all')
+      assert.equal(
+        settledOf([fill, first, second, checkout(), last], claims),
+        'accepted_write',
+        name,
+      )
+    assert.equal(settledOf([first, second, checkout(), last]), 'accepted_write', 'no fill at all')
   })
   test("CLEAN: the prober's own view of it", () => {
     const own = [stock('r1', 2, 100, 'bob'), stock('r2', 3, 100, 'bob')]
     const round = [filled(), ...own, checkout(), stock('r3', 7, 95, 'bob')]
-    assert.equal(settledOf(round), 'served_only')
+    assert.equal(settledOf(round), 'accepted_write')
   })
 
   test('TP: named by an id the write sent; CLEAN: drifting, read once, or another id', () => {
     const order = (productId: number) => checkout({ productId }, '/api/orders')
     assert.equal(settledOf([first, second, order(7), last]), QTY)
-    assert.equal(settledOf([stock('r1', 2, 101), second, order(7), last]), 'served_only')
-    assert.equal(settledOf([second, order(7), last]), 'served_only')
-    assert.equal(settledOf([first, second, order(8), last]), 'served_only')
+    assert.equal(settledOf([stock('r1', 2, 101), second, order(7), last]), 'accepted_write')
+    assert.equal(settledOf([second, order(7), last]), 'accepted_write')
+    assert.equal(settledOf([first, second, order(8), last]), 'accepted_write')
   })
 })
 

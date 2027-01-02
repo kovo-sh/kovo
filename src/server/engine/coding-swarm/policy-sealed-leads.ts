@@ -6,11 +6,14 @@
  * A sealed access-control effect also answers another worker's open lead on the same operation and claim
  * ({@link replayPolicySealToLead}): a second proof would only seal it twice. Not where the app refused a signed-in persona
  * there, since a request past that refusal is a different finding, nor once the review dropped the sealing proof, nor on a
- * lead the sealing worker posted itself, who wrote it knowing of its seal.
+ * lead the sealing worker posted itself, who wrote it knowing of its seal. Such a seal, and one on a lead somebody holds,
+ * is still told as a fact (`policy-seal-facts.ts`) while the app did not refuse the persona that drew it.
  */
 import { sealedClaimsOf } from '../../core/coverage/prove-outcome-classifier.ts'
 import { decodeURIComponentSafe } from '../../core/url/decode-uri-component.ts'
+import { canonicalPersonaId } from '../../core/auth/unauthenticated-persona.ts'
 import {
+  operationPartsOf,
   parseCanonicalOperationKey,
   type CanonicalOperationKey,
 } from '../../core/url/lead-operation-key.ts'
@@ -21,9 +24,14 @@ import {
   routesOfLabel,
 } from '../../verify/coding-prove/prove-oracle-routing.ts'
 import { refusedPersonasOf } from './access-settlement.ts'
+import type { FrontierLease } from './active-frontier.ts'
 import type { BoardLeadRow, ObservedProof } from './board-lead-lifecycle.ts'
 import { canRunOnCleanCopy, type ReportedDrop, type SealedProof } from './dropped-cases.ts'
-import type { LeadRouteLedger, SentOperation } from './lead-route-reader.ts'
+import { withoutPageFilters } from './lead-page-filter.ts'
+import { sentPathOf } from './lead-wire-answer.ts'
+import type { LeadPlace, LeadRouteReader, SentOperation } from './lead-route-reader.ts'
+import { sealSubjectOf, type PolicySealFact } from './policy-seal-facts.ts'
+import { probingActorOf } from './prove-rejection-disposition.ts'
 
 /** Every name one claim goes by: its own, and the route and sealed name of each route it speaks for. */
 const claimNamesOf = (oracle: string): readonly string[] => [
@@ -68,8 +76,10 @@ export function leadsSealedBy(
 export type BoardLeadView = Pick<BoardLeadRow, 'lead' | 'state'>
 
 /** One proof sealed for the policy review, as a later lead is held against it. */
-export interface SealedOpRecord extends Pick<SealedProof, 'roundId' | 'workerId' | 'exchangeIds'> {
+export interface SealedOpRecord extends PolicySealFact, Pick<SealedProof, 'exchangeIds'> {
   readonly oracle: string | null
+  /** The concrete path its probe was sent on (`null`: the host attests none), which tells its object from another one. */
+  readonly sentPath: string | null
   /** Whether it sealed the claim a lead names as `oracle`. */
   readonly seals: (oracle: string) => boolean
 }
@@ -95,10 +105,57 @@ export function replayPolicySealToLead(
   )
 }
 
+/** The access-control claims a proof sealed; one recorded before the host named them speaks for its own oracle. */
+const accessClaimsOf = (outcome: ObservedProof): readonly string[] =>
+  (sealedClaimsOf(outcome) ?? (outcome.oracle === undefined ? [] : [outcome.oracle])).filter(
+    claim => proofFamiliesOf(claim).includes('authz'),
+  )
+
+/** Whether an `unsettled` lead, or a row another worker holds, is on a sealed operation: else nobody is left to tell. */
+export const isWorkedOn = (
+  seal: PolicySealFact,
+  routes: LeadRouteReader,
+  unsettled: readonly BoardLeadRow[],
+  leases: readonly FrontierLease[],
+): boolean =>
+  unsettled.some(({ lead }) => routes.isOnRoute(lead, seal)) ||
+  leases.some(
+    ({ claim, workerId }) =>
+      claim.kind === 'operation' && workerId !== seal.workerId && routes.isOnRoute(claim, seal),
+  )
+
+/** One exact operation, as the open work names it. */
+type SealedPlace = Pick<SentOperation, 'origin'> & { readonly route: CanonicalOperationKey }
+
 /** An operation as it was sent, and as a router reads its percent-encoded path. */
 const spellingsOf = (key: CanonicalOperationKey): readonly CanonicalOperationKey[] => {
   const decoded = parseCanonicalOperationKey(decodeURIComponentSafe(key))
   return decoded === null ? [key] : [key, decoded]
+}
+
+/** A signed-in persona the app refused on an operation, and where (`null`: not on record, so maybe on any object of it). */
+interface AccessRefusal {
+  readonly persona: string
+  readonly paths: readonly string[] | null
+}
+
+/**
+ * Whether two concrete paths name two objects of one route: as many segments, and one of them differs however it is
+ * percent-encoded. Paths of other lengths may be one object under two mounts, which this does not tell apart.
+ */
+function isOtherObject(a: string, b: string): boolean {
+  const [x, y] = [a, b].map(path => decodeURIComponentSafe(path).split('/')) as [string[], string[]]
+  return x.length === y.length && x.some((segment, i) => segment !== y[i])
+}
+
+/** Whether `refusal` speaks against `seal`: of its persona (anyone, for a seal that attests nobody), maybe on its object. */
+const contradictsSeal = (
+  { persona, paths }: AccessRefusal,
+  seal: Pick<SealedOpRecord, 'persona' | 'sentPath'>,
+): boolean => {
+  const { sentPath } = seal
+  if (seal.persona !== null && seal.persona !== persona) return false
+  return paths === null || sentPath === null || paths.some(path => !isOtherObject(path, sentPath))
 }
 
 /**
@@ -114,15 +171,22 @@ export class PolicySealLedger {
     string,
     { readonly sent: SentOperation; readonly seals: SealedOpRecord[] }
   >()
-  private ledger: Pick<LeadRouteLedger, 'snapshot'> | null = null
+  private readonly routes: LeadRouteReader
+  private readonly announce: (seal: PolicySealFact) => boolean
+  /** The rounds whose seal the board told of. */
+  private readonly told = new Set<string>()
   private onSealed: () => void = () => {}
 
-  /** Bind the ledger of the run's answers, read again at each match. */
-  bind(ledger: Pick<LeadRouteLedger, 'snapshot'>): void {
-    this.ledger = ledger
+  /**
+   * `announce` is offered each access-control seal that says something no standing one it posted does, and returns whether it
+   * posted this one (nobody may be at work there).
+   */
+  constructor(routes: LeadRouteReader, announce: (seal: PolicySealFact) => boolean) {
+    this.routes = routes
+    this.announce = announce
   }
 
-  /** `onSealed` runs after each recorded proof: no board event tells of one. */
+  /** `onSealed` runs after each recorded proof, whatever it sealed. */
   listen(onSealed: () => void): void {
     this.onSealed = onSealed
   }
@@ -131,12 +195,30 @@ export class PolicySealLedger {
     const { oracle = null, sealedEscalation, timeline } = outcome
     const { mutation = null, bindingLeafPaths = [] } = sealedEscalation ?? {}
     const exchangeIds = (timeline ?? []).map(x => x.exchangeId)
-    const operation = sent.operationKey
-    this.proofs.push({ roundId, workerId, operation, mutation, bindingLeafPaths, exchangeIds })
-    const at = `${sent.origin ?? ''} ${operation}`
+    const { origin, operationKey } = sent
+    this.proofs.push({
+      ...{ roundId, workerId, operation: operationKey, mutation, bindingLeafPaths, exchangeIds },
+    })
+    const actor = probingActorOf(outcome)
+    const fact: PolicySealFact = {
+      ...{ workerId, roundId, origin, operationKey },
+      persona: actor === null ? null : canonicalPersonaId(actor),
+      claims: accessClaimsOf(outcome),
+    }
+    const wireRoute = outcome.decisive?.probe?.wireRoute ?? null
+    const seal: SealedOpRecord = {
+      ...{ ...fact, exchangeIds, oracle, seals: sealsClaimOf(outcome) },
+      sentPath: wireRoute === null ? null : sentPathOf(wireRoute),
+    }
+    const at = `${origin ?? ''} ${operationKey}`
     const on = this.byOperation.get(at) ?? { sent, seals: [] }
-    on.seals.push({ roundId, workerId, exchangeIds, oracle, seals: sealsClaimOf(outcome) })
+    on.seals.push(seal)
     this.byOperation.set(at, on)
+    const standing = this.onOperation({ origin, route: operationKey })
+    const isSaid = standing.some(
+      s => this.told.has(s.roundId) && sealSubjectOf(s) === sealSubjectOf(seal),
+    )
+    if (standing.includes(seal) && !isSaid && this.announce(fact)) this.told.add(roundId)
     this.onSealed()
   }
 
@@ -148,27 +230,81 @@ export class PolicySealLedger {
   }
 
   /**
-   * The seals still standing on the operations `isOn` admits (none where a signed-in persona was refused on one of them). A
-   * probe of no attested origin is matched to no answer, so nothing says that nobody was refused there.
+   * The seals that may settle a lead on `at`: none where any signed-in persona was refused on its operation, on whatever
+   * object. A lead names no persona and no object, so it may be about getting past that very refusal, which no seal of
+   * another persona or object answers.
    */
-  on(isOn: (sent: SentOperation) => boolean): ReadonlyMap<string, readonly SealedOpRecord[]> {
-    const admitted = [...this.byOperation].flatMap(([at, { sent, seals }]) => {
-      const standing = seals.filter(s => !s.exchangeIds.some(id => this.dropped.has(id)))
-      return sent.origin !== null && standing.length > 0 && isOn(sent)
-        ? [[at, standing] as const]
-        : []
-    })
+  settling(at: LeadPlace): ReadonlyMap<string, readonly SealedOpRecord[]> {
+    const isOn = (sent: SentOperation) => this.routes.isOnRoute(at, sent)
+    const standing = this.standingOn(isOn)
+    return standing.size > 0 && this.refusedOn(isOn).length > 0 ? new Map() : standing
+  }
+
+  /** The access-control seals standing on the operations a lead names. */
+  onLead(at: LeadPlace): readonly SealedOpRecord[] {
+    return this.accessSealsOn(sent => this.routes.isOnRoute(at, sent))
+  }
+
+  /** The access-control seals standing on one exact operation: a declared query variant is another one. */
+  onOperation(op: SealedPlace): readonly SealedOpRecord[] {
+    const dispatchOf = (key: CanonicalOperationKey): string =>
+      operationPartsOf(withoutPageFilters(key, this.routes.declared)).dispatch
+    const dispatch = dispatchOf(op.route)
+    return this.accessSealsOn(
+      sent => this.routes.isOnRoute(op, sent) && dispatchOf(sent.operationKey) === dispatch,
+    )
+  }
+
+  private accessSealsOn(isOn: (sent: SentOperation) => boolean): readonly SealedOpRecord[] {
+    return [...this.standingOn(isOn).values()].flat().filter(s => s.claims.length > 0)
+  }
+
+  /**
+   * The seals still standing on the operations `isOn` admits: the review did not drop them, and the app refused their own
+   * persona on none of those (any signed-in one, for a seal that attests nobody). A refusal on another object of the route
+   * leaves a seal standing; one the host holds no concrete path of does not ({@link contradictsSeal}). A probe of no attested origin is matched
+   * to no answer, so nothing says that nobody was refused there.
+   */
+  private standingOn(
+    isOn: (sent: SentOperation) => boolean,
+  ): ReadonlyMap<string, readonly SealedOpRecord[]> {
+    const admitted = [...this.byOperation].filter(
+      ([, { sent }]) => sent.origin !== null && isOn(sent),
+    )
     if (admitted.length === 0) return new Map()
-    const refused = (this.ledger?.snapshot().operations ?? [])
-      .filter(o => refusedPersonasOf(o).length > 0)
-      .flatMap(({ identity: { origin, operation } }) =>
-        spellingsOf(operation.key).map(operationKey => ({ origin, operationKey })),
+    const refused = this.refusedOn(isOn)
+    const stands = (seal: SealedOpRecord): boolean =>
+      !seal.exchangeIds.some(id => this.dropped.has(id)) &&
+      !refused.some(refusal => contradictsSeal(refusal, seal))
+    return new Map(
+      admitted.flatMap(([at, { seals }]) => {
+        const standing = seals.filter(stands)
+        return standing.length > 0 ? [[at, standing] as const] : []
+      }),
+    )
+  }
+
+  /** Every refusal of a signed-in persona on the operations `isOn` admits. */
+  private refusedOn(isOn: (sent: SentOperation) => boolean): readonly AccessRefusal[] {
+    const { ledger } = this.routes
+    return ledger.snapshot().operations.flatMap(({ identity, answers }) => {
+      const refused = answers.flatMap(answer =>
+        refusedPersonasOf({ answers: [answer] }).map(persona => ({ persona, answer })),
       )
-    return refused.some(isOn) ? new Map() : new Map(admitted)
+      const { origin, operation } = identity
+      if (refused.length === 0) return []
+      if (!spellingsOf(operation.key).some(operationKey => isOn({ origin, operationKey })))
+        return []
+      return refused.map(({ persona, answer }) => ({
+        persona,
+        paths: ledger.refusedPathsOf(answer.exchangeId),
+      }))
+    })
   }
 
   clear(): void {
     this.proofs.length = 0
+    this.told.clear()
     this.dropped.clear()
     this.byOperation.clear()
     this.onSealed = () => {}

@@ -9,6 +9,7 @@ import { runRuntimeDeclaredSpecDiscovery } from '../../discovery/providers/runti
 import { getRunWireCatalog, type WireTemplateCatalog } from '../../engine/wire-template-catalog.ts'
 import type { ResolvedPersona } from '../../boundary/custody/vault.ts'
 import type { TeardownHost } from '../../core/fx/run-scope.ts'
+import { sentHeaderFields } from '../../core/http/header-planes.ts'
 import type { MountPrefixEvidence } from '../../core/url/mount-prefix.ts'
 import type { Phase0ActiveDiscoveryHandoff } from '../../discovery/providers/phase0/types.ts'
 import type { SurfaceMapTimeline } from '../../discovery/providers/phase0/surface-map-trace.ts'
@@ -206,7 +207,7 @@ export async function runPhase0InWorker(
             origin: ex.origin,
             method: ex.method,
             path: ex.pathAndQuery,
-            requestHeaders: ex.reqHeaders ?? {},
+            requestHeaders: sentHeaderFields(ex.reqHeaders),
             responseStatus: ex.status,
             responseHeaders: ex.respHeaders ?? {},
             ...(ex.body ? { responseBody: ex.body } : {}),

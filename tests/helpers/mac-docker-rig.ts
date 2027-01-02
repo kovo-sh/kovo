@@ -25,6 +25,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import type { TestContext } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
+import { KERNEL_REVIEW_CHILD_TIMEOUT_MS } from '../../scripts/lib/merge-train-kernel-review.mts'
 import { POOL_REPO_GENESIS } from '../../scripts/lib/post-job-placement.mts'
 import { fakeBashTool, fakeTool } from './fake-tool.ts'
 import { IDLE_PROBE, probeFixture } from './pool-probe-fixture.ts'
@@ -105,17 +106,46 @@ case "$cmd" in
   *) fatal "unknown command $cmd" ;;
 esac
 `
+/** With `docker-hangs`, `docker ps` hangs until its VM is stopped (or the test ends), even when the switch is off again. */
 const DOCKER = (dir: string) => `
 case "$1 $2" in
   'info '*) ;;
   'image inspect') [ "\${!#}" = ${IMAGE} ] || { echo "Error: No such image: \${!#}" >&2; exit 1; } ;;
-  'ps --all') ls '${dir}/containers' ;;
+  'ps --all')
+    if [ -e '${dir}/docker-hangs' ]; then
+      echo x >>'${dir}/docker-hung'
+      while [ -d '${dir}' ] && [ ! -e '${dir}/test-over' ]; do sleep 0.05; done
+      exit 1
+    fi
+    ls '${dir}/containers' ;;
   'run '*) touch '${dir}/containers/'"$2" ;;
   'rm --force') shift 3; for c in "$@"; do rm '${dir}/containers/'"$c"; done ;;
   'volume ls') ;;
   'network prune') ;;
   *) echo "docker: unknown command: $*" >&2; exit 1 ;;
 esac
+`
+
+/**
+ * The clock of the group's process, for its one limit: that time passes, for every timer that runs, with each line the test
+ * adds to `limits`. Loaded before the script; every other timer is the real one.
+ */
+const CLOCK = (dir: string) => `
+import { existsSync, readFileSync } from 'node:fs'
+if (process.argv[1]?.endsWith('/mac-docker-group.mts')) {
+  const real = globalThis.setTimeout
+  const passed = () => (existsSync('${dir}/limits') ? readFileSync('${dir}/limits', 'utf8').length : 0)
+  globalThis.setTimeout = (fn, ms, ...args) => {
+    if (ms !== ${KERNEL_REVIEW_CHILD_TIMEOUT_MS}) return real(fn, ms, ...args)
+    const before = passed()
+    const timer = setInterval(() => {
+      if (passed() === before) return
+      clearInterval(timer)
+      fn(...args)
+    }, 20)
+    return timer
+  }
+}
 `
 
 export interface RigOptions {
@@ -133,6 +163,7 @@ export function macRig(
   const read = (p: string) => (existsSync(at(p)) ? readFileSync(at(p), 'utf8') : '')
   const linesOf = (p: string) => read(p).split('\n').filter(Boolean)
   t.after(async () => {
+    writeFileSync(at('test-over'), '')
     // What a killed check left ends by itself; the directory goes after it.
     await until(t, () => read('vm-state').trim() !== 'Running')
     rmSync(dir, { recursive: true, force: true, maxRetries: 5 })
@@ -186,6 +217,7 @@ export function macRig(
   fakeTool(at('bin/docker'), 'exit 1\n')
   fakeTool(at('bin/ssh'), SSH(dir))
   writeFileSync(at('ssh-relay.mjs'), SSH_RELAY(dir))
+  writeFileSync(at('clock.mjs'), CLOCK(dir))
   fakeTool(
     at('bin/scp'),
     'while [ "$1" != -- ]; do shift; done\nshift\nexec cp "${1#*:}" "${2#*:}"\n',
@@ -213,6 +245,7 @@ export function macRig(
     }),
     KOVO_POOL_PROBE_FIXTURE: probeFixture({ [WORKER]: IDLE_PROBE, [MAC]: IDLE_PROBE }),
     ...{ KOVO_SSH_BIN: at('bin/ssh'), KOVO_SCP_BIN: at('bin/scp') },
+    NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ''} --import=${at('clock.mjs')}`,
     PATH: `${at('bin')}:${process.env.PATH}`,
   }
   for (const key of ['NODE_TEST_CONTEXT', 'KOVO_JOB_PRIORITY']) delete env[key]
@@ -225,6 +258,7 @@ export function macRig(
 echo $$ >'${own}/shell'
 ms='${join(ROOT, 'scripts/merge-stream.sh')}'; SCRIPT_DIR='${join(ROOT, 'scripts')}'
 eval "$(awk '/^DOCKER_FIDELITY_TEST=/{p=1} p{print} p&&/^}$/{exit}' "$ms")"
+trap 'echo "gave_way=\${DOCKER_GAVE_WAY:-}"' EXIT
 run_docker_fidelity '${local}' '${main}' '${tip}' ${who}`
     const end = spawnAsync(t, 'bash', ['-c', script], {
       cwd: dir,
@@ -232,6 +266,8 @@ run_docker_fidelity '${local}' '${main}' '${tip}' ${who}`
       signal: t.signal,
     }).then(r => ({
       ...{ status: r.status, stderr: r.stderr },
+      /** The lane's DOCKER_GAVE_WAY. */
+      gaveWay: /^gave_way=(.*)$/m.exec(r.stdout)?.[1],
       /** The one line about the group. */
       group: r.stderr.split('\n').filter(l => l.startsWith('[docker-suite] MAC_DOCKER_GROUP')),
       /** How many suites ran on a Linux worker, and which. */
@@ -248,8 +284,11 @@ run_docker_fidelity '${local}' '${main}' '${tip}' ${who}`
     ...{ dir, at, read, linesOf, env, lane, first, main, local, git },
     tip: () => tip,
     change: (files: Readonly<Record<string, string>>) => void (tip = commit(files)),
-    /** A switch of the stand-ins: `mac-gone`, `exit-lost`, `no-start`, `ci-runs`. */
+    /** A switch of the stand-ins: `mac-gone`, `exit-lost`, `no-start`, `ci-runs`, `docker-hangs`. */
     set: (name: string) => writeFileSync(at(name), ''),
+    unset: (name: string) => rmSync(at(name)),
+    /** The limit of everything the group waits for now is over. */
+    passLimit: () => appendFileSync(at('limits'), '\n'),
     leases: () =>
       (
         JSON.parse(read('state/pool-leases.json') || '{"leases":[]}') as {

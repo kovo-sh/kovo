@@ -148,7 +148,7 @@ describe('aarch64 guest image', () => {
       },
       ...{ firmwareDir: '/data/vm/qemu', ramFile: '/data/ram', ramWrites: 'private' },
       ...{ overlayDisk: '/data/disk.qcow2', backingDisk: '/data/base.qcow2' },
-      ...{ qmpSocket: '/data/qmp.sock', pidfile: '/data/vm.pid' },
+      qmpSocket: '/data/qmp.sock',
       generationId: '7c1f3a52-9d0e-4b6a-8f21-0a1b2c3d4e5f',
       ...{ hostForwards: [], guestForwards: [], socat: { argv: ['/data/socat'], env: {} } },
     })

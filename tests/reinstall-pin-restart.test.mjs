@@ -4,6 +4,7 @@
  *   - a tag or server an older CLI saved never wins over the pin, and is never called an override;
  *   - an explicit `--tag` still wins;
  *   - setup and `kovo lab boot` move a healthy server that is not the pin before they use it, once;
+ *   - setup also moves one that an older CLI started in vain on the database of a newer server;
  *   - when the pinned image is refused, `remediation[].command` carries the command that fixes it.
  */
 import assert from 'node:assert/strict'
@@ -16,7 +17,7 @@ import {
   startStack,
   writeState,
 } from '../packages/cli/src/stack.mjs'
-import { createContext } from '../packages/cli/src/util.mjs'
+import { CliError, createContext } from '../packages/cli/src/util.mjs'
 import {
   DEFAULT_IMAGE_TAG,
   DEFAULT_KOVO_IMAGE,
@@ -42,7 +43,12 @@ async function reinstalled(t) {
   const old = { tag: OLD_TAG, server: { pinned, running } }
   writeState(h.home, old)
 
-  const docker = { image: `${KOVO_IMAGE_REPOSITORY}:${OLD_TAG}`, ups: 0, mislabeled: false }
+  const docker = {
+    image: `${KOVO_IMAGE_REPOSITORY}:${OLD_TAG}`,
+    ups: 0,
+    mislabeled: false,
+    oldFails: false,
+  }
   const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' })
   const labels = image => {
     const isPin = image === DEFAULT_KOVO_IMAGE && !docker.mislabeled
@@ -68,7 +74,11 @@ async function reinstalled(t) {
   }
   const host = {
     runner,
-    request: async () => ({ status: 200, headers: {}, text: 'ok' }),
+    request: async () => {
+      if (docker.oldFails && docker.image !== DEFAULT_KOVO_IMAGE)
+        throw Object.assign(new Error('refused'), { code: 'ECONNREFUSED' })
+      return { status: 200, headers: {}, text: 'ok' }
+    },
     readTextFile: path => {
       throw Object.assign(new Error(`ENOENT: ${path}`), { code: 'ENOENT' })
     },
@@ -116,6 +126,23 @@ test("setup's start step moves a healthy server an older CLI started, before the
   const ready = await r.cli(['setup', '--json'], labBooted)
   assert.match(ready.envelope.data.message, /^Kovo is ready/, ready.stdout)
   assert.deepEqual([r.docker.image, r.docker.ups], [DEFAULT_KOVO_IMAGE, 2])
+})
+
+test('setup of a newer CLI gets out of a start that an older one tried in vain, on a database that a newer server had changed', async t => {
+  const r = await reinstalled(t)
+  r.docker.oldFails = true
+  const failure = 'Kovo did not become healthy within 180s'
+  const startStack = async () => {
+    throw new CliError(failure)
+  }
+  const stuck = await r.cli(['setup', '--json'], { startStack })
+  assert.equal(stuck.envelope.status, 'error', stuck.stdout)
+  assert.ok(stuck.envelope.data.message.includes(failure), stuck.stdout)
+  writeState(r.home, r.old)
+
+  const out = await r.cli(['setup', '--json'], { labBoot: labFileMissing })
+  assert.equal(out.envelope.status, 'lab_file_needed', out.stdout)
+  assert.deepEqual([r.docker.image, r.docker.ups], [DEFAULT_KOVO_IMAGE, 1])
 })
 
 test('a lab boot run first after the reinstall restarts Kovo on the pin, whatever tag was saved', async t => {

@@ -164,7 +164,6 @@ const X86: VmMachineSpec = {
   overlayDisk: `${RUN}/f1/disk.qcow2`,
   backingDisk: `${RUN}/base.qcow2`,
   qmpSocket: '/run/user/1000/kl-abc/qmp.sock',
-  pidfile: `${RUN}/f1/vm.pid`,
   generationId: '7c1f3a52-9d0e-4b6a-8f21-0a1b2c3d4e5f',
   hostForwards: [{ hostPort: 40_123, guestPort: 7000 }],
   guestForwards: [
@@ -254,7 +253,7 @@ describe('ARM64 machine spec', () => {
       ...['-device', 'virtio-net-pci,netdev=net0', '-device', 'virtio-rng-pci'],
       ...['-device', `vmgenid,guid=${X86.generationId}`, '-serial', 'file:/dev/null'],
       ...['-qmp', 'unix:/run/user/1000/kl-abc/qmp.sock,server=on,wait=off'],
-      ...['-display', 'none', '-pidfile', `${RUN}/f1/vm.pid`, '-daemonize'],
+      ...['-display', 'none', '-run-with', 'exit-with-parent=on'],
       ...['-incoming', 'defer'],
     ])
   })
@@ -274,6 +273,15 @@ describe('ARM64 machine spec', () => {
       assert.equal(
         argv.some(arg => arg.startsWith('vmgenid')),
         false,
+      )
+      const ends = ['-run-with', 'exit-with-parent=on']
+      assert.equal(argv.includes('-run-with'), accel === 'kvm')
+      const other = accel === 'kvm' ? argv.filter(arg => !ends.includes(arg)) : [...argv, ...ends]
+      refused(
+        other,
+        platform,
+        accel === 'kvm' ? 'missing_required' : 'forbidden_value',
+        /-run-with/,
       )
       assertSandboxRuleVmArgv(argv, platform)
       assertSandboxRuleVmArgv(argvOf({ ...spec, mode: 'capture', ramWrites: 'to_file' }), platform)

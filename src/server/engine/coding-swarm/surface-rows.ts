@@ -169,10 +169,6 @@ export interface RouteLedgerTally {
   readonly live: number
   /** Answered sends per effective HTTP method (every send counted, not distinct operations; unsent methods absent). */
   readonly verbsSent: Readonly<Record<string, number>>
-  /** Paths `GET` was sent to and no state-changing method was. */
-  readonly getOnlyPaths: number
-  /** Paths whose server declared a method in `Allow` that no request used there. */
-  readonly unsentAllowedPaths: number
   /** The rows behind `unsent_mutating_ops`, `get_only_paths` and `unsent_allowed_methods`. */
   readonly siblings: MethodSiblings
   /** Distinct operations a declared or served spec names, the unplaced GraphQL ones included. */

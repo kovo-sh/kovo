@@ -11,16 +11,11 @@
  * Same-persona liveness (every credentialed persona answered `2xx` of its own) is `retestProveScript`'s gate.
  */
 import { createHash } from 'node:crypto'
-import { declaredParentTenantOf, httpMethods, type HttpMethod } from '../../../domain.ts'
+import { declaredParentTenantOf } from '../../../domain.ts'
 import { replayAssertionOutcomeSchema } from '../../../replay-spec.ts'
 import { deriveVaultProberIdentities } from '../../boundary/auth/vault-auth-custody-facts.ts'
 import type { BrokerExchangeResult, Grant } from '../../boundary/transport/broker.ts'
-import type { BrokerHttpRequest } from '../../boundary/transport/broker-types.ts'
-import { hostCookieCustodyBrokerFields } from '../../boundary/transport/broker-host-cookie-custody.ts'
-import { brokerBodyFields } from '../../boundary/transport/broker-wire-body.ts'
-import { brokerRoundIdOf, roundSessionBrokerHandle } from '../../broker-session-isolation.ts'
 import { resolveWhiteBoxRepoRoot } from '../../core/fs/white-box-repo-root.ts'
-import type { RuntimeHttpRequest, RuntimeHttpResponse } from '../../core/ports/kovo-scan-runtime.ts'
 import type { HostFactLog } from '../../host-fact-log.ts'
 import { declaredGridRoleOf } from '../../core/auth/declared-grid-role.ts'
 import { classifyPersonaMetadata } from '../../persona-privilege.ts'
@@ -56,6 +51,7 @@ import type {
   RetestReplayResult,
   VerifyReplaySpecParams,
 } from './replay-verifier.ts'
+import { retestBrokerRequest } from './retest-broker-request.ts'
 
 const OUTCOME_TEXT_MAX = replayAssertionOutcomeSchema.shape.observed.maxLength ?? 0
 
@@ -114,13 +110,6 @@ export function retestFactLogOf(grant: Pick<Grant, 'personas'>): HostFactLog {
   return factLog
 }
 
-function wireMethod(raw: string): HttpMethod {
-  const upper = raw.trim().toUpperCase()
-  const method = httpMethods.find(m => m === upper)
-  if (!method) throw new TypeError(`prove retest: unsupported HTTP method ${raw}`)
-  return method
-}
-
 /**
  * Single-hop brokered send under the retest grant: every exchange is recorded through `params.onExchange` AND into the
  * retest's own `factLog` (under the recorded id, else a retest-unique one) stamped on `x-kovo-exchange-id`; a broker-cut
@@ -134,44 +123,18 @@ function brokerProveSend(
   exchangeIds: string[],
 ): RetestProveScriptDeps['send'] {
   let seq = 0
-  return async (
-    persona: string,
-    req: RuntimeHttpRequest,
-    signal: AbortSignal,
-  ): Promise<RuntimeHttpResponse> => {
-    const url = new URL(req.url)
-    const credentialed = params.grant.personas?.has(persona) === true
-    if (!credentialed && canonicalPersonaId(persona) !== ANONYMOUS_PERSONA) {
-      throw new Error(`prove retest: persona ${persona} is not configured on the retest grant`)
-    }
+  return async (persona, req, signal) => {
     // The round's timeout AND the retest job's own cancellation both abort the in-flight send.
     const both = AbortSignal.any([signal, params.signal])
     both.throwIfAborted()
-    const brokerReq: BrokerHttpRequest = {
-      origin: url.origin,
-      method: wireMethod(req.method),
-      pathAndQuery: `${url.pathname}${url.search}`,
-      headers: { ...(req.headers ?? {}) },
-      ...brokerBodyFields(req),
-      ...(req.session !== undefined ? { session: roundSessionBrokerHandle(req.session) } : {}),
-      ...(req.roundMints !== undefined ? { roundMints: req.roundMints } : {}),
-      ...(req.hostVaultSecrets ? { hostVaultSecrets: req.hostVaultSecrets } : {}),
-      ...(req.disableAutoReauth === true ? { disableAutoReauth: true } : {}),
-      ...(req.discardResponseCookies === true ? { discardResponseCookies: true } : {}),
-      ...hostCookieCustodyBrokerFields(req.hostCookieCustody),
-      ...(credentialed ? { persona } : {}),
-      followRedirects: false,
-      hopCustody: 'host_choreography',
-      egress: { plane: 'retest_replay', roundId: brokerRoundIdOf(req.round) },
-      ...(params.runId ? { runId: params.runId } : {}),
-      ...(params.assignmentId ? { assignmentId: params.assignmentId } : {}),
-    }
+    const { grant, runId, assignmentId } = params
+    const brokerRequest = retestBrokerRequest(persona, req, { grant, runId, assignmentId })
     return sendBrokerProveHop({
       factLog,
-      brokerRequest: brokerReq,
+      brokerRequest,
       scriptRequest: req,
-      grant: params.grant,
-      actorTenant: credentialed ? tenantOf(persona) : null,
+      grant,
+      actorTenant: brokerRequest.persona === undefined ? null : tenantOf(persona),
       execute: armed => params.broker.executeHttp(armed, params.grant, both),
       exchangeIdOf: res => {
         exchanges.push(res)

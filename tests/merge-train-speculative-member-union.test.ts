@@ -14,6 +14,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import {
   DEFAULT_SHARD_REQUEST,
   requestSelection,
+  requestUnder,
   type ShardRequest,
 } from '../scripts/lib/merge-batch-shard-request.mts'
 import type { CriticalScope } from '../scripts/lib/merge-train-critical-scope.mts'
@@ -397,4 +398,16 @@ test('a member test the tip selection does not name still runs on the shards, wh
   assert.deepEqual([...(got.buildConsumers ?? [])].sort(), files.slice(1))
   const twice = requestSelection(tip, { kind: 'residual', files: [...files, files[0]!] })
   assert.equal(twice.kind, 'fallback')
+})
+
+test('the operator switch turns every request into the full one, so a plan on another machine gets it too', () => {
+  const requests: readonly ShardRequest[] = [
+    DEFAULT_SHARD_REQUEST,
+    { kind: 'residual', files: SCRIPTS_TESTS },
+    { kind: 'select_base', selectBaseRef: 'a'.repeat(40) },
+  ]
+  for (const asked of requests) {
+    assert.deepEqual(requestUnder({ KOVO_GATE_FULL: '1' }, asked), { kind: 'full' })
+    assert.equal(requestUnder({ KOVO_GATE_FULL: '0' }, asked), asked)
+  }
 })

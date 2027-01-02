@@ -363,7 +363,7 @@ volumes: { db-data: }
     const [seed] = (await lab.mountsOf('db')).filter((m: any) => m.Destination === '/seed.sql')
     assert.deepEqual([seed.Type, seed.RW], ['volume', false])
     const id = async (name: string) =>
-      (await docker(['inspect', '--format', '{{.Id}}', name])).stdout
+      (await docker(['inspect', '--format', '{{.ID}}', name])).stdout
     const before = await Promise.all(['db', 'web'].map(service => id(lab.container(service))))
     const { mounted } = await lab.prepare()
     assert.equal(mounted.remade, false)
@@ -400,7 +400,7 @@ test('a lab in which nobody can replace what is mounted keeps its containers', i
   const old = await engine.compose([...lab.args, 'up', '-d', '--wait'])
   assert.equal(old.code, 0, old.stderr)
   const id = async () =>
-    (await docker(['inspect', '--format', '{{.Id}}', lab.container('web')])).stdout
+    (await docker(['inspect', '--format', '{{.ID}}', lab.container('web')])).stdout
   const before = await id()
   assert.equal((await lab.start()).code, 0)
   assert.equal(await id(), before)
@@ -602,7 +602,7 @@ test(
     )
     isReady(await lab.boot())
     const web = async () =>
-      (await docker(['inspect', '--format', '{{.Id}} {{.State.StartedAt}}', lab.container('web')]))
+      (await docker(['inspect', '--format', '{{.ID}} {{.State.StartedAt}}', lab.container('web')]))
         .stdout
     const rows = async () => {
       const volume = ['-v', `${lab.project}_db-data:/db:ro`, '--entrypoint', 'cat', GATE_IMAGE]
@@ -685,7 +685,7 @@ test(
     assert.equal(old.code, 0, old.stderr)
     assert.equal((await docker(['wait', lab.container('seed')])).stdout.trim(), '0')
     const look = async (service: string) => {
-      const format = '{{.Id}} {{range .Mounts}}{{.Type}}:{{.Destination}} {{end}}'
+      const format = '{{.ID}} {{range .Mounts}}{{.Type}}:{{.Destination}} {{end}}'
       return (await docker(['inspect', '--format', format, lab.container(service)])).stdout
     }
     const all = () => Promise.all(['db', 'seed', 'web'].map(look))
@@ -776,7 +776,7 @@ volumes: { db-data: }
     Promise.all(
       ['db', 'once', 'fill', 'web'].map(
         async name =>
-          (await docker(['inspect', '--format', '{{.Id}}', lab.container(name)])).stdout,
+          (await docker(['inspect', '--format', '{{.ID}}', lab.container(name)])).stdout,
       ),
     )
   const ran = async (seed: string) =>

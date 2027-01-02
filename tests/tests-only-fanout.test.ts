@@ -9,7 +9,7 @@
  * give no verdict. The others call the same code here (`rig.fanoutHere`).
  */
 import assert from 'node:assert/strict'
-import { existsSync } from 'node:fs'
+import { chmodSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { openFiles, suiteCasesField, testsOnlyRules } from '../scripts/lib/tests-only-failures.mts'
@@ -149,6 +149,25 @@ describe('a tests-only shard and its second run', { concurrency: 4 }, () => {
       assert.ok(out.kind === 'inconclusive' && out.detail.includes(file), stderr)
       assert.deepEqual(rig.record(), [])
     })
+  }
+})
+
+test('a forced full check tells the machine that picks the tests; an ordinary one does not', async t => {
+  for (const forced of [true, false]) {
+    const rig = fanoutRig(t)
+    const sent = join(rig.dir, 'sent.txt')
+    const ssh = join(rig.dir, 'ssh-keeps-stdin')
+    writeFileSync(sent, '')
+    writeFileSync(ssh, `#!/usr/bin/env bash\ntee -a '${sent}' | '${rig.env.KOVO_SSH_BIN}' "$@"\n`)
+    chmodSync(ssh, 0o755)
+    rig.env.KOVO_SSH_BIN = ssh
+    rig.env.KOVO_GATE_FULL = forced ? '1' : '0'
+    const { stderr } = await rig.fanout({})
+    const text = readFileSync(sent, 'latin1')
+    assert.match(text, /pre-enqueue-remote-plan\.mts/, `the pool was asked for a plan\n${stderr}`)
+    const told = /KOVO_GATE_FULL=1 [^\n]*pre-enqueue-remote-plan\.mts/.test(text)
+    assert.equal(told, forced, stderr)
+    if (!forced) assert.doesNotMatch(text, /KOVO_GATE_FULL=1/)
   }
 })
 

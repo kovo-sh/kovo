@@ -301,7 +301,7 @@ describe('CLEAN: no takeover', () => {
   test('a round that attests none is a bare success', async () => {
     const snapshot = capsuleOf(await factsOf('flawed'), [])
     assert.equal(effectOf(snapshot), null)
-    assert.equal(wireOf(snapshot), 'served_only')
+    assert.equal(wireOf(snapshot), 'accepted_write')
   })
 
   test('a safe build, even where the round claims one', async () => {

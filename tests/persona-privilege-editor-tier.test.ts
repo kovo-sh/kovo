@@ -37,6 +37,7 @@ import {
   sequentialRoundHostOrder,
 } from './helpers/prove-host-test-ports.ts'
 import { custodyStamps } from './helpers/live-denial-sequential.ts'
+import { sentHeadersOf } from '../src/server/boundary/transport/broker-outbound-request-plane.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 const TENANT = 'tenant-a'
@@ -168,7 +169,7 @@ function ledgerOf(owner: string, denied: string): LiveRoleDenialLedger {
       status: 200,
       credKey: who,
       tenant: TENANT,
-      requestHeaders: { accept: 'application/json' },
+      requestHeaders: sentHeadersOf({ accept: 'application/json' }),
       responseHeaders: { 'content-type': 'application/json' },
       responseBody: JSON.stringify({ id: 'crs-41', name: 'algebra' }),
       attestedAuthHeaders: ['cookie'],

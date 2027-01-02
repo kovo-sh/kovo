@@ -23,6 +23,7 @@ import { listenDisposable } from './helpers/disposable.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { custodySeedsOf } from './helpers/planted-seed-custody.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
+import { kernelExchangeOf } from './helpers/kernel-exchange.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -143,7 +144,7 @@ async function replayHost(t: Pick<TestContext, 'after'>, twin: Twin) {
     const req: BrokerHttpRequest = { ...brokerReq, runId: RUN_ID, assignmentId }
     const ex = await broker.executeHttp(req, grant, signal)
     const exchangeId = `kitapp-window:x${++seq}`
-    factLog.recordBrokerExchange(exchangeId, req, ex)
+    factLog.recordBrokerExchange(exchangeId, req, kernelExchangeOf(ex))
     recordedIds.add(exchangeId)
     return { ex, exchangeId }
   }

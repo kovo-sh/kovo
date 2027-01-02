@@ -300,7 +300,7 @@ export function ProjectRunsTab({ data, onNewRun }: Props) {
                       {durationLabel && (
                         <>
                           <span aria-hidden="true">·</span>
-                          <span>{durationLabel} elapsed</span>
+                          <span suppressHydrationWarning>{durationLabel} elapsed</span>
                         </>
                       )}
                     </span>

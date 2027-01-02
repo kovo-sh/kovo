@@ -429,7 +429,8 @@ export function hostOobCollectorFromBroker(
       const carriedBy = session.filter(f => carries(f, token) === true)
       if (carriedBy.length === 0) return absent('never_sent')
       const sent = carriedBy.map(factStartMs).filter(Number.isSafeInteger)
-      if (sent.length === 0) return absent('send_untimed')
+      // One untimed send among timed ones would pass for a single send: a callback names no one of them.
+      if (sent.length !== carriedBy.length) return absent('send_untimed')
       return {
         kind: 'held',
         custody: {

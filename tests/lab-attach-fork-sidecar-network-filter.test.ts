@@ -40,7 +40,7 @@ function engine(topology: Topology) {
     const [verb] = args
     const ports = { '3000/tcp': [{ HostIp: '127.0.0.1', HostPort: '18080' }] }
     if (verb === 'ps') return `${PRIMARY_ID}\n`
-    if (verb === 'inspect' && args[4]?.startsWith('[{{json .Id}}'))
+    if (verb === 'inspect' && args[4]?.startsWith('[{{json .ID}}'))
       return `${JSON.stringify([PRIMARY_ID, ports, { 'com.docker.compose.project': 'app-a' }])}\n`
     if (verb === 'inspect' && args[4] === '{{json .}}')
       return JSON.stringify({

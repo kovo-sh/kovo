@@ -608,7 +608,7 @@ export class Execution {
       storage: this.storage, broker: this.broker,
       backend: this.backend, labRunner: this.labRunner, claimRegistry: this.claimRegistry, active: this.active,
       projectReposMount: projectId => this.projectReposMount(projectId),
-      getLabTargetHandle: id => this.getLabTargetHandle(id),
+      getLabTargetHandle: id => this.labRunner.getBackingTarget(id),
       approvedOriginsSet,
       buildGrant: (job, r, allowed) => this.buildGrant(job, r, allowed),
       disposeWorkerSessionClones: assignmentId => disposeWorkerSessionClones(this, assignmentId),

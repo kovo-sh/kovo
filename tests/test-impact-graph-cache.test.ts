@@ -6,10 +6,9 @@
  *  2. Fail closed: a modified, untracked, assume-unchanged, or stray git-ignored file, or a non-root directory,
  *     bypasses the cache (recomputes, writes nothing); a new commit re-keys it.
  *  3. A repo-guard scan with a FAILED derivation is never stored; a cold-cache scan (fresh, successful) is.
- *  4. The machinery slot keys on the selector's `scripts/` subtree: identical machinery hits across different trees.
- *  4b. The guards slot keys on the guard analyser's code and revalidates the scan's recorded tree inputs: an edit to a
+ *  4. The guards slot keys on the guard analyser's code and revalidates the scan's recorded tree inputs: an edit to a
  *     file the scan never read keeps the hit; an edit to one it read misses, naming the changed input.
- *  4c. `KOVO_TEST_IMPACT_READ_CACHE_DIR` answers a lookup the own store cannot, and is never written or touched; the
+ *  4b. `KOVO_TEST_IMPACT_READ_CACHE_DIR` answers a lookup the own store cannot, and is never written or touched; the
  *     hermetic test env names the host's cache dir but never turns that fallback on.
  *  5. End to end: the real `test-impact.ts` CLI selects identically cold vs warm over a git fixture repo.
  *  6. The real gate plan (`worker-gate.sh --print-plan`, the merge-train coordinator's plan call) keeps its stdout one
@@ -99,7 +98,7 @@ function lookups(root: string, store: string) {
         [ARGS, ROOTS],
         () => {
           builds++
-          return buildImportGraph(root, ROOTS, false, new Set(), true)
+          return buildImportGraph(root, ROOTS, new Set(), true)
         },
       ),
     builds: () => builds,
@@ -242,7 +241,6 @@ describe('test-impact graph cache: tree-SHA keyed disk tier', () => {
     const scan = (misses: number, failed: number): RepoGuardScan => ({
       tests: ['tests/other.test.ts'],
       edges: new Map([['tests/a.test.ts', [['src/a.ts', 'path']] as const]]),
-      unboundedReach: [],
       inputs: { universe: ROOTS, dirEdges: [], unversioned: [] },
       entries: {},
       cache: { path: join(store, 'guards.json'), hits: 3 - misses, misses, failed },
@@ -327,48 +325,6 @@ describe('test-impact graph cache: tree-SHA keyed disk tier', () => {
     assert.match(guards().stderr, /slot=guards outcome=hit/, 'the extended scan is stored back')
   })
 
-  test('machinery keys on the scripts/ subtree: identical machinery hits across different trees', t => {
-    const store = cacheDir(t)
-    const withMachinery = (src: string, sel = 'export const sel = 1\n'): string => {
-      const root = gitFixture(t)
-      write(root, 'scripts/lib/sel.ts', sel)
-      write(root, 'src/a.ts', src)
-      git(root, 'add', '-A')
-      git(root, 'commit', '-qm', 'machinery')
-      return root
-    }
-    let scans = 0
-    const machinery = (selectorRoot: string) =>
-      captureStderr(() =>
-        treeGraphCache({ ...process.env, KOVO_CACHE_DIR: store }, selectorRoot).machinery(() => {
-          scans++
-          return new Set(['scripts/lib/sel.ts'])
-        }),
-      )
-    const a = withMachinery('export const a = 10\n')
-    const b = withMachinery('export const a = 20\n')
-    assert.notEqual(git(a, 'rev-parse', 'HEAD^{tree}'), git(b, 'rev-parse', 'HEAD^{tree}'))
-    assert.match(machinery(a).stderr, /slot=machinery outcome=miss/)
-    const hit = machinery(b)
-    assert.match(hit.stderr, /slot=machinery outcome=hit/, 'another tree, same machinery: a hit')
-    assert.deepEqual([...hit.value], ['scripts/lib/sel.ts'])
-    assert.equal(scans, 1)
-    const changed = withMachinery('export const a = 20\n', 'export const sel = 2\n')
-    assert.match(
-      machinery(changed).stderr,
-      /slot=machinery outcome=miss/,
-      'changed machinery re-keys',
-    )
-    write(changed, 'scripts/lib/sel.ts', 'export const sel = 3\n')
-    assert.match(
-      machinery(changed).stderr,
-      /slot=machinery outcome=bypass/,
-      'a dirty selector bypasses',
-    )
-    assert.match(machinery(gitFixture(t)).stderr, /outcome=bypass reason=".*no scripts\/ subtree/)
-    assert.equal(scans, 4)
-  })
-
   test('the read-only directory answers a miss of the own store and is never written or touched', t => {
     const root = gitFixture(t)
     const [host, own] = [cacheDir(t), cacheDir(t)]
@@ -381,7 +337,7 @@ describe('test-impact graph cache: tree-SHA keyed disk tier', () => {
           root,
         ).graph(root, [ARGS, ROOTS], () => {
           builds++
-          return buildImportGraph(root, ROOTS, false, new Set(), true)
+          return buildImportGraph(root, ROOTS, new Set(), true)
         }),
       )
     const built = lookups(root, host).graph()
@@ -422,15 +378,11 @@ describe('test-impact graph cache: tree-SHA keyed disk tier', () => {
     const root = gitFixture(t)
     const store = cacheDir(t)
     const select = () =>
-      spawnSync(
-        process.execPath,
-        [SELECTOR, '--root', root, '--changed', 'src/a.ts', '--max-ratio', '1'],
-        {
-          encoding: 'utf8',
-          env: { ...GIT_ENV, KOVO_GATE_FULL: '0', KOVO_CACHE_DIR: store, KOVO_FAST_TEST_JOBS: '2' },
-          timeout: 30_000,
-        },
-      )
+      spawnSync(process.execPath, [SELECTOR, '--root', root, '--changed', 'src/a.ts'], {
+        encoding: 'utf8',
+        env: { ...GIT_ENV, KOVO_GATE_FULL: '0', KOVO_CACHE_DIR: store, KOVO_FAST_TEST_JOBS: '2' },
+        timeout: 30_000,
+      })
     const cold = select()
     const warm = select()
     assert.equal(cold.status, 0, cold.stderr)

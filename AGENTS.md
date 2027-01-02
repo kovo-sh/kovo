@@ -29,9 +29,9 @@
   - **Tier 2** (LLM policy review of an AuthZ effect the host witnessed on the wire; advisory, does not block CI by default) is held to `<= 5%` false positives on held-out decoys. Prefer a short, general prompt over clauses fitted to known decoys, even if FP rises a little within that bar. Loosening the host checks in `src/server/verify/policy-corroboration/thin-wire-effect.ts` may land only if an independent review of the exact commit passes, held-out decoy FP stays within the `<= 5%` bar, and Tier 1 findings and their checks are untouched; otherwise it goes back to its author. Report decoy FP rate and real-app precision separately: at 5%, an app with few real bugs can still get about as many false findings as true ones.
   - **Tier 3** (source-only claims with no effect witnessed on the wire) is retired: the host excludes them at `$0` as `unwitnessed_source_only`. Prove the effect on the wire instead; never bring source-only review back.
 - **New kernel rules need a real miss (tenets 2, 4):** add a confirmation-kernel rule or exception only when a recorded live-app or benchmark run shows the miss (cite the run), or to restore a case that a later change broke. When a kernel false positive does not reproduce from recorded real-app traffic, delete the rule or let it stay silent, checked against the benchmark; never add an exception or rush a patch. One that does reproduce stays P0.
-- **Opus 5.6 rules:** every Claude Opus lane runs `claude-opus-5-6` at `medium` effort by default; explicit `--effort` overrides still work. A fresh Gemini Neon High check stays required on audits, councils and "not a bug" verdicts ([`review-models.md`](.agents/room-skills/room-manager/rules/review-models.md)).
-- **Harness Design Laws:** every change to `src/server/engine/**`, `src/server/runtime/**`, or `src/server/verify/coding-prove/**` follows the six laws in [`.agents/rules/harness-design-laws.md`](.agents/rules/harness-design-laws.md). Bug fixes and Law-enforcing cleanups run autonomously; editing the Laws or introducing/expanding/weakening compaction, KV-prefix mutation, static concurrency cages, or turn/phase gating requires explicit human sign-off.
-- **Path rules:** domain rules in [`.agents/rules/`](.agents/rules/) are auto-injected on matching active leases; read any matching rule file before editing those paths.
+- **Opus 5.6 rules:** every Claude Opus lane runs `claude-opus-5-6` at `medium` effort unless `--effort` overrides it. A fresh Gemini Neon High check stays required on audits, councils and "not a bug" verdicts ([`review-models.md`](.agents/room-skills/room-manager/rules/review-models.md)).
+- **Harness Design Laws:** every change to `src/server/engine/**`, `src/server/runtime/**`, or `src/server/verify/coding-prove/**` follows the six laws in [`harness-design-laws.md`](.agents/rules/harness-design-laws.md). Bug fixes and Law-enforcing cleanups run autonomously; editing the Laws or introducing/expanding/weakening compaction, KV-prefix mutation, static concurrency cages, or turn/phase gating requires explicit human sign-off.
+- **Path rules:** read the matching file in [`.agents/rules/`](.agents/rules/) before editing a path (auto-injected on active leases).
 - **Compression & flush:** climb the [4-rung ladder](.agents/rules/test-ladder.md) before `20m` live runs; flush the whole failure class on a repeat or structural hit; ask why two paths exist before patching a bridge between them; keep micro-app and benchmark sweeps off `local`, cheap tiers first ([`compression-and-flush.md`](.agents/room-skills/room-manager/rules/compression-and-flush.md)).
 
 ## Communication & design docs
@@ -49,25 +49,24 @@
   - GitHub auth (`gh auth login` keyring) and provider source keys (`~/.config/guardian-fixtures/`): local-only, never synced to workers; full paths in [pool-onboarding §4](.agents/skills/pool-onboarding/SKILL.md#4-credential-custody-matrix).
   - OpenRouter key: `$KOVO_DATA_DIR/credentials/<profile-id>` with `KOVO_DATA_DIR="$HOME/guardian-data"`. Held-out salt: `~/.config/guardian-bench/heldout.salt`, via `KOVO_RB_HELDOUT_SALT` (seeds ≥1,000,000).
 - **Docker & deps:** `Execution` workers need Docker (run agentic benchmarks as `newgrp docker -c '<cmd> --verifier docker'`). `~/.npmrc` (`ignore-scripts=true`, `min-release-age=7`) and `~/.config/uv/uv.toml` (`exclude-newer = "7 days"`) apply (`~/dev-aux/dev-safety/`); use `sandbox-dev npm ci` / `sandbox-dev uv sync --frozen`.
-- **Public repo hygiene (permanent):** public `~/guardian` never holds a `plans/` directory or any real OSS app name, benchmark target name or real-app vulnerability, in code, tests, docs, scripts or commit messages; that material lives only in private `~/foundry`. Use generic synthetic names (`app-a`, `app-b`) in examples.
+- **Public repo hygiene (permanent):** public `~/guardian` never holds a `plans/` directory or any real OSS app name, benchmark target name or real-app vulnerability, in code, tests, docs, scripts or commit messages; that material lives only in private `~/foundry` (examples use `app-a`). Only the merge train and releases push to public repositories; never push an `agents/*` branch to GitHub.
 - **Keep `/tmp` small:** put runs, worktrees and large output on disk (`~/runs/<slug>/`, `~/.cache/<project>/`) and delete `/tmp` scratch after use; if `/tmp` is over 80% full (`df -h`, `df -i`), clean your own files, then tell `@pino`.
-- **Fleet & workstation onboarding:** follow [`.agents/skills/pool-onboarding/SKILL.md`](.agents/skills/pool-onboarding/SKILL.md).
 
 ## Systemic fixes over point patches
 
-Classify the **failure class** before fixing any bug, benchmark drop, or audit finding:
+Classify the **failure class** before any fix:
 
-1. **Fix the shared primitive for all callers** at the source, never one call site.
+1. **Fix the shared primitive for all callers**, never one call site.
 2. **One authoritative path** — route callers through the universal primitive (`kovo-run --prove`, shared classifiers), delete predecessors, and add a static guard.
 3. **Contract-test cross-layer boundaries** — RPC/SDK/receipt/tool schema edits update prompts and skills together (`tests/sys-contract-canary.test.ts`).
 4. **Surface failures** — never erase an error; emit truncation telemetry and fail fast.
-5. **Guard the failure class** — add a `<5s` `worker-gate` test before rerunning long benchmarks.
+5. **Guard the failure class** — add a `<5s` `worker-gate` test before rerunning long benchmarks. A test for a connection must run the real code on both sides and go red when the connecting line is cut ([item 8](.agents/rules/test-assertion-integrity.md)).
 6. **Escalate repeat patches** — a second point patch in the same file/subsystem requires a systemic refactor ticket + reviewer sign-off (`scripts/parallel-pulse.sh`).
 7. **Broker repeated verification choreography on the host** — a fail-closed primitive feeding the untouched kernel, verified with vulnerable + clean-twin (`0` FP) loopback tests.
 8. **Make illegal seam states unrepresentable** — no optional `?` port methods or control fields with silent fallbacks ([`seam-port-adts.md`](.agents/rules/seam-port-adts.md)).
-9. **Ship value-unlocks ahead of cleanup** — keep settled non-kernel unlocks on a path of ≤ 2–3 hops; codemods and kernel councils run in parallel or after, never in front.
+9. **Ship value-unlocks ahead of cleanup** — keep settled non-kernel unlocks on a path of ≤ 2–3 hops; codemods and kernel councils never run in front.
 
-**Worker branch hygiene:** stay strictly inside your file lease on `agents/<stream>`, commit WIP roughly every 15 minutes, and never push or touch `main` directly (host orchestration rules live in [`.agents/room-skills/room-manager/SKILL.md`](.agents/room-skills/room-manager/SKILL.md)).
+**Worker branch hygiene:** stay strictly inside your file lease on `agents/<stream>`, commit WIP roughly every 15 minutes, and never push or touch `main` directly.
 
 ## Independent kernel review lane (R3-05)
 

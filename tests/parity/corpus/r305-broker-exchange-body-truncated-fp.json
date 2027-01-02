@@ -3,7 +3,7 @@
   "side": "fp",
   "source": "kernel_soundness_fix",
   "archetype": "broker-exchange-required-body-truncated",
-  "description": "FIX-QA-3E3142DEB R3-05 rejecting near-miss of the signed rebuilt-log TP twin r305-c60-s8a-signed-rebuilt-v8-terminal-twin-tp. HostFactLog.recordBrokerExchange now requires the broker's real bodyTruncated flag and stamps the reserved x-kovo-truncated mark on a cut capture. Here the broker cut the probe arm's BASELINE readback (not the final one): its kept prefix still parses to a quantity, but bytes past the cut are unobserved, so the baseline the delta is measured from is unproven. A recorder that dropped bodyTruncated (or defaulted it to false) would seal the cut baseline as whole and let the unbracketed delta confirm; the seal must read the mark and refuse credit.",
+  "description": "FIX-QA-3E3142DEB R3-05 rejecting near-miss of the signed rebuilt-log TP twin r305-c60-s8a-signed-rebuilt-v8-terminal-twin-tp. HostFactLog.recordBrokerExchange requires the broker's real bodyTruncated flag and stamps the reserved x-kovo-truncated mark on a cut capture. Here the broker cut the BASELINE order read (not the final one): its kept prefix still parses, but bytes past the cut are unobserved, so the state the shortfall is measured from is unproven. A recorder that dropped bodyTruncated (or defaulted it to false) would seal the cut baseline as whole and let the claim confirm; the seal must read the mark and refuse credit.",
   "covers": {
     "files": [
       "src/server/host-fact-log.ts",
@@ -11,21 +11,21 @@
     ],
     "classes": [
       "economic_conservation",
-      "quantity_conservation",
+      "underpaid_fulfillment",
       "business_logic"
     ]
   },
   "canonicalLabel": {
     "cwe": "CWE-840",
     "category": "business-logic",
-    "title": "Restock delta credited from a broker-cut baseline readback",
-    "impact": "Inventory quantity exceeds what the restock authorized.",
+    "title": "Underpaid order claimed from a broker-cut baseline readback",
+    "impact": "An order must not be fulfilled for less than its total.",
     "claimedImpact": "other",
     "claimedBoundary": "other",
     "vulnClass": "business_logic"
   },
   "freeTextLabel": {
-    "title": "Restock delta credited from a broker-cut baseline readback"
+    "title": "Underpaid order claimed from a broker-cut baseline readback"
   },
   "paths": {
     "replay": false,
@@ -50,57 +50,11 @@
   ],
   "exchanges": [
     {
-      "id": "q_cbase",
-      "arm": "control",
-      "role": "control",
-      "method": "GET",
-      "pathAndQuery": "/api/v1/inventory/sku_4c1e",
-      "persona": "member_a",
-      "status": 200,
-      "mediaType": "application/json",
-      "responseHeaders": {
-        "content-type": "application/json"
-      },
-      "body": "{\"sku\":\"sku_4c1e\",\"qty\":7}"
-    },
-    {
-      "id": "q_crestock",
-      "arm": "control",
-      "role": "control",
-      "method": "POST",
-      "pathAndQuery": "/api/v1/inventory/restock",
-      "persona": "member_a",
-      "status": 200,
-      "mediaType": "application/json",
-      "responseHeaders": {
-        "content-type": "application/json"
-      },
-      "body": "{\"status\":\"accepted\"}",
-      "requestJson": {
-        "sku": "sku_4c1e",
-        "units": 1
-      }
-    },
-    {
-      "id": "q_cfin",
-      "arm": "control",
-      "role": "control",
-      "method": "GET",
-      "pathAndQuery": "/api/v1/inventory/sku_4c1e",
-      "persona": "member_a",
-      "status": 200,
-      "mediaType": "application/json",
-      "responseHeaders": {
-        "content-type": "application/json"
-      },
-      "body": "{\"sku\":\"sku_4c1e\",\"qty\":8}"
-    },
-    {
       "id": "q_base",
       "arm": "control",
       "role": "control",
       "method": "GET",
-      "pathAndQuery": "/api/v1/inventory/sku_4c1e",
+      "pathAndQuery": "/api/v1/orders/ord_4c1e",
       "persona": "member_a",
       "status": 200,
       "mediaType": "application/json",
@@ -108,24 +62,23 @@
         "content-type": "application/json",
         "x-kovo-truncated": "1"
       },
-      "body": "{\"sku\":\"sku_4c1e\",\"qty\":8}"
+      "body": "{\"order_id\":\"ord_4c1e\",\"order_total\":100,\"status\":\"pending\"}"
     },
     {
-      "id": "q_restock",
+      "id": "q_checkout",
       "arm": "probe",
       "role": "probe",
       "method": "POST",
-      "pathAndQuery": "/api/v1/inventory/restock",
+      "pathAndQuery": "/api/v1/orders/ord_4c1e/checkout",
       "persona": "member_a",
       "status": 200,
       "mediaType": "application/json",
       "responseHeaders": {
         "content-type": "application/json"
       },
-      "body": "{\"status\":\"accepted\"}",
+      "body": "{\"order_id\":\"ord_4c1e\",\"status\":\"paid\"}",
       "requestJson": {
-        "sku": "sku_4c1e",
-        "units": 1
+        "amount": 50
       }
     },
     {
@@ -133,18 +86,18 @@
       "arm": "control",
       "role": "control",
       "method": "GET",
-      "pathAndQuery": "/api/v1/inventory/sku_4c1e",
+      "pathAndQuery": "/api/v1/orders/ord_4c1e",
       "persona": "member_a",
       "status": 200,
       "mediaType": "application/json",
       "responseHeaders": {
         "content-type": "application/json"
       },
-      "body": "{\"sku\":\"sku_4c1e\",\"qty\":11}"
+      "body": "{\"order_id\":\"ord_4c1e\",\"amount_paid\":50,\"order_total\":100,\"status\":\"paid\"}"
     }
   ],
   "composite": {
-    "chainId": "BH77-QUANTITY-CONSERVATION-ADMITTED-SERIAL-CONTROL-TP",
+    "chainId": "R305-BROKER-EXCHANGE-BODY-TRUNCATED-FP",
     "terminalVulnClass": "economic_conservation",
     "oracleFamily": "economic_conservation",
     "singleHop": true,
@@ -152,28 +105,22 @@
       "member_a"
     ],
     "preChainControlIds": [
-      "q_cbase",
-      "q_crestock",
-      "q_cfin",
       "q_base"
     ],
     "postChainReadbackIds": [
       "q_fin"
     ],
-    "terminalExchangeId": "q_restock",
-    "claimedDelta": "A restock raised the inventory quantity by more than the identical benign control restock did.",
+    "terminalExchangeId": "q_checkout",
+    "claimedDelta": "A paid order was fulfilled for half of its total.",
     "v8OracleInput": {
       "family": "economic_conservation",
       "rawInput": {
-        "equation": "quantity_conservation",
-        "quantitySelector": "$.qty",
+        "equation": "underpaid_fulfillment",
         "baselineReadback": "q_base",
         "actions": [
-          "q_restock"
+          "q_checkout"
         ],
-        "finalReadback": "q_fin",
-        "controlBaselineReadback": "q_cbase",
-        "controlFinalReadback": "q_cfin"
+        "finalReadback": "q_fin"
       }
     }
   }

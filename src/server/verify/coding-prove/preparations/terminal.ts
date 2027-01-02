@@ -29,6 +29,8 @@ import { roundHostOrder } from '../prove-host-order.ts'
 import { roundPersonasOf } from '../prove-host-persona-sessions.ts'
 import { internalSentinelOf } from '../prove-host-ports.ts'
 import { mintRoundOobCanary, OOB_MINT_USAGE } from '../oob/carrier-mint.ts'
+import { roundOobPortOf } from '../oob/fork-target-scope.ts'
+import { replaySilentDrainLive } from '../prove-auto-fork.ts'
 import {
   attestOobRoundWithHostArms,
   attestRoundOobCustody,
@@ -56,7 +58,7 @@ function oobHostArmPort(
   state: RoundState,
   input: ProofScriptInput,
 ): OobHostArmPort {
-  const port = core.oobCustody
+  const port = roundOobPortOf(core.oobCustody, state.fork)
   // The round's ONE drain window, opened at round close: the plain attest, the brokered inert control re-attest and
   // every escalation rung settle inside it (never a fresh window per attest).
   const drain = openOobDrainWindow(effectiveRoundSignal(state.signal))
@@ -152,6 +154,8 @@ export async function prepareTerminalRound({
     vulnClass !== null && isOobReceiptClass(vulnClass)
       ? await attestOobRoundWithHostArms(oobHostArmPort(core, state, input))
       : NO_OOB_ATTESTATION
+  if (attestation.kind === 'rejected' || attestation.kind === 'drain_rejected')
+    replaySilentDrainLive(core, state)
   return attestation.kind === 'none'
     ? { kind: 'terminal_receipt' }
     : { kind: 'oob_attestation', attestation }

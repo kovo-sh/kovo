@@ -221,8 +221,13 @@ describe('C49 Move 4: ProveFsSentinelPort routes fsSentinel mints', () => {
     const vuln = await lab.prove(inFork('/vuln'))
     assert.equal(vuln.confirmed, true, JSON.stringify(vuln))
     assert.deepEqual(lab.live, [], 'no hop reached the live target')
-    assert.ok(lab.forked.length >= 4, 'both rounds ran on forks')
-    assert.ok(lab.dirs.length >= 2 && lab.dirs.every(dir => !existsSync(dir)))
+    assert.equal(vuln.round, 1, 'an anonymous round on one clean fork decides the proof')
+    assert.equal(lab.forked.length, 2, 'its control and its variant ran on the fork')
+    assert.deepEqual(
+      lab.dirs.map(dir => existsSync(dir)),
+      [false],
+      'one fork, disposed',
+    )
     assert.deepEqual(readdirSync(join(lab.mount.hostDir, 'write')), [], 'the shared dir is clean')
     const clean = await lab.prove(inFork('/clean'))
     assert.equal(clean.confirmed, false, 'clean twin never confirms (0 FP)')

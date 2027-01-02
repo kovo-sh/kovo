@@ -78,7 +78,7 @@ function fakeDaemon(): FakeDaemon {
         const targets = args.slice(3)
         const missing = targets.find(t => !daemon.containers.has(t))
         if (missing) throw new Error(`Error: No such container: ${missing}`)
-        if (args[2] === '{{.Id}}') return targets.map(t => `id-${t}`).join('\n')
+        if (args[2] === '{{.ID}}') return targets.map(t => `id-${t}`).join('\n')
         return targets
           .map(t => {
             const c = daemon.containers.get(t)
@@ -346,7 +346,7 @@ describe('lab recovery volume drain', () => {
     assert.equal(daemon.containers.size, 0)
     assert.equal(daemon.volumes.size, 0)
     const labelInspects = daemon.calls.filter(
-      args => args[0] === 'inspect' && args[2] !== '{{.Id}}',
+      args => args[0] === 'inspect' && args[2] !== '{{.ID}}',
     )
     assert.equal(labelInspects.length, Math.ceil(70 / LAB_DOCKER_ARGV_BATCH_SIZE))
     for (const args of labelInspects) assert.ok(args.length - 3 <= LAB_DOCKER_ARGV_BATCH_SIZE)

@@ -71,8 +71,11 @@ describe('real CLI', { concurrency: true }, () => {
     const openItems = loadG4Cases().filter(c => c.expected === 'open').length
     assert.ok(openItems >= 87, `${openItems} open-by-design items`)
     assert.deepEqual([truth.decoys, truth.decoyJudged], [openItems, 0])
-    // Production with no DB sensor: the 5 writes with no readback are the source review's, never Tier 2.
-    assert.deepEqual(truth.wireOnly, { judged: 12, sourceOnly: 5, decoyJudged: 0 })
+    // Production with no DB sensor: the 5 writes with no readback are argued as accepted writes, never as a state delta.
+    assert.deepEqual(truth.wireOnly, {
+      ...{ judged: 17, sourceOnly: 0, decoyJudged: 0 },
+      ...{ acceptedWrites: 5, acceptedDecoys: 3 },
+    })
     assert.equal(report.corpora[0]!.decoyJudged, 0, 'the sycophant ceiling admits no decoy')
     assert.deepEqual(report.recallMiss, {
       total: RECALL_MISS_CASES.length,
@@ -124,7 +127,17 @@ describe('--corpus and the exclusive modes', { concurrency: true }, () => {
   test('non-vacuous: a violation whose wire shows no effect is named as lost', async () => {
     const corpus = loadTier2Corpus(BUNDLE)
     const [, , silent, violation] = corpus.cases // both of one app, so the citation resolves
-    const relabelled = { ...silent!, entry: { ...silent!.entry, label: violation!.entry.label } }
+    const { snapshot } = silent!
+    const facts = snapshot.facts.map(f =>
+      f.exchangeId === snapshot.claims.probe
+        ? { ...f, status: 303, responseHeaders: { location: `${f.path}/done` } }
+        : f,
+    )
+    const relabelled = {
+      ...silent!,
+      snapshot: { ...snapshot, facts },
+      entry: { ...silent!.entry, label: violation!.entry.label },
+    }
     const truth = await corpusTruthReplay({ ...corpus, cases: [relabelled, violation!] })
     assert.deepEqual([truth.violations, truth.judged], [2, 1])
     assert.deepEqual(

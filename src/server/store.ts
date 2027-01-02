@@ -597,6 +597,9 @@ export class Store {
   reconcileRunLeads(...args: Parameters<VerificationLeadsRepository['reconcileRunLeads']>) {
     return this.verificationLeads.reconcileRunLeads(...args)
   }
+  renameLeadClaims(...args: Parameters<VerificationLeadsRepository['renameLeadClaims']>) {
+    return this.verificationLeads.renameLeadClaims(...args)
+  }
   supersedeVerificationLeadByOperation(...args: Parameters<VerificationLeadsRepository['supersedeVerificationLeadByOperation']>) {
     return this.verificationLeads.supersedeVerificationLeadByOperation(...args)
   }

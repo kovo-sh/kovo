@@ -10,7 +10,7 @@ import { join } from 'node:path'
 import type { Finding } from '../../domain.ts'
 import { assertNever } from '../../shared/run-status.ts'
 import { PATCH_AUTHOR_BUDGETS } from '../core/budgets/run-safety-budgets-patch-author.ts'
-import { applyUnifiedDiffToDirectory } from '../lab-runner.ts'
+import { applyUnifiedDiffToDirectory, type LabTargetHandle } from '../lab-runner.ts'
 import {
   copyTreeCow,
   repoStageDetail,
@@ -162,7 +162,7 @@ export async function runGate6LabTrial(
     sanitizedRepoDir: lr.sanitizedRepoDir,
     scratchDir: null,
     backupDir: null,
-    appBefore: lr.labRunner.getTarget(lr.runId)?.containerName,
+    appBefore: lr.labRunner.getBackingTarget(lr.runId)?.containerName,
     touchedPaths: [],
   }
   const trial: Gate6Trial = {
@@ -491,14 +491,14 @@ function applyGate6Decision(
  */
 async function rollbackGate6Trial(trial: Gate6Trial): Promise<boolean> {
   const { lr, st, ws } = trial
-  const appNow = lr.labRunner.getTarget(lr.runId)?.containerName
-  const patched = appNow !== undefined && appNow !== ws.appBefore
+  const lab = lr.labRunner.getBackingTarget(lr.runId)
+  const patched = lab !== undefined && lab.containerName !== ws.appBefore
   let rollbackError: string | null
   if (patched) rollbackError = await revertLabContainer(trial)
-  else if (appNow === ws.appBefore) rollbackError = restoreHostWorkspace(ws)
+  else if (lab?.containerName === ws.appBefore) rollbackError = restoreHostWorkspace(ws)
   else rollbackError = 'the lab was stopped during the trial' // and its sources went with it
   if (rollbackError) {
-    if (patched) rollbackError += await quarantineDesyncedLab(lr, rollbackError)
+    if (patched) rollbackError += await quarantineDesyncedLab(lr, lab, rollbackError)
     st.dynamicRetestVerdict = 'skipped'
     st.finalStatus = 'withheld'
     st.reasonCode = 'rollback_desync'
@@ -563,10 +563,14 @@ function restoreHostWorkspace(ws: Gate6Workspace): string | null {
   }
 }
 
-/** A desynced lab may still serve the patched build: stop the run's lab target so no later retest replays on it. */
-async function quarantineDesyncedLab(lr: PatchLabRetestContext, reason: string): Promise<string> {
+/** A desynced lab may still serve the patched build: stop the lab itself, adopted or not, so no later retest replays on it. */
+async function quarantineDesyncedLab(
+  lr: PatchLabRetestContext,
+  lab: LabTargetHandle,
+  reason: string,
+): Promise<string> {
   try {
-    await lr.labRunner.stopLabTarget(lr.runId)
+    await lab.stop()
   } catch (err) {
     return `; quarantine failed: lab target stop errored (${errorText(err)})`
   }

@@ -5,6 +5,7 @@
  * with a message, so a test can never read an invented answer (a trial `run` / `create` is refused).
  */
 import { parseArgs } from 'node:util'
+import { templateKey } from './go-json-template.ts'
 
 export type ShimMount =
   | { readonly kind: 'volume'; readonly name: string; readonly target: string }
@@ -223,7 +224,8 @@ function render(template: string, doc: Doc): string {
     /\{\{(json )?\.([\w.]*)\}\}/g,
     (_all, json: string | undefined, path: string) => {
       let at: unknown = doc
-      for (const key of path.split('.').filter(k => k !== '')) {
+      for (const field of path.split('.').filter(k => k !== '')) {
+        const key = templateKey(at ?? {}, field)
         if (typeof at !== 'object' || at === null || !Object.hasOwn(at, key))
           unsupported(`template field .${path}`)
         at = (at as Doc)[key]

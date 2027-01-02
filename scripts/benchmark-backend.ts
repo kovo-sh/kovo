@@ -9,6 +9,7 @@
  */
 import type { WorkerBackend } from '../src/server/runtime/sandbox/worker-backend.ts'
 import { LinuxWorkerBackend } from '../src/server/runtime/sandbox/worker-backend.ts'
+import { engineImageId } from '../src/server/runtime/sandbox/worker-backend-owner.ts'
 import { LocalJqBackend, execFileText } from '../tests/helpers/local-jq-backend.ts'
 
 // Benchmarks v2 P3a: `LocalJqBackend` lives in `tests/helpers/local-jq-backend.ts`; re-exported for legacy callers.
@@ -41,7 +42,7 @@ export async function inspectDockerWorkerImage(
 ): Promise<WorkerImageIdentity | null> {
   const info = await execFn('docker', ['info', '--format', '{{.ServerVersion}}'], 8_000)
   if (info.code !== 0) return null
-  const format = '{{.Id}}\t{{index .Config.Labels "kovo.worker.source_hash"}}'
+  const format = '{{.ID}}\t{{index .Config.Labels "kovo.worker.source_hash"}}'
   const res = await execFn('docker', ['image', 'inspect', '--format', format, imageRef], 8_000)
   if (res.code !== 0) return null
   const line = res.stdout.trim().split(/\r?\n/)[0] ?? ''
@@ -52,7 +53,7 @@ export async function inspectDockerWorkerImage(
   }
   return {
     imageRef,
-    imageId: clean(rawId),
+    imageId: engineImageId(rawId),
     sourceHash: clean(rawHash),
   }
 }

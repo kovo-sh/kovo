@@ -204,16 +204,16 @@ export interface ProofScriptOutcome {
   readonly round: 1 | 2
   readonly pathTemplate?: string
   /**
-   * Confirmed only: the decisive receipt probe's effective method (`effectiveMethodOf`; `null`: none cited), the
-   * method-exact board subject.
+   * The decisive receipt probe's effective method (`effectiveMethodOf`; `null`: none cited), the method-exact board
+   * subject. On a rejection: that of the receipt the sink refused, or of the navigated request it judged.
    */
   readonly probeMethod?: string | null
   /**
-   * Confirmed only: the decisive receipt probe's dispatch query (`dispatchQueryOf`), else the declarable pairs it sent
-   * (`declarableQueryOf`); `''`: neither, `null`: none cited.
+   * The decisive receipt probe's dispatch query (`dispatchQueryOf`), else the declarable pairs it sent
+   * (`declarableQueryOf`); `''`: neither, `null`: none cited. On a rejection: only of a receipt the sink refused.
    */
   readonly probeDispatch?: string | null
-  /** Confirmed only: the decisive receipt probe's decoded protocol operation (`null`: none cited, or plain REST). */
+  /** That probe's decoded protocol operation (`null`: none cited, or plain REST), stamped where `probeMethod` is. */
   readonly probeProtocolOp?: string | null
   /** Origin the decisive probe exchange was recorded on (attached by the seam; absent: the host attests none). */
   readonly probeOrigin?: string
@@ -221,7 +221,7 @@ export interface ProofScriptOutcome {
   readonly attestedOwners?: readonly string[]
   /** Rejection of a settled round only: the rejecting round's decisive probe (`null`: it recorded no exchange). */
   readonly decisive?: { readonly probe: ProofDecisiveProbe | null }
-  /** `browser_csrf` rejection only: the request it judged (absent: none observed). A confirmation's receipt holds its own. */
+  /** `browser_csrf` / `browser_sso` rejection only: the request it judged (absent: none). A confirmation's receipt holds its own. */
   readonly navigatedTarget?: ProofNavigatedTarget
   /**
    * A `query_differential` `true_arm_error` rejection only: `refused` when the target served the benign baseline and

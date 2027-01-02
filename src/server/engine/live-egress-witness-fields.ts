@@ -180,7 +180,7 @@ export interface LiveRoleDenialWitness {
   readonly factLogSeq: number
   readonly exchangeId: string
   readonly res: BrokerExchangeResult
-  readonly sent: Pick<BrokerHttpRequest, 'headers' | 'pathAndQuery'>
+  readonly sent: Pick<BrokerHttpRequest, 'pathAndQuery'>
   readonly actorPersona: string | null
   readonly actorTenant: string | null
   readonly loginUrl: string | null
@@ -205,6 +205,10 @@ export function roleDenialLedgerOf(
       return assertNever(universe)
   }
 }
+
+/** The broker put a token header on an earlier request of this exchange, but not on the last one (a followed redirect). */
+const isCsrfHeaderSentEarlier = (res: BrokerExchangeResult): boolean =>
+  (res.csrfWireCarriers ?? []).includes('header') && !res.csrfWireBinding?.headerName
 
 /**
  * C62: feed one fact-logged exchange to the live role-denial ledger.
@@ -233,7 +237,9 @@ export function recordLiveRoleDenialWitness(
     credKey: actorPersona,
     tenant: w.actorTenant,
     dispatchedAfter: w.dispatchedAfter,
-    requestHeaders: sent.headers ?? {},
+    // The headers on the wire: the broker adds the anti-forgery carrier after the caller's own.
+    requestHeaders: res.reqHeaders,
+    csrfHeaderSentEarlier: isCsrfHeaderSentEarlier(res),
     requestBody: w.requestBody,
     responseHeaders: w.responseHeaders,
     responseBody: w.responseBody,

@@ -587,7 +587,7 @@ describe('coverage summary', () => {
     o.confirmed + o.enforced_control + o.not_applicable
   /** The run's surface as a V2 summary (no producer writes V2 yet): its operations are the `routes` stratum. */
   const v2Of = (runId: string): RunCoverageSummaryV2 => {
-    const { settledByTier, outcomes, stopReason, gtC, surface } = summaryOf(runId)
+    const { settledByTier, outcomes, stopReason, gtC, surface, sensorHealth } = summaryOf(runId)
     const { operations } = spillOf(runId)
     const strata: RunCoverageStratum[] = [
       {
@@ -601,7 +601,7 @@ describe('coverage summary', () => {
       schemaVersion: 2,
       strata,
       complete: coverageStrataComplete(strata),
-      ...{ settledByTier, outcomes, stopReason, gtC, surface },
+      ...{ settledByTier, outcomes, stopReason, gtC, surface, sensorHealth },
       openFrontierSnapshot: operations.slice(0, 1).map(o => ({
         itemKey: `${o.origin} ${o.op}`,
         lane: 'lead',
@@ -663,7 +663,7 @@ describe('coverage summary', () => {
     const v2 = v2Of(runId)
     storage.writeReport(storage.run(runId), false, { coverageSummary: v2 })
     const portable = exported()
-    const { openFrontierSnapshot, surface, ...listed } = v2
+    const { openFrontierSnapshot, surface, sensorHealth: _hostOnly, ...listed } = v2
     assert.equal(openFrontierSnapshot?.length, 1, 'the persisted summary did hold an obligation')
     assert.ok(surface.kind === 'recorded' && surface.found > 0, 'and the routes the run found')
     assert.deepEqual(summaryOf(runId), v2)

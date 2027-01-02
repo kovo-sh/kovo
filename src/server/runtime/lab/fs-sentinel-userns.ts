@@ -15,8 +15,9 @@ import { executableOnPath } from '../sandbox/worker-backend-portability.ts'
 import type { FsSentinelTreeListing, FsSentinelUsernsWalk } from './fs-sentinel-snapshot.ts'
 import { rootlessPodmanEnv } from './vm/vm-podman-peer-relay.ts'
 
-/** One message per namespace that could not be entered or answered: `{ by, error }`. */
-const walkFailed = channel('lab.fs_sentinel.userns_walk_failed')
+/** The channel with one message per namespace that could not be entered or answered: `{ by, error }`. */
+export const USERNS_WALK_FAILED = 'lab.fs_sentinel.userns_walk_failed'
+const walkFailed = channel(USERNS_WALK_FAILED)
 
 const WALK_MODULE = 'src/server/runtime/lab/fs-sentinel-snapshot.ts'
 
@@ -95,21 +96,23 @@ function mappedUidsOf(uidMap: string): RootlessUserns['uids'] {
     })
 }
 
-/** Read once per process, and only after a first denied entry; `null`: this host has no rootless Podman. */
+/**
+ * Read only after a first denied entry, then kept for the process; `null`: this host has no `podman`. A read that failed is
+ * not kept: the next denied walk reads it again.
+ */
 let userns: RootlessUserns | null | undefined
 
 function rootlessUserns(): RootlessUserns | null {
   if (userns !== undefined) return userns
-  userns = null
   const podmanBinary = executableOnPath('podman', runtimeConfigEnv().PATH)
-  if (podmanBinary === null) return null
+  if (podmanBinary === null) return (userns = null)
   try {
     const uids = mappedUidsOf(inNamespace(podmanBinary, ['cat', '/proc/self/uid_map'], ''))
-    userns = { podmanBinary, uids }
+    return (userns = { podmanBinary, uids })
   } catch (error) {
     walkFailed.publish({ by: 1, error })
+    return null
   }
-  return userns
 }
 
 /** The production {@link FsSentinelUsernsWalk}. A walk that fails publishes why and answers `null`. */

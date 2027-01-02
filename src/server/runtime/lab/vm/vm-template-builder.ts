@@ -12,16 +12,17 @@
  */
 import { randomBytes, randomUUID } from 'node:crypto'
 import { channel } from 'node:diagnostics_channel'
+import { once } from 'node:events'
 import { mkdirSync, rmSync } from 'node:fs'
 import { setTimeout as delay } from 'node:timers/promises'
 import { QMP_REPLY_TIMEOUT_MS } from '../../../../../packages/cli/src/runtime/qmp.mjs'
 import { RunScope } from '../../../core/fx/run-scope.ts'
 import { ownedDirPrefix } from '../../sandbox/owned-shm-dir.ts'
 import { vmFileMigrationUri } from '../sandbox-rule-vm.ts'
+import { startLapClock } from './vm-clone-materializer.ts'
 import { readVmGuestClock, sendVmGuestGeneration } from './vm-guest-agent.ts'
 import type { VmGuestAgentTarget } from './vm-guest-agent.ts'
 import {
-  awaitVmExit,
   claimVm,
   createOverlayDisk,
   errorText,
@@ -39,7 +40,7 @@ import type {
   VmHostPorts,
 } from './vm-guest-engine.ts'
 import { assertGuestImageIntact, imagesForGuest, stageImagesIntoGuest } from './vm-image-stage.ts'
-import type { GuestImages } from './vm-image-stage.ts'
+import type { GuestImages, ImageStage } from './vm-image-stage.ts'
 import {
   VM_RAM_STAGE,
   createCaptureRam,
@@ -51,6 +52,31 @@ import {
 import type { TemplateBinding, VmTemplate } from './vm-template-store.ts'
 
 const captured = channel('lab.fork.vm_template_captured')
+
+/**
+ * How long each step of one capture took, in order. A step runs from the end of the one before it, so the steps add up to
+ * `captureMs`, and what lies between two steps belongs to the first of them.
+ */
+export interface TemplateCaptureStepMs {
+  /** Everything before the guest machine is launched. */
+  readonly prepare: number
+  /** From the launch until the guest's agent answered and has its generation, and the guest's engine is open. */
+  readonly boot: number
+  readonly images: number
+  /** The caller's stack, and the close of the guest's engine. */
+  readonly bringUp: number
+  /** Stop, migrate, quit, exit and teardown of the machine. */
+  readonly state: number
+  readonly keepRam: number
+  readonly seal: number
+}
+
+/** What the running machine leaves for the seal and for the capture's message. */
+interface MachineCaptured {
+  readonly topologyDigest: string
+  readonly imageStages: readonly ImageStage[]
+  readonly stepMs: Pick<TemplateCaptureStepMs, 'prepare' | 'boot' | 'images' | 'bringUp'>
+}
 
 export interface CaptureTemplateInput {
   readonly ports: VmHostPorts
@@ -81,13 +107,21 @@ export type CapturedTemplate = {
   readonly dispose: () => Promise<void>
 }
 
-/** Wait for the guest's agent; a booting guest drops connections, so each attempt ends with the QMP reply timeout. */
-async function awaitGuestAgent(agent: VmGuestAgentTarget, signal: AbortSignal): Promise<void> {
+/**
+ * Wait for the guest's agent; a booting guest drops connections, so each attempt ends with the QMP reply timeout. Throws
+ * at once when the machine `ended`.
+ */
+async function awaitGuestAgent(
+  agent: VmGuestAgentTarget,
+  ended: AbortSignal,
+  signal: AbortSignal,
+): Promise<void> {
   let last = 'no attempt ended'
   for (;;) {
+    ended.throwIfAborted()
     if (signal.aborted) throw new Error(`the guest agent never answered: ${last}`)
     try {
-      const attempt = AbortSignal.any([signal, AbortSignal.timeout(QMP_REPLY_TIMEOUT_MS)])
+      const attempt = AbortSignal.any([signal, ended, AbortSignal.timeout(QMP_REPLY_TIMEOUT_MS)])
       return void (await readVmGuestClock(agent, attempt))
     } catch (err) {
       if (!signal.aborted) last = errorText(err)
@@ -118,7 +152,7 @@ function claimTemplateDir(scope: RunScope, ports: VmHostPorts, base: string): st
 async function capture(input: CaptureTemplateInput, templateDir: string): Promise<VmTemplate> {
   const { ports, guest, binding } = input
   const { host } = ports
-  const startedAt = performance.now()
+  const clock = startLapClock()
   const templateId = `vm-template-${randomUUID()}`
   const templateGenId = randomUUID()
   const files = templateFiles(templateDir)
@@ -136,49 +170,65 @@ async function capture(input: CaptureTemplateInput, templateDir: string): Promis
   await createOverlayDisk(host.qemuImg, { path: files.disk, backing }, input.signal)
 
   const machineScope = new RunScope(input.signal)
-  let topologyDigest: string
+  let machine: MachineCaptured
   try {
     const vm = claimVm(machineScope, ports, 'base')
     const { overlayDir, socketDir: socketBaseDir } = vm
     const relays = await ports.openRelays({ forkId: templateId, socketBaseDir, overlayDir })
     machineScope.defer(() => relays.close())
-    const { qmp, agent, appHostPort, ...launched } = await launchVm(machineScope, {
+    const prepare = clock.lap()
+    const { qmp, agent, appHostPort, ended, ...launched } = await launchVm(machineScope, {
       ...{ host, vm, guest, relays, signal: healthy() },
       machine: {
         ...{ mode: 'capture', ramFile, ramWrites: 'to_file' },
         ...{ overlayDisk: files.disk, backingDisk: backing, generationId: templateGenId },
       },
     })
-    await awaitGuestAgent(agent, healthy())
-    await sendVmGuestGeneration(agent, guest.shape, templateGenId, healthy())
+    /** One step of the target's, over at once when its machine ends. */
+    const alive = (): AbortSignal => AbortSignal.any([healthy(), ended])
+    await awaitGuestAgent(agent, ended, healthy())
+    await sendVmGuestGeneration(agent, guest.shape, templateGenId, alive())
     // The engine's streams end before the machine stops: none may be frozen into the snapshot.
-    await RunScope.run(async engineScope => {
+    const staging = await RunScope.run(async engineScope => {
       const engine = await openGuestEngine(engineScope, {
         ...{ cloneId: templateId, agent, appHostPort },
         ...{ socketDir: relays.socketDir, env: ports.env },
       })
+      const boot = clock.lap()
       const [hostEnv, scratchDir, { signal }] = [ports.env, overlayDir, input]
       const staged = { images, cachedImages, guest: engine, hostEnv, scratchDir, signal }
-      const guestImages = await stageImagesIntoGuest(staged)
-      return input.bringUpS0(engine, healthy(), guestImages)
+      const { guestImages, imageStages } = await stageImagesIntoGuest(staged)
+      const imagesMs = clock.lap()
+      await input.bringUpS0(engine, alive(), guestImages)
+      return { boot, imagesMs, imageStages }
     }, input.signal)
+    const bringUp = clock.lap()
     qmpValue('stop', await qmp.execute('stop', {}))
     const snapshotting = healthy()
     const migrated = await qmp.migrateOnce(vmFileMigrationUri(files.vmstate), snapshotting)
     if (migrated.kind === 'error') throw new Error(`QMP migrate: ${migrated.reason}`)
     qmpValue('quit', await migrated.session.quit())
-    await awaitVmExit(vm, snapshotting)
-    topologyDigest = launched.topologyDigest
+    // It flushes its disk before it exits.
+    if (!ended.aborted) await once(ended, 'abort', { signal: snapshotting })
+    const { boot, imagesMs, imageStages } = staging
+    machine = {
+      ...{ topologyDigest: launched.topologyDigest, imageStages },
+      stepMs: { prepare, boot, images: imagesMs, bringUp },
+    }
   } finally {
     await machineScope.dispose()
   }
+  const state = clock.lap()
   await keepCapturedRam(ramFile, templateDir, ports.env, input.signal)
+  const keepRam = clock.lap()
+  const { topologyDigest, imageStages } = machine
   const facts = { templateId, templateGenId, topologyDigest, ...binding }
   const template = await sealTemplate(templateDir, facts, guest, input.signal)
+  const stepMs: TemplateCaptureStepMs = { ...machine.stepMs, state, keepRam, seal: clock.lap() }
   captured.publish({
     ...{ by: 1, runId: ports.runId, templateId, storage, ramBytes: template.ramBytes },
     digest: binding.s0State.kind,
-    captureMs: performance.now() - startedAt,
+    ...{ captureMs: clock.totalMs(), stepMs, imageStages },
   })
   return template
 }

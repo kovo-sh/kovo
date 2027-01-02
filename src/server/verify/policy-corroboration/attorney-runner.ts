@@ -95,11 +95,11 @@ import {
   type LeadFault,
   type LeadJudgedOutcome,
 } from './attorney-outcomes.ts'
-import { adjudicate, type FaultSink } from './attorney-conversation.ts'
+import type { FaultSink } from './attorney-conversation.ts'
 import {
-  assessedReviewOf,
   NO_FIRST_REVIEWS,
   resumeFirstReview,
+  reviewCase,
   type EarlyFirstReview,
   type FirstReviews,
 } from './first-review.ts'
@@ -298,6 +298,8 @@ export interface Tier2JudgedSummary {
     readonly minted_credential_reach: number
     /** Stored scripts the host saw run in another user's browser. */
     readonly stored_sink_execution: number
+    /** Writes answered `2xx` whose change no recorded evidence shows (`accepted-write.ts`). */
+    readonly accepted_write: number
     /** The disclosures that rest on `admin_equals_member_identical_body` alone. */
     readonly admin_equals_member_identical_body: number
     readonly db_row: number
@@ -342,7 +344,7 @@ type OpenPass = Tier2JudgedPass & {
 
 /**
  * Record what a case settled on. After the wall only a conviction is: whoever settles one here had its answer in time (a late
- * one is no answer, `assessedReviewOf`). An acquittal stays unsettled, so a resumed run asks again.
+ * one is no answer, `reviewCase`). An acquittal stays unsettled, so a resumed run asks again.
  */
 const settle = (
   pass: OpenPass,
@@ -443,7 +445,7 @@ async function waveOneOf(
   siblings: { readonly hasSiblings: boolean; readonly alreadyReopened: boolean },
   onFault: FaultSink,
 ): Promise<WaveOneEnd> {
-  const review = assessedReviewOf(pass, sealed, await adjudicate(pass, sealed), onFault)
+  const { review } = await reviewCase(pass, sealed, onFault)
   return review.kind === 'unassessed'
     ? { kind: 'settled', outcome: review.outcome, inspected: [] }
     : waveOneEndOf(pass, sealed, review, { ...siblings, factsAdded: false })
@@ -468,10 +470,9 @@ async function waveTwoOf(
   first: WaveOneReviewOutcome,
   onFault: FaultSink,
 ): Promise<LeadJudgedOutcome> {
-  const end = await adjudicate(pass, reopened)
+  const { review: second } = await reviewCase(pass, reopened, onFault)
   // The wall already settled the held case on its first answer (`settleCut`).
   if (pass.signal.aborted) return WALL_EXHAUSTED
-  const second = assessedReviewOf(pass, reopened, end, onFault)
   return settle(pass, reopened, settleWaveTwo(first, second.kind === 'assessed' ? second : null))
 }
 
@@ -722,6 +723,7 @@ export async function runTier2JudgedPass(
       credential_takeover: effectCount(e => e.kind === 'credential_takeover'),
       minted_credential_reach: effectCount(e => e.kind === 'minted_credential_reach'),
       stored_sink_execution: effectCount(e => e.kind === 'stored_sink_execution'),
+      accepted_write: effectCount(e => e.kind === 'accepted_write'),
       admin_equals_member_identical_body: effectCount(
         e => e.kind === 'disclosure' && e.bearing.kind === 'two_role_identical_body',
       ),

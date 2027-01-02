@@ -51,7 +51,11 @@ import {
 } from './merge-train-failure-ledger.mts'
 import { streamFamilyOf } from './merge-train-operator.mts'
 import { streamKeyOf } from './merge-train-stream-key.mts'
-import { type OpenCheckFailure, readOpenCheckFailures } from './pre-enqueue-open-failures.mts'
+import {
+  type OpenCheckFailure,
+  readOpenCheckFailure,
+  readOpenCheckFailures,
+} from './pre-enqueue-open-failures.mts'
 
 type Env = Readonly<Record<string, string | undefined>>
 
@@ -89,8 +93,6 @@ export interface PromotableGateFailures {
 /** A history the coordinator already resolved for the checked branch. */
 export interface SentGateFailures extends PromotableGateFailures {
   readonly kind: 'sent'
-  /** The checked branch has an open merge-gate failure of its own (`hasOpenGateFailure`); absent: it has none. */
-  readonly ownGateFailed?: true
 }
 
 export type GateFailureHistory = LocalGateFailures | SentGateFailures | { readonly kind: 'none' }
@@ -103,7 +105,6 @@ export type CheckedStream =
   | { readonly kind: 'branch'; readonly branch: string }
 
 const SHA_RE = /^[0-9a-f]{40}$/
-/** Local: a shared helper module would join the gate selector's static closure (`gateSelectorFiles`). */
 function assertNever(v: never): never {
   throw new Error(`unexpected gate failure history: ${JSON.stringify(v)}`)
 }
@@ -228,26 +229,6 @@ export function readGateFailureHistory(
   return { kind: 'local', ...others, records, unreadable }
 }
 
-/**
- * Whether a merge gate failed the stream of `branch` and that failure is still open (module doc). Unlike a record it needs
- * no changed files, and a failed pre-enqueue check does not count.
- */
-export function hasOpenGateFailure(env: Env, branch: string): boolean {
-  const { entries } = readQueue(
-    join(resolveMergeTrainQueueDir({ ...env }), 'merge-train-queue.json'),
-  )
-  const landedAt = landedStreams(entries)
-  const stream = streamKeyOf(branch)
-  return entries.some(
-    e =>
-      isObj(e) &&
-      (e.branch === branch || streamOf(e) === stream) &&
-      isOpenFailure(e, landedAt) &&
-      isObj(e.failure) &&
-      e.failure.status === 'GATE_FAILED',
-  )
-}
-
 interface QueueState {
   readonly entries: readonly unknown[]
   /** Operator drops, the latest per branch (merge-train-operator-drop.mts). */
@@ -281,6 +262,17 @@ function isOpenCheck(
   if (landed !== undefined && landed >= failed) return false
   if (ticket?.state === 'superseded' && updatedMs(ticket) >= failed) return false
   return !queue.drops.some(d => ofBranch(d) && Date.parse(String(d.at)) >= failed)
+}
+
+/**
+ * Whether a container suite of `branch` failed in a check and nothing closed that record since: no passed check, and no
+ * landing or drop (`isOpenCheck`). A record that cannot be read stands.
+ */
+export function containerFailureStands(queueDir: string, branch: string): boolean {
+  const record = readOpenCheckFailure(queueDir, 'containers', branch)
+  if (record === null || record === 'unreadable') return record !== null
+  const queue = readQueue(join(queueDir, 'merge-train-queue.json'))
+  return isOpenCheck(record, queue, landedStreams(queue.entries))
 }
 
 type OpenRecords = Pick<LocalGateFailures, 'records' | 'unreadable'>

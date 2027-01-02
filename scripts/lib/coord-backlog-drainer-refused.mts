@@ -8,12 +8,7 @@
  */
 import type { WaveReadyJob } from '../wave-ledger.mts'
 import type { BacklogItem } from './coord-backlog.mts'
-import {
-  type BriefLintSkip,
-  dispatchedBrief,
-  formatSkips,
-  type RepeatPatchSkipped,
-} from './coord-backlog-drainer-brief.mts'
+import { type BriefLintSkip, dispatchedBrief, formatSkips } from './coord-backlog-drainer-brief.mts'
 import { checkWave, type planWave, waveItem } from './coord-backlog-drainer.mts'
 import { KovoDispatchUsageError } from './kovo-dispatch-results.mjs'
 
@@ -34,11 +29,6 @@ const byStream = (ready: readonly WaveReadyJob[]) => new Map(ready.map(job => [j
 const alone = (wave: Wave, stream: string): Wave => ({
   ...wave,
   manifest: { ...wave.manifest, jobs: wave.manifest.jobs.filter(job => job.stream === stream) },
-})
-
-const skipsOf = (lint: BriefLintSkip[], patch: RepeatPatchSkipped) => ({
-  ...(lint.length ? { skippedBriefLint: lint } : {}),
-  ...(patch.count ? { repeatPatchSkipped: patch } : {}),
 })
 
 export function refusedTickets(
@@ -95,17 +85,17 @@ export function refusedTickets(
         { status: 'dispatch-refused', dispatchRefused: skips },
         `dispatch-refused ${formatSkips(skips)}`,
       )
-      const { skippedBriefLint, repeatPatchSkipped } = wave
+      const { skippedBriefLint } = wave
       const left = new Set(wave.items.map(item => item.id).filter(id => !refused.has(id)))
       if (left.size === 0)
         return {
           ...{ status: 'blocked', reason: 'no-eligible-items' },
-          ...skipsOf(skippedBriefLint, repeatPatchSkipped),
+          ...(skippedBriefLint.length ? { skippedBriefLint } : {}),
         }
       const rest = await planOf(id => left.has(id))
       if (rest.status !== 'planned') return rest
       checkWave(rest.wave, env, repoDir)
-      return { ...rest, wave: { ...rest.wave, skippedBriefLint, repeatPatchSkipped } }
+      return { ...rest, wave: { ...rest.wave, skippedBriefLint } }
     },
   }
 }

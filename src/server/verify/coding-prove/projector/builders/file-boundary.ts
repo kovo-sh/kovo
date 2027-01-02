@@ -40,6 +40,7 @@ import {
   type RoundState,
 } from '../../prove-round-state.ts'
 import { withSettledProbe } from '../../prove-receipt-probe.ts'
+import { adjudicateRoundProbe } from '../../prove-round-probe.ts'
 import { rejectedSettlement } from '../../prove-terminal-evidence.ts'
 import {
   oracleModeContractsOf,
@@ -298,12 +299,20 @@ type FileBoundaryRoundContext = Omit<PreparedSettlementContext<FileBoundaryEvide
 
 /** The `file_boundary` arm: the round's custody, dispatched on the validated mode (exhaustive `switch`). */
 export const settle = (ctx: FileBoundaryRoundContext): RoundExecutionResult => {
-  const { prepared } = ctx
+  const { prepared, state, input } = ctx
+  const contracts = oracleModeContractsOf(input.oracle, input.mode)
+  const read = soleRoleArms(state.exchanges, contracts, ['variant'])
+  const variant = read.kind === 'sole' ? read.arms.variant : undefined
   if (prepared.kind === 'async_write_refused') {
-    const path = inferPathTemplate(ctx.input, ctx.state)
+    const path = inferPathTemplate(input, state)
+    if (variant !== undefined) adjudicateRoundProbe(state, variant, state.exchanges)
     return rejectedSettlement(path, prepared.code, prepared.why, 'file_boundary')
   }
   const built = fileBoundaryCustodyOf(ctx)
+  // The judged variant (a sensor-fenced re-run's own one), else the recorded one a host gap left unjudged.
+  if (built.kind === 'sealed')
+    adjudicateRoundProbe(state, { exchangeId: built.probeIds[0]! }, state.exchanges)
+  else if (variant !== undefined) adjudicateRoundProbe(state, variant, state.exchanges)
   if (built.kind === 'settled') return built.result
   const { verdict } = judgeKernelWithKis(ctx.core, {
     family: 'file_boundary',

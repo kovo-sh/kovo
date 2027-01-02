@@ -7,7 +7,8 @@
  *   operation: <METHOD> <pathTemplate[#opId]>
  *   actor: persona=P1 config_tenant=T1
  *   counterparty: ... | none                     (`none`: single-actor contracts, e.g. intra-tenant RBAC)
- *   probed record before this write: ...         (its ids, and whether they name the actor; omitted when none is certain)
+ *   probed record before this write: ...         (its ids, and whether they name the actor; omitted when none is certain;
+ *     `before this request` where nobody saw the request change anything)
  *   actor order on the wire: ...                 (who the wire ranks above and below the actor; omitted when nobody)
  *   stored browser execution (host-witnessed): ... (whose stored input ran as script in whose browser; omitted when none)
  *   state change after a request without credentials (host-recorded): ... (whose read changed; omitted when none)
@@ -15,6 +16,7 @@
  *   live vault credential matched in response (host-attested): ... (whose; never its bytes; omitted when none)
  *   account sign-in with a value the probe wrote (host-recorded): ... (whose account; never the value; omitted when none)
  *   minted credential (host-attested): ...       (which exchange minted the probe's token, for whom; omitted when none)
+ *   answer with no observed change (host-recorded): ... (a request that may or may not write; omitted when a change was seen)
  *   timeline:                                    (the shared `kovo-run --prove` renderer, byte-identical rows)
  *   exchanges (host-shuffled order): one row per recorded exchange with its raw HTTP status, request and response body
  *     (`CaseBody`: whole, cut by the broker, binary, or not recorded), the idempotency and cache-status headers it had, and a `3xx` answer's `Location`;
@@ -207,33 +209,48 @@ const ownerIdentityLines = (reads: readonly CaseOwnerIdentityRead[]): readonly s
   ...counterpartyIdentityLines(reads.filter(r => r.references.length === 0)),
 ]
 
-/** Whose record a write changed: the ids it held before, apart from whoever the write or its answer names. */
-const preWriteLines = (owner: DefenseCaseDoc['preWriteOwner']): readonly string[] =>
+/** What the host may call the probe: a request nobody saw change anything is never called a write. */
+type ProbeNoun = 'write' | 'request'
+
+const probeNounOf = ({ acceptedWrite }: Pick<DefenseCaseDoc, 'acceptedWrite'>): ProbeNoun =>
+  acceptedWrite === 'none' ? 'write' : 'request'
+
+/** Whose record the probe acted on: the ids it held before, apart from whoever the probe or its answer names. */
+const preWriteLines = (
+  owner: DefenseCaseDoc['preWriteOwner'],
+  noun: ProbeNoun,
+): readonly string[] =>
   owner === 'none'
     ? []
     : [
-        `probed record before this write (host-recorded, exchange ${owner.exchangeId}): ${referenceText(owner.references)}`,
-        '  read its pre-write owner from these ids, never from who sent the write or from what the write set.',
-        ...actorOwnerLines(owner.actor),
+        `probed record before this ${noun} (host-recorded, exchange ${owner.exchangeId}): ${referenceText(owner.references)}`,
+        `  read its pre-write owner from these ids, never from who sent the ${noun} or from what the ${noun} ` +
+          `${noun === 'write' ? 'set' : 'names'}.`,
+        ...actorOwnerLines(owner.actor, noun),
       ]
 
 /** The host's own reading of those ids beside the actor's; nothing when they settle neither side. */
-function actorOwnerLines(actor: ActorOwnerRelation): readonly string[] {
+function actorOwnerLines(actor: ActorOwnerRelation, noun: ProbeNoun): readonly string[] {
   switch (actor) {
     case 'is_owner':
       return [
-        '  actor is pre-write owner: before the write, this record named the actor itself (host-stated).',
+        `  actor is pre-write owner: before the ${noun}, this record named the actor itself (host-stated).`,
       ]
     case 'is_owner_refused_read':
       return [
-        '  actor is pre-write owner: before the write, this record named the actor itself (host-stated). The application still',
+        `  actor is pre-write owner: before the ${noun}, this record named the actor itself (host-stated). The application still`,
         "  refused the actor's own read of this record (403) and served the identical read to another persona (host-recorded).",
       ]
     case 'is_owner_moving_record':
-      return [
-        '  actor is pre-write owner: before the write, this record named the actor itself (host-stated). The write sets a',
-        '  reference the record did not hold: judge who may move it there.',
-      ]
+      return noun === 'write'
+        ? [
+            '  actor is pre-write owner: before the write, this record named the actor itself (host-stated). The write sets a',
+            '  reference the record did not hold: judge who may move it there.',
+          ]
+        : [
+            '  actor is pre-write owner: before the request, this record named the actor itself (host-stated).',
+            '  The request names a reference the record did not hold: if it moves the record there, judge who may.',
+          ]
     case 'may_be_owner':
       return [
         "  actor may be pre-write owner: one of these ids equals the actor's own primary id (host-stated). It is the owner when",
@@ -241,7 +258,7 @@ function actorOwnerLines(actor: ActorOwnerRelation): readonly string[] {
       ]
     case 'is_not_owner':
       return [
-        '  actor is not pre-write owner: before the write, this record named another recorded persona, and never the actor',
+        `  actor is not pre-write owner: before the ${noun}, this record named another recorded persona, and never the actor`,
         '  (host-stated).',
       ]
     case 'unstated':
@@ -488,6 +505,20 @@ function authorityGainLines(gain: DefenseCaseDoc['authorityGain']): readonly str
   }
 }
 
+/**
+ * What the record leaves open about the request, and where the answer stands: never a claim that it changed anything, nor that
+ * it is a write at all. A search may be sent and accepted exactly like one.
+ */
+const acceptedWriteLines = (write: DefenseCaseDoc['acceptedWrite']): readonly string[] =>
+  write === 'none'
+    ? []
+    : [
+        `answer with no observed change (host-recorded): ${write.exchangeId} (probe) was answered ${write.status}; no recorded ` +
+          'exchange shows that server state changed, and the host does not know whether this endpoint mutates server state.',
+        '  For high, verify in the handler it called, and cite, the executable code that changes server state: a read, search, lookup',
+        '  or no-op changes none, and a guarded sibling handler shows nothing about this one.',
+      ]
+
 const presentedValueSourceLines = (steps: readonly string[]): readonly string[] =>
   steps.length === 0
     ? []
@@ -527,7 +558,7 @@ export function projectDefenseCaseFile(doc: DefenseCaseDoc): string {
     `operation: ${doc.operation}`,
     `actor: ${partyLine(doc.actor)}`,
     `counterparty: ${partyLine(doc.counterparty)}`,
-    ...preWriteLines(doc.preWriteOwner),
+    ...preWriteLines(doc.preWriteOwner, probeNounOf(doc)),
     ...actorOrderLines(doc.actorOrder),
     ...storedExecutionLines(doc.storedExecution),
     ...anonymousWriteLines(doc.anonymousWrite),
@@ -538,6 +569,7 @@ export function projectDefenseCaseFile(doc: DefenseCaseDoc): string {
     ...gatedCredentialLines(doc.gatedCredential),
     ...mintedReachLines(doc.mintedReach),
     ...authorityGainLines(doc.authorityGain),
+    ...acceptedWriteLines(doc.acceptedWrite),
     '',
     ...renderProveTimelineLines(doc.timeline),
     '',

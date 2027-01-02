@@ -232,7 +232,7 @@ function reached(s: KernelInputSnapshotV1): MintedCredentialReachWitness {
 function neverReached(s: KernelInputSnapshotV1, why: string): void {
   assert.equal(effectOf(s), null, why)
   const settled = settledOf(s)
-  assert.ok(settled.kind === 'source_only' && settled.witness.kind === 'served_only', why)
+  assert.ok(settled.kind === 'live_effect' && settled.effect.kind === 'accepted_write', why)
 }
 
 describe('an issued token opens another user data, sealed by the production prove host', () => {

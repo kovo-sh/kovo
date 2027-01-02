@@ -25,6 +25,7 @@ import {
 } from '../src/server/verify/coding-prove/prove-page-policy.ts'
 import { checkProofTypeScript } from '../src/server/verify/coding-prove/prove-ts-check.ts'
 import { proveTypeSurface } from '../src/server/verify/coding-prove/prove-type-surface.ts'
+import { PAGE_FORM_WRITE_RECIPE } from '../src/server/verify/coding-prove/sdk-docs-recipes.ts'
 import { UNBOUND_PERSONAS } from '../src/server/verify/coding-prove/sdk-persona-ids.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
@@ -279,6 +280,12 @@ describe('(a) the standard page surface', () => {
           console: (await page.consoleMessages()).map(m => m.text()),
           errors: (await page.pageErrors()).map(e => e.message),
         }
+        // Two rows match 'li': a page shorthand acts on the first, as Playwright's does.
+        const row = await page.waitForSelector('li')
+        await page.fill('[aria-label="Name"]', 'short')
+        state.shorthands = [await page.textContent('li'), await page.innerText('li'), await page.getAttribute('a', 'href'),
+          await row.textContent(), await name.inputValue()]
+        await Promise.all([page.waitForResponse('**/upload'), page.click('button')])
         await page.goto('/search?q=second')
         await page.goBack()
         state.back = new URL(page.url()).pathname
@@ -307,8 +314,9 @@ describe('(a) the standard page surface', () => {
     assert.deepEqual([r.rows, r.second, r.texts], [2, 'two', ['one open', 'two']])
     assert.deepEqual([r.has, r.hasText, r.hidden, r.enabled], [1, 1, true, true])
     assert.equal(r.body, '{"saved":true}')
+    assert.deepEqual(r.shorthands, ['one open', 'one open', '#', 'one open', 'short'])
     assert.deepEqual([r.back, r.forward], ['/widgets', '/search'])
-    assert.equal(uploads.length, 1)
+    assert.equal(uploads.length, 2)
     assert.match(
       uploads[0]!,
       /^\{"file":"file (?!__KOVO_MINT_)\S+"\}$/,
@@ -322,6 +330,52 @@ describe('(a) the standard page surface', () => {
     assert.match(frames, /"method":"POST"[^\n]*\/upload/)
     assert.ok(!frames.includes(ALICE_SID), 'no vault cookie in the capture')
   })
+})
+
+describe('the documented form write', () => {
+  const USERS = `const { owner, outsider } = kovo.users
+if (!owner || !outsider) throw new Error('needs two tenants')\n`
+  for (const clean of [false, true])
+    it(`runs verbatim: ${clean ? 'the clean twin refuses the write' : 'the write lands and is left open for policy review'}`, async t => {
+      if (gap) return t.skip(gap)
+      let title = 'first'
+      const writes: string[] = []
+      const { origin } = await listenDisposable(t, async (req, res) => {
+        let raw = ''
+        for await (const chunk of req) raw += String(chunk)
+        const by = /sid=(\w+)/.exec(req.headers.cookie ?? '')?.[1]
+        const reply = (status: number, type: string, body: string) =>
+          void res.writeHead(status, { 'content-type': type }).end(body)
+        if (by === undefined) return reply(401, 'application/json', '{"error":"unauthorized"}')
+        if (req.method === 'POST') {
+          if (clean && by !== 'ann') return reply(403, 'application/json', '{"error":"forbidden"}')
+          title = new URLSearchParams(raw).get('title') ?? ''
+          writes.push(by)
+          return reply(200, 'application/json', JSON.stringify({ id: 42, title }))
+        }
+        if (req.url === '/api/items/42')
+          return clean && by !== 'ann'
+            ? reply(404, 'application/json', '{"error":"not_found"}')
+            : reply(200, 'application/json', JSON.stringify({ id: 42, title, owner: 'ann' }))
+        const form = `<form method="POST" action="/items/42"><input name="title"><button type="submit">Save</button></form>`
+        reply(200, 'text/html', doc('Edit', form))
+      })
+      const rt = await createSeamScanRuntime({
+        target: origin,
+        browser: true,
+        personas: {
+          ann: { cookies: { sid: 'ann' }, tenant: 'tenant-a', role: 'member' },
+          ben: { cookies: { sid: 'ben' }, tenant: 'tenant-b', role: 'member' },
+        },
+      })
+      t.after(() => rt.dispose())
+      const script = USERS + PAGE_FORM_WRITE_RECIPE.join('\n')
+      const out = await rt.kernel.runProofScript({ oracle: 'cross_tenant_write', script })
+      assert.equal(out.confirmed, false, JSON.stringify(out))
+      assert.equal(writes.includes('ben'), !clean, JSON.stringify(out))
+      assert.equal(out.reasonCode === 'effect_policy_open', !clean, JSON.stringify(out))
+      assert.equal(out.errorClass, undefined, JSON.stringify(out))
+    })
 })
 
 describe('(b) refusals say what to run instead', () => {
@@ -376,7 +430,7 @@ describe('(b) refusals say what to run instead', () => {
       /--hypothesis/,
     )
     assert.match(refusal(`${PAGE}await page.evaluate(() => 1)`), /textContent\(\)/)
-    assert.match(refusal(`${PAGE}await page.fill('#a', 'b')`), /'fill' is a member of KovoLocator/)
+    assert.match(refusal(`${PAGE}await page.hover('#a')`), /'hover' is a member of KovoLocator/)
   })
 
   it('standard calls pass the preflight', () => {
@@ -385,7 +439,7 @@ describe('(b) refusals say what to run instead', () => {
 page.on('console', m => console.log(m.text(), m.location().url)); page.on('pageerror', e => console.log(e.message))
 page.on('dialog', d => d.accept())
 await page.locator('#f').setInputFiles([{ name: 'a', mimeType: 'text/plain', buffer: Buffer.from('a') }])
-await page.locator('#f').setInputFiles({ name: 'a', mimeType: 'text/plain', content: 'a', encoding: 'utf8' })
+await page.fill('#a', 'b')
 for (const row of await page.locator('li', { hasText: /a/ }).filter({ has: page.getByText('b') }).all()) await row.isHidden()
 const req = await page.waitForRequest('**/x'); console.log(req.postDataJSON()?.id, await page.title())
 await kovo.users.anon.newPage({ viewport: { width: 1, height: 1 }, locale: 'de' })`,
