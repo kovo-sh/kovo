@@ -73,7 +73,8 @@ describe('the code graph over source without a grammar', () => {
       'credentials/dump.html': '<p>token</p>\n',
     })
     assert.equal(counts['surface.code_graph.files'], 1)
-    assert.equal(counts['surface.code_graph.skipped.no_grammar'], 1)
+    assert.equal(counts['surface.code_graph.skipped.no_grammar_template'], 1)
+    assert.equal(counts['surface.code_graph.skipped.no_grammar'], undefined)
     assert.equal(counts['surface.code_graph.skipped.oversize'], 1)
     assert.equal(counts['surface.code_graph.withheld.secret_data_in_credentials_dir'], 1)
   })

@@ -9,7 +9,6 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, describe, test } from 'node:test'
 import { UNRECORDED_TURN0 } from '../src/server/observability/turn0-timeline.ts'
-import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { REPO_TREE_DOC } from '../src/server/discovery/repo-topology.ts'
 import { ROUTE_COVERAGE_FILE } from '../src/server/engine/coding-swarm/root-finish-telemetry.ts'
 import {
@@ -57,7 +56,6 @@ async function seed(
   }
   const surface = createSeamSurface({
     timeline: UNRECORDED_TURN0,
-    runtime: liveHostRuntime,
     repoRoot,
     origins: ['http://127.0.0.1:9'],
     externalReport: null,

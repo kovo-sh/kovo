@@ -15,7 +15,7 @@ import {
   readDeclaredSpecDocument,
   resolveOpenApiServerMounts,
 } from '../src/server/discovery/graph/world-graph-openapi.ts'
-import { declaredBodySlots } from '../src/server/discovery/graph/world-graph-openapi-body.ts'
+import { declaredBodyFieldPaths } from '../src/server/discovery/graph/world-graph-openapi-body.ts'
 import {
   declaredReadWarnings,
   ingestDeclaredSurface,
@@ -54,7 +54,7 @@ describe('declared request bodies', () => {
       ...json(objectOf('title')),
       'multipart/form-data': { schema: objectOf('title', 'file') },
     })
-    assert.deepEqual(declaredBodySlots(bodies), [
+    assert.deepEqual(declaredBodyFieldPaths(bodies), [
       { name: 'title', location: 'json' },
       { name: 'title', location: 'form' },
       { name: 'file', location: 'form' },
@@ -84,7 +84,7 @@ describe('declared request bodies', () => {
 
   test('composition is read at any depth and a cycle terminates', () => {
     const deep = Array.from({ length: 8 }).reduce<unknown>(s => ({ allOf: [s] }), objectOf('deep'))
-    assert.deepEqual(declaredBodySlots(readBody(json(deep)).bodies), [
+    assert.deepEqual(declaredBodyFieldPaths(readBody(json(deep)).bodies), [
       { name: 'deep', location: 'json' },
     ])
     const node = { ...objectOf('name'), allOf: [{ $ref: '#/components/schemas/Node' }] }
@@ -134,7 +134,7 @@ describe('declared request bodies', () => {
       paths: { '/x': { post: { parameters } } },
     }
     const [op] = readDeclaredSpecDocument(doc, single).operations
-    assert.deepEqual(declaredBodySlots(op?.bodies ?? []), [
+    assert.deepEqual(declaredBodyFieldPaths(op?.bodies ?? []), [
       { name: 'id', location: 'json' },
       { name: 'id', location: 'xml' },
     ])
@@ -198,7 +198,7 @@ describe('declared request bodies', () => {
     )
     assert.equal(unresolvedPathRefs, 0)
     assert.deepEqual(
-      operations.map(o => [o.method, declaredBodySlots(o.bodies).map(s => s.name)]),
+      operations.map(o => [o.method, declaredBodyFieldPaths(o.bodies).map(s => s.name)]),
       [
         ['GET', ['fromItem']],
         ['POST', ['fromOperation']],
@@ -348,7 +348,7 @@ describe('Phase-0 declared surface completeness', () => {
         origins: [ORIGIN],
         grant: { canRead: origin => origin === ORIGIN },
         reposDir,
-        staticSnapshot: undefined,
+        mountedRepos: [],
         signal: new AbortController().signal,
       })
       const paths = storage
@@ -377,6 +377,7 @@ describe('Phase-0 declared surface completeness', () => {
       unresolvedRefs: 1,
       incompleteBodies: 1,
       serverMountGaps: ['variable_without_default'],
+      refusedPathKeys: 0,
       unreadSdlDocuments: 1,
     })
     assert.equal(declaredReadWarnings(summary.completeness).length, 4)

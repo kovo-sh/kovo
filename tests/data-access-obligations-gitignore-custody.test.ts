@@ -68,7 +68,10 @@ describe('buildRepoSourceIndex .gitignore custody', () => {
     const budgets = { ...resolveDataAccessObligationScanBudgets(), maxFileBytes: 64 }
     const index = relsOf(repo({ ...SOURCES, '.gitignore': `gen/\n${'#'.repeat(200)}\n` }), budgets)
     assert.deepEqual(index.files.map(f => f.rel).sort(), ['gen/out.ts', 'src/app.ts'])
-    assert.equal(index.oversizeSkipped, 1)
+    assert.deepEqual(
+      index.skipped.map(s => [s.rel, s.reason]),
+      [['.gitignore', 'oversize']],
+    )
     assert.equal(index.bytesRead, SOURCES['src/app.ts'].length + SOURCES['gen/out.ts'].length)
   })
 })
