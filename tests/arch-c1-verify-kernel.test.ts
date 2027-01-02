@@ -8,7 +8,9 @@
  *     broken external imports).
  */
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -16,7 +18,8 @@ import { fileURLToPath } from 'node:url'
 import * as agentPrompts from '../src/server/runtime/agent/agent-prompts.ts'
 import * as agentSession from '../src/server/runtime/agent/agent-session.ts'
 import { scanSourceTreeForContamination } from '../scripts/check-v8-contamination.ts'
-import { loadRepoMoveLedger, resolveCanonicalPath } from '../scripts/lib/path-aliases.ts'
+import { EMPTY_MOVE_LEDGER, loadRepoMoveLedger, resolveCanonicalPath } from '../scripts/lib/path-aliases.ts'
+import { cacheDelta } from './helpers/static-check-cache-delta.ts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -53,4 +56,27 @@ test('C1.2: agent-session.ts maintains strict re-export identity parity with age
 test('C1.5: the source tree has zero v8 contamination', () => {
   const scan = scanSourceTreeForContamination(REPO_ROOT)
   assert.equal(scan.ok, true, `v8 contamination hits: ${JSON.stringify(scan.hits)}`)
+})
+
+test('C1.5: a cached contamination scan still reports the hit, and a changed file is scanned again', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'v8-contamination-cache-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  mkdirSync(join(root, 'src/server'), { recursive: true })
+  const put = (name: string, text: string) =>
+    writeFileSync(join(root, 'src/server', name), `${text}// ${randomUUID()}\n`)
+  put('bad.ts', "const a = 'shipforge'\n")
+  put('clean.ts', 'const b = 1\n')
+  const check = () => cacheDelta(() => scanSourceTreeForContamination(root, { moveLedger: EMPTY_MOVE_LEDGER }))
+
+  const first = await check()
+  assert.deepEqual([first.hits, first.misses], [0, 2])
+  assert.deepEqual(first.result.hits.map(h => `${h.file}:${h.line} ${h.token}`), ['src/server/bad.ts:1 shipforge'])
+  const second = await check()
+  assert.deepEqual([second.hits, second.misses], [2, 0])
+  assert.deepEqual(second.result.hits, first.result.hits)
+
+  put('clean.ts', "const b = 'paygrid'\n")
+  const edited = await check()
+  assert.deepEqual([edited.hits, edited.misses], [1, 1])
+  assert.deepEqual(edited.result.hits.map(h => h.token), ['shipforge', 'paygrid'])
 })

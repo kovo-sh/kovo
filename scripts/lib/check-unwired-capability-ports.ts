@@ -10,10 +10,6 @@
  * A handle's structural `views` lend it their reads, member by member, only while the checker finds the handle's member
  * assignable to the view's: a port the view leaves out, or declares with another type, gains no reader from it.
  * Uses in test files count as neither. A spread names no property, so it counts as neither too.
- *
- * One read settles a port, so files that name a handle are visited first and a file that spells no open port name is
- * skipped. Whether a port has a reader or a writer does not depend on the order; the places a finding lists do, so a
- * tree with findings is visited again in file order.
  */
 import { existsSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
@@ -114,25 +110,6 @@ function isAssigned(access: ts.Expression): boolean {
     parent.left === access &&
     parent.operatorToken.kind === ts.SyntaxKind.EqualsToken
   )
-}
-
-/** `\xXX`, `\uXXXX`, `\u{X..}`, a line continuation, or an escaped character that stands for itself. */
-const ESCAPE_RE =
-  /\\(?:x([0-9A-Fa-f]{2})|u([0-9A-Fa-f]{4})|u\{([0-9A-Fa-f]+)\}|\r\n|([^]))/g
-
-/** `text` with its escapes decoded, so a name spelled `'\x6aournal'` is found as `journal`. */
-const unescaped = (text: string): string =>
-  text.replace(ESCAPE_RE, (_raw, x?: string, u?: string, braced?: string, self?: string) => {
-    const hex = x ?? u ?? braced
-    if (hex === undefined) return self === undefined || /[\n\r\u2028\u2029]/.test(self) ? '' : self
-    const code = Number.parseInt(hex, 16)
-    return code <= 0x10ffff ? String.fromCodePoint(code) : ''
-  })
-
-/** False only when no property access, key or binding in `text` can be one of `names`. */
-function mentionsAny(text: string, names: ReadonlySet<string>): boolean {
-  const spelledIn = (source: string) => [...names].some(name => source.includes(name))
-  return spelledIn(text) || (text.includes('\\') && spelledIn(unescaped(text)))
 }
 
 function staticName(name: ts.PropertyName): string | null {
@@ -272,28 +249,15 @@ export function checkCapabilityPorts(input: {
     }
     ts.forEachChild(node, visit)
   }
-  const sources = input.files.filter(input.isProduction).map(rel => {
+  for (const rel of input.files) {
+    if (!input.isProduction(rel)) continue
     const sf = program.getSourceFile(join(rootDir, rel))
     if (!sf) throw new Error(`capability-port program is missing ${rel}`)
-    return sf
-  })
-  const writeOnlyPorts = (order: readonly ts.SourceFile[]): PortUses[] => {
-    for (const uses of ports) {
-      uses.writers.length = 0
-      uses.readers.length = 0
-      names.add(uses.name)
-    }
-    for (const sf of order) if (mentionsAny(sf.text, names)) visit(sf)
-    return ports.filter(p => p.writers.length > 0 && p.readers.length === 0)
+    visit(sf)
   }
 
   const excepted = new Set(input.exceptions.map(e => e.port))
-  const handleNames = new Set(input.handles.flatMap(h => [h, ...h.views]).map(h => h.typeName))
-  const naming = new Set(sources.filter(sf => mentionsAny(sf.text, handleNames)))
-  let writeOnly = writeOnlyPorts([...naming, ...sources.filter(sf => !naming.has(sf))])
-  const open = new Set(writeOnly.map(p => p.port))
-  if (open.size !== excepted.size || [...open].some(port => !excepted.has(port)))
-    writeOnly = writeOnlyPorts(sources)
+  const writeOnly = ports.filter(p => p.writers.length > 0 && p.readers.length === 0)
   for (const { port, writers } of writeOnly)
     if (!excepted.has(port)) findings.push({ kind: 'write_only', port, writers })
   for (const { port } of input.exceptions) {
