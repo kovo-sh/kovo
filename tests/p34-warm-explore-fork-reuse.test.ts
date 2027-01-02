@@ -33,7 +33,7 @@ function shellClock(t: TestContext) {
   t.mock.timers.enable({ apis: ['setInterval'] })
   return {
     pass: (ms: number) => {
-      for (const end = now + ms; now < end; ) {
+      for (const end = now + ms; now < end;) {
         now += STEP_MS
         t.mock.timers.tick(STEP_MS)
       }
