@@ -66,7 +66,7 @@ type Fn = (...a: unknown[]) => unknown
 
 /**
  * A structural round over the real round ledger primitives. `deleteIntent`: a declared tenancy `delete` claim with a
- * `victimCanary` custody premise (the pre-probe planner's inputs); the structural core carries no transport, so a
+ * `victimCanary` custody premise (the pre-probe planner's inputs); nothing listens where the structural core sends, so a
  * planned arm's send fails and the sandwich counts it (a missing control is judged fail closed by the kernel).
  */
 function roundOf(deleteIntent = false, explore = false) {
@@ -75,9 +75,13 @@ function roundOf(deleteIntent = false, explore = false) {
     runId: 'run-diff-attribution',
     targetOrigin: APP,
     personas: [testProvePersona('owner', 'tenant-a'), testProvePersona('outsider', 'tenant-b')],
+    send: async () => {
+      throw Object.assign(new Error('no target listens'), { code: 'ECONNREFUSED' })
+    },
     onCounter: name => void counters.push(name),
   })
   const state = {
+    signal: new AbortController().signal,
     round: 1,
     explore,
     session: 'r1:7',

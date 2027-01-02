@@ -124,6 +124,18 @@ export function wireFailureOf(err: unknown): WireFailureKind | null {
   return WIRE_FAILURE_KINDS.find(k => k === v) ?? null
 }
 
+const LOST_ON_WIRE = 'lostOnWire'
+
+/** Marks what a dial itself threw (non-enumerable, whatever the error's class). A built-in mistake is a bug of ours. */
+function markLostOnWire(err: unknown): void {
+  if (!(err instanceof Error) || !Object.isExtensible(err)) return
+  if (err instanceof TypeError || err instanceof RangeError || err instanceof ReferenceError) return
+  Object.defineProperty(err, LOST_ON_WIRE, { value: true, enumerable: false, configurable: true })
+}
+
+/** Whether the exchange failed inside its dial: a lost connection, TLS, or an answer cut short or that no parser reads. */
+export const wasLostOnWire = (err: unknown): boolean => err instanceof Error && LOST_ON_WIRE in err
+
 // ---------------------------------------------------------------------------
 // Pre-dial floor
 // ---------------------------------------------------------------------------
@@ -156,8 +168,11 @@ export async function withEgressFloor<T>(
   const bound = bindEgressKillSwitchSignal(ks, floor.signal, tenantId)
   try {
     return await dial(bound.signal)
-  } catch (err) {
-    throw killSwitchAwareEgressError(ks, tenantId, bound.signal, err)
+  } catch (cause) {
+    const err = killSwitchAwareEgressError(ks, tenantId, bound.signal, cause)
+    // What an abort rejects with is its caller's reason, not a loss.
+    if (!bound.signal.aborted) markLostOnWire(err)
+    throw err
   } finally {
     bound.release()
   }
