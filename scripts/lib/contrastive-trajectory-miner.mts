@@ -24,13 +24,11 @@
  * Fail closed: a missing, empty (no verdict rows) or corrupt database yields a typed `MineDiagnostic` and NO report.
  */
 import { existsSync, statSync } from 'node:fs'
-import { basename, dirname, join, resolve } from 'node:path'
+import { basename, join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { redact } from '../../src/server/redact.ts'
+import { DATA_DIR_NAMES, runDirOf, runLabelOf, SQLITE_NAME } from '../bench-trajectory-digest.mts'
 
-const SQLITE_NAME = 'kovo.sqlite'
-const DATA_DIR_NAMES: ReadonlySet<string> = new Set(['data', 'kovo-data'])
-const RUN_STAMP_SUFFIX_RE = /-\d{8}T\d{6}Z$/
 const SAFE_CODE_RE = /[^A-Za-z0-9_.:-]/g
 const CREDENTIAL_RUN_RE = /[A-Za-z0-9+/=~-]*\d[A-Za-z0-9+/=~-]*/g
 const HTTP_METHOD_RE = /^[A-Z]+$/
@@ -177,12 +175,7 @@ function resolveDbPath(input: string): string | null {
   return null
 }
 
-/** Run label of a database: its run directory name (a `data` dir names its parent) minus the run stamp. */
-function appSlugOf(dbPath: string): string {
-  let dir = dirname(dbPath)
-  if (DATA_DIR_NAMES.has(basename(dir))) dir = dirname(dir)
-  return sanitizeCode(basename(dir).replace(RUN_STAMP_SUFFIX_RE, ''))
-}
+const appSlugOf = (dbPath: string): string => sanitizeCode(runLabelOf(runDirOf(dbPath), null))
 
 interface CrossPrincipalTraffic {
   readonly personas: ReadonlySet<string>
