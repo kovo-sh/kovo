@@ -107,6 +107,7 @@ export interface StoreCopy extends ModelKeys {
  * `copy`: the one from right before the database got its form, read through; `older`: the one before that.
  * `reads`: the form of this server's own, to which it changes an older one.
  * `refusal`: the sentence with which a server of this version would refuse to start on the database; null when it opens it.
+ * `logFits`: false when the file has no room to grow by what is in SQLite's log, and then no version starts on it.
  */
 interface StoreDatabase extends ModelKeys {
   readonly kind: 'database'
@@ -115,6 +116,7 @@ interface StoreDatabase extends ModelKeys {
   readonly copy: StoreCopy | null
   readonly older: StoreCopy | null
   readonly refusal: string | null
+  readonly logFits: boolean
 }
 
 export type StoreLook = { readonly kind: 'none' } | StoreDatabase
@@ -314,6 +316,10 @@ function missingToGrow(client: DatabaseSync, path: string, freeBytes: FreeBytes)
   const growth = Math.max(0, size - safeFileSize(path))
   return Math.max(0, growth - freeBytes(dirname(path)))
 }
+
+/** {@link missingToGrow}, when finished work is still in SQLite's log. */
+const missingForLog = (client: DatabaseSync, path: string, freeBytes: FreeBytes): number =>
+  hasLog(client) ? missingToGrow(client, path, freeBytes) : 0
 
 const isFull = (error: unknown): boolean =>
   error instanceof Error &&
@@ -578,7 +584,7 @@ function refusalOf(
 ): Error | null {
   if (form > reads) return new SchemaDowngradeError(form, reads)
   if (form === reads) {
-    const missing = hasLog(client) ? missingToGrow(client, path, freeBytes) : 0
+    const missing = missingForLog(client, path, freeBytes)
     return missing > 0 ? new NoRoomForLogError(missing, null) : null
   }
   const room = roomFor(client, path, form, freeBytes)
@@ -598,7 +604,9 @@ export function lookAtStore(
   try {
     if (!hasContent(client)) return { kind: 'none' }
     const form = pragma(client, 'user_version')
-    const refusal = refusalOf(client, path, form, reads, freeBytes)
+    let free: number | null = null
+    const freeOnce: FreeBytes = disk => (free ??= freeBytes(disk))
+    const refusal = refusalOf(client, path, form, reads, freeOnce)
     return {
       kind: 'database',
       form,
@@ -606,6 +614,7 @@ export function lookAtStore(
       ...olderCopies(client, path),
       ...modelKeysIn(client, directory),
       refusal: refusal?.message ?? null,
+      logFits: missingForLog(client, path, freeOnce) === 0,
     }
   } finally {
     client.close()

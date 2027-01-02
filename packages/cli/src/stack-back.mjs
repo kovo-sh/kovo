@@ -220,18 +220,20 @@ async function orVersionBefore(ctx, flags, error) {
 
 /**
  * {@link versionBefore} after a refusal. Its line comes at once when nothing else is to be done first: `--back` would change nothing and
- * name that same line. Null when an earlier start of this update has changed the database, or no other version opens it.
+ * name that same line. Null when an earlier start of this update has changed the database, or no other version opens it, also for lack of
+ * room.
  * @typedef {{ text: string, fixes: { text: string, command: string }[] }} VersionBefore
  * @param {object} ctx @param {StackConfig} config @param {{ dir?: string }} flags @param {Look | Failed} look @param {boolean} isStopped
  * @returns {Promise<VersionBefore | null>}
  */
 async function findVersionBefore(ctx, config, flags, look, isStopped) {
+  if (look.kind === 'database' && look.logFits === false) return null
   const servers = serversHere(config, look)
   const { kind } = wayBack(config, servers, look)
   const form = look.kind === 'database' ? look.form : servers.own?.form ?? null
   if ((kind !== 'as_it_is' && kind !== 'unknown') || isThisOne(config, servers, form)) return null
   const labs = await labsOfThisOne(ctx, config, servers, form, false)
-  const isFree = labs.kind === 'read' && !labs.due && labs.stay.length === 0
+  const isFree = labs.kind === 'read' && !labs.due
   const back = backCommand(ctx, flags)
   const { text, fixes } = isStopped && isFree && !(await needsFolders(ctx, config, servers, form))
     ? await installBefore(ctx, config, flags, servers, form)
@@ -240,7 +242,8 @@ async function findVersionBefore(ctx, config, flags, look, isStopped) {
   const said = kind === 'as_it_is'
     ? `${can} with nothing lost, because the update did not change Kovo's database. ${text}`
     : `${can}. ${text} ${GO_ON}`
-  return { text: said, fixes }
+  const held = isFree ? labs.stay.map(lab => heldText(ctx, config.home, lab, back)) : []
+  return { text: [said, ...held].join(' '), fixes }
 }
 
 /** @param {{ text: string, command: string }[]} fixes @param {{ json?: boolean }} flags */
@@ -463,8 +466,10 @@ export async function unhealthyError(ctx, config, command, flags, failure, inspe
   if (isStopped && isRefused) {
     const before = await findVersionBefore(ctx, config, flags, look, isStopped)
     writeState(config.home, { refusal: look.refusal, versionBefore: before })
-    const said = `${failure}. ${server} ${look.refusal}${before === null ? '' : ` ${before.text}`}`
-    return new CliError(said, { hint: inspect, remediation: nextSteps(before?.fixes ?? [], flags) })
+    const said = `${failure}. ${server} ${look.refusal}`
+    if (before === null) return new CliError(said, { hint: inspect })
+    // With a hint, the answer of `kovo up --json` would have that in place of the commands.
+    return new CliError(`${said} ${before.text} ${inspect}`, { remediation: nextSteps(before.fixes, flags) })
   }
   const twice = `\`${back}\` twice. The second time`
   if (way.kind === 'copy') {

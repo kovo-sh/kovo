@@ -418,6 +418,9 @@ test('an update whose change meets a full disk names the disk each time, and goe
     )
     assert.deepEqual(commands({ remediation }), [EARLIER, `kovo up --dir ${pc.home} --json`])
   }
+  const up = await started(pc, UP)
+  assert.deepEqual(up.inEnvelope, [EARLIER, `kovo up --dir ${pc.home} --json`])
+  assert.match(up.said, /Inspect `kovo logs --service kovo`/)
   Object.assign(pc.docker, { room: size * 2.1, sick: false, changes: true, onStart: () => {} })
   assert.equal((await pc.json()).status, 'ok')
   assert.deepEqual([pc.saved().formerServers.from, pc.name()], [null, 'before'])
@@ -546,7 +549,7 @@ test('an update that the new server refuses names the line of the version before
 })
 
 test('a refusal names the version before only after an update that left the database alone, and --back when that server may still run', async t => {
-  const [error] = await refusals(t)
+  const [error, , logged] = await refusals(t)
   const refuses = { sick: true, changes: false, says: logOf(error) }
   const plain = {
     said: `Kovo's server did not start. ${error.message}`,
@@ -568,6 +571,21 @@ test('a refusal names the version before only after an update that left the data
   const { said, named } = await started(changed, UPGRADE)
   assert.deepEqual([said, named], [plain.said, []], 'the version before could not open it')
   assert.doesNotMatch(await status(changed), /version before/)
+
+  // Finished work is still in SQLite's log and does not fit into the file: the version before would refuse that too.
+  const full = await updated(t)
+  const path = join(full.docker.data, 'kovo.sqlite')
+  const { size } = statSync(path)
+  const client = openSqliteDatabase(path)
+  t.after(() => client.close())
+  client.exec(`PRAGMA wal_autocheckpoint = 0; CREATE TABLE more AS SELECT zeroblob(${size}) AS x`)
+  const onStart = () => void (full.docker.room = 0)
+  Object.assign(full.docker, { ...refuses, says: logOf(logged), onStart })
+  const answer = await started(full, UPGRADE)
+  assert.deepEqual(
+    [answer.said, answer.named],
+    [`Kovo's server did not start. ${logged.message}`, []],
+  )
 
   const runs = await updated(t)
   Object.assign(runs.docker, { ...refuses, stopFails: true })

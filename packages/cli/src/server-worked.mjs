@@ -28,8 +28,9 @@ import { installSource, serverPin } from './version.mjs'
  *   for the user to read; `since`: what came after it was made, see `store-before-migration.ts`; `unknown`: the copy is damaged
  * @typedef {{ modelKey?: 'there' | 'missing' | 'never' | 'unknown', modelsWithKey?: string[] }} ModelKeys does a server with this database
  *   find the key of its AI model, and the ids of the models whose key it finds
- * @typedef {{ kind: 'database', form: number, reads?: number, copy: Copy | null, older: Copy | null, refusal: string | null }
- *   & ModelKeys} Database as the server's own program sees it; an older image does not say `reads` and {@link ModelKeys}
+ * @typedef {{ kind: 'database', form: number, reads?: number, copy: Copy | null, older: Copy | null, refusal: string | null,
+ *   logFits?: boolean } & ModelKeys} Database as the server's own program sees it; an older image does not say `reads`, `logFits` and
+ *   {@link ModelKeys}
  */
 
 /** @param {string} home */

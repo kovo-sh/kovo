@@ -249,6 +249,17 @@ test('a failed update names the labs that stay held, also when --back has nothin
   )
   assert.doesNotMatch(message, /needs no more/)
   namesHeld(pc, message)
+
+  // The same when the new server refused the update.
+  pc.data.refusal = 'The disk is too full for that update.'
+  const refused = (await pc.up()).envelope
+  assert.match(
+    refused.data.message,
+    /too full for that update\. Until .* nothing lost, .* To install/,
+  )
+  namesHeld(pc, refused.data.message)
+  const named = refused.remediation.map(({ command }) => command)
+  assert.ok(named.length > 0 && !named.some(line => line.includes('--back')), named.join('\n'))
 })
 
 test('a lab that the version before started goes on when this one comes back, and one that Docker started by itself stops', async t => {
