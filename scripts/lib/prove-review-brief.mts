@@ -27,7 +27,7 @@ Read the change \`git diff ${base} ${head}\` and find the realistic inputs, stat
 ## The proof tests
 - Each test asserts the right behaviour, so it fails where the code is wrong. The host runs it again at both commits and believes only that, by the test's name.
 - Put them in \`${proofs}<topic>.test.ts\` (or \`.test.mjs\`) and commit them on this branch, which never lands. Each file stands alone: no helper files of its own, and it writes only to a temporary directory.
-- The test must load at both commits: reach something only one of them has through \`await import()\` inside the test. Bound a wait inside the test and assert on it; a test that its runner stops proves nothing.
+- The test must load at both commits: reach something only one of them has through \`await import()\` inside the test. A file that does not load at one commit proves nothing, however often it runs. A \`regression\` must also pass at BASE, so go in through something both commits have; when there is nothing of that kind, the candidate is \`not proven\`. Bound a wait inside the test and assert on it; a test that its runner stops proves nothing.
 
 ## Limits
 - Change no production code, and commit nothing but these files: one other file and the whole review is refused.

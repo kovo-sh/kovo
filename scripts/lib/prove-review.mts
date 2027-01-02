@@ -39,7 +39,7 @@ function hasProdFile(root: string, base: string, head: string): boolean {
   return changed.some(path => isProdFile(path) || WORKFLOW.test(path))
 }
 
-/** Why a claim is not reported. `never_ran`: no test of that name ran at either commit, so nothing is known of it. */
+/** Why a claim is not reported. `never_ran`: its test has no result at one commit or at both. */
 export type DropReason = 'never_ran' | 'not_shown' | 'no_lost_finding' | 'kernel_old_gap'
 export interface DroppedClaim {
   readonly claim: Claim
@@ -146,11 +146,20 @@ function proofFiles(
   })
 }
 
-type Outcome = 'passed' | 'failed' | 'not run'
-function outcomeOf(run: TreeRun, id: string): Outcome {
+/** `why`: what stands in the way of a result; it may be there in a next run, so it is never "not shown". */
+type Outcome =
+  | { readonly did: 'passed' | 'failed' }
+  | {
+      readonly did: 'not run'
+      readonly why: 'cancelled' | 'skipped' | 'todo' | 'did not load' | 'no such test'
+    }
+function outcomeOf(run: TreeRun, file: string, id: string): Outcome {
+  if (run.broken.includes(file)) return { did: 'not run', why: 'did not load' }
   const all = run.tests.get(id) ?? []
-  if (all.includes('failed')) return 'failed'
-  return all.length > 0 && all.every(o => o === 'passed') ? 'passed' : 'not run'
+  if (all.includes('failed')) return { did: 'failed' }
+  const why = all.find(o => o !== 'passed' && o !== 'failed')
+  if (why) return { did: 'not run', why }
+  return all.length > 0 ? { did: 'passed' } : { did: 'not run', why: 'no such test' }
 }
 
 /** The one test `claim` names, by its whole name or by the end of it. */
@@ -176,9 +185,20 @@ const drop = (reason: DropReason, detail: string): Judged => ({ kind: 'dropped',
 function judge(claim: Claim, root: string, base: TreeRun, head: TreeRun): Judged {
   const test = testOf(claim, [base, head])
   if ('why' in test) return drop('never_ran', test.why)
-  const [before, after] = [outcomeOf(base, test.id), outcomeOf(head, test.id)]
+  const sides = [
+    { at: 'base', ...outcomeOf(base, claim.proofFile, test.id) },
+    { at: 'head', ...outcomeOf(head, claim.proofFile, test.id) },
+  ] as const
+  const [before, after] = [sides[0].did, sides[1].did]
   const did = `${test.id}: ${before} at base, ${after} at head`
-  if (before === 'not run' && after === 'not run') return drop('never_ran', did)
+  const missing = sides.flatMap(s => (s.did === 'not run' ? [`${s.why} at ${s.at}`] : []))
+  if (missing.length > 0) {
+    // The same proof would never load there: only another one helps, and the brief asks for it.
+    const other = sides.some(s => s.did === 'not run' && s.why === 'did not load')
+      ? '; a proof must load at both commits, so this one can never count'
+      : ''
+    return drop('never_ran', `${did} (${missing.join(', ')})${other}`)
+  }
   switch (claim.kind) {
     case 'regression':
       return before === 'passed' && after === 'failed' ? { kind: 'proven' } : drop('not_shown', did)

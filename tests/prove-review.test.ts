@@ -152,6 +152,64 @@ test('a claim whose test never ran is dropped, and alone it is no verdict', asyn
   }
 })
 
+test('a claim with a result at only one commit is no verdict, and the message names the other', async t => {
+  const f = rig(t)
+  f.git('checkout', '-q', 'change')
+  f.commit({ 'src/only-head.mjs': 'export {}\n' })
+  f.git('checkout', '-q', 'main')
+  const empty = "test('an empty text is 0', () =>"
+  const negative = "test('a negative number is read', () =>"
+  assert.ok(PROOF.includes(empty) && PROOF.includes(negative))
+  const atBase = "size('') === 0"
+  const atHead = "size('') !== 0"
+  /** The test that starts with `start`, stopped by its runner where `where` holds. */
+  const cancelled = (start: string, where: string) =>
+    `import { setTimeout as sleep } from 'node:timers/promises'\n${PROOF}`.replace(
+      start,
+      `${start.slice(0, -'() =>'.length)}{ timeout: 100 }, async t =>
+    ${where} ? sleep(30_000, null, { signal: t.signal }) :`,
+    )
+  const skippedAtBase = PROOF.replace(empty, `test('an empty text is 0', { skip: ${atBase} }, () =>`)
+  const gap = (p: string) => [oldGap(p)]
+  const cases: readonly [Given, RegExp][] = [
+    [
+      { proof: `import '../src/only-head.mjs'\n${PROOF}` },
+      /not run at base, failed at head \(did not load at base\).*must load at both commits/,
+    ],
+    [
+      { proof: cancelled(empty, atBase) },
+      /not run at base, failed at head \(cancelled at base\)$/,
+    ],
+    [
+      { proof: cancelled(empty, atHead) },
+      /passed at base, not run at head \(cancelled at head\)$/,
+    ],
+    [{ proof: skippedAtBase }, /not run at base, failed at head \(skipped at base\)$/],
+    [
+      { proof: cancelled(negative, atBase), findings: gap },
+      /not run at base, failed at head \(cancelled at base\)$/,
+    ],
+    [
+      { proof: cancelled(negative, atHead), findings: gap },
+      /failed at base, not run at head \(cancelled at head\)$/,
+    ],
+  ]
+  for (const [given, why] of cases) {
+    const { result } = await f.run(given)
+    assert.equal(result.kind, 'error', `${why}: ${JSON.stringify(result)}`)
+    assert.deepEqual([result.fault, result.dropped], ['no_verdict', 1])
+    assert.match(result.message, why)
+  }
+
+  const beside = await f.run({
+    proof: cancelled(negative, atBase),
+    findings: p => [oldGap(p), regression(p)],
+  })
+  assert.equal(beside.result.kind, 'proven', JSON.stringify(beside.result))
+  assert.deepEqual([beside.result.bugs.length, beside.result.dropped], [1, 1])
+  assert.equal(beside.result.droppedClaims[0]?.reason, 'never_ran')
+})
+
 test('an answer that cannot be read is an error, never an empty list', async t => {
   const f = rig(t)
   const good = (s: string) => answerText(s, [])
