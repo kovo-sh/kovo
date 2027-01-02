@@ -10,6 +10,7 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { assessMissingAuthenticationDifferential } from '../src/server/kernel/causal/anon-create-entitlement.ts'
 import { asJson, repeatsJsonKey } from '../src/server/kernel/support/json-leaves.ts'
+import { withRefusedVisitorEntries } from './helpers/refused-visitor-reads.ts'
 
 /** Mirrors the host projection: a JSON response body decodes to `json` unless a key repeats (no single reading). */
 const hostJson = (body: string): { json?: unknown } => {
@@ -68,7 +69,7 @@ const WIRE = {
 
 function run(probeBody: Record<string, unknown>, guardBody: Record<string, unknown> = {}) {
   return assessMissingAuthenticationDifferential({
-    entries: [
+    entries: withRefusedVisitorEntries([
       step('g', 'setup', 401, '{"error":"no"}', { pathAndQuery: SIBLING, ...guardBody }),
       {
         ...step('gw', 'setup', 200, '{"url":"https://s.example.invalid/u"}', {
@@ -84,7 +85,7 @@ function run(probeBody: Record<string, unknown>, guardBody: Record<string, unkno
         requestHeaders: { authorization: TOKEN },
       }),
       step('p', 'probe', 200, '{"id":"doc_2"}', probeBody),
-    ] as never,
+    ]) as never,
     controlId: 'c',
     probeId: 'p',
     hostMints: [],

@@ -172,7 +172,8 @@ test('a captured template records every step, which add up to its capture, and w
     events.map(({ kind }) => kind),
     ['lab.fork.vm_template_captured'],
   )
-  const { captureMs, stepMs, imageStages } = events[0]?.detail ?? {}
+  const { captureMs, stepMs, imageSource, imageStages } = events[0]?.detail ?? {}
+  assert.deepEqual(imageSource, { kind: 'loaded' })
   const steps = stepMs as Record<string, number>
   assert.deepEqual(Object.keys(steps), CAPTURE_STEPS)
   for (const [step, ms] of Object.entries(steps)) assert.ok(ms >= 0, `${step}: ${ms}`)

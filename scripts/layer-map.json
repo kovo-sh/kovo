@@ -423,7 +423,6 @@
     "src/server/sarif-export.ts": "app",
     "src/server/session-isolation.ts": "boundary",
     "src/server/session-query/**": "verify",
-    "src/server/static-workspace-snapshot.ts": "discovery",
     "src/server/store.ts": "storage",
     "src/server/target-load-policy.ts": "core",
     "src/server/terminal-oracle-registry.ts": "kernel",

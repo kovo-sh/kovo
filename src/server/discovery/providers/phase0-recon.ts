@@ -18,54 +18,35 @@
  * `/repos` `rg` / `ast-grep`), never to a pre-LLM crawler.
  */
 import { assertNever } from '../../../shared/run-status.ts'
-import { UntrustedComputeAbortedError } from '../../core/ports/runtime-discovery.ts'
 import type { MountPrefixEvidence } from '../../core/url/mount-prefix.ts'
 import { resolvePrepassRequestCeiling } from '../../run-safety-budgets.ts'
-import { getOrBuildStaticWorkspaceSnapshot, type StaticWorkspaceSnapshot } from '../../static-workspace-snapshot.ts'
 import { finalizePhase0DiscoverySurface } from './index.ts'
 import { mapOriginsWithConcurrency } from './phase0-concurrency.ts'
 import { resolvePhase0RequestTimeoutMs } from './phase0-timeout.ts'
 import { declaredReadWarnings, ingestDeclaredSurface } from './phase0/declared-surface.ts'
-import { phase0MountedRepos } from './phase0/repo-files.ts'
-import { isSdlSourcePath } from '../route-ir/graphql-sdl.ts'
+import { mountsOf, readPhase0Repository, type Phase0RepositoryRead } from './phase0/repository-read.ts'
 import { probeOriginLiveness, type Phase0ProbeLedger, type Phase0ProbeStopReason } from './phase0/root-probe.ts'
 import { recordSkippedStep, recordUnstartedProbe, traceOriginProbe, traceRepositoryRead } from './phase0/surface-map-trace.ts'
 import type {
   DeclaredSurfaceSummary, Phase0DeadHostRecord, Phase0ReconParams, Phase0ReconResult,
 } from './phase0/types.ts'
 
-// kovo-cap: physical:STATIC_SNAPSHOT_MAX_FILES_CLAMP (equals the snapshot builder's own hard clamp; byte caps bound the cache)
-const STATIC_SNAPSHOT_MAX_FILES = 20_000
-
 function normalizeOrigins(raw: readonly string[]): string[] {
   return [...new Set(raw.filter(o => URL.canParse(o)).map(o => new URL(o).origin))]
 }
 
-/** One StaticWorkspaceSnapshot per run (SDL routes + mounted repos); an unreadable repo mount is reported, not fatal. */
-function resolveStaticSnapshot(params: Phase0ReconParams): StaticWorkspaceSnapshot | undefined {
-  const { staticSnapshot, reposDir, timeline } = params
-  if (staticSnapshot) return traceRepositoryRead(timeline, () => staticSnapshot)
-  if (!reposDir) {
-    recordSkippedStep(timeline, 'mounted_repos_read', 'no_repository')
-    return undefined
-  }
-  try {
-    return traceRepositoryRead(timeline, () => getOrBuildStaticWorkspaceSnapshot(reposDir, undefined, {
-      maxFiles: STATIC_SNAPSHOT_MAX_FILES, signal: params.signal, retainSource: isSdlSourcePath,
-    }))
-  } catch (err) {
-    if (params.signal.aborted || err instanceof UntrustedComputeAbortedError) throw err
-    params.storage.event(params.runId, 'phase0.static_snapshot_failed', 'Phase-0 could not snapshot the mounted repositories.', {
-      error: err instanceof Error ? err.name : typeof err,
-    })
-    return undefined
-  }
+/** The mounted repositories through the ONE memoized surface walk (`null`: the run mounts none). */
+function readRepository({ reposDir, signal, timeline }: Phase0ReconParams): Phase0RepositoryRead | null {
+  if (reposDir) return traceRepositoryRead(timeline, () => readPhase0Repository(reposDir, signal))
+  recordSkippedStep(timeline, 'mounted_repos_read', 'no_repository')
+  return null
 }
 
-/** The route-IR repo root: the mounted repos dir, else the snapshot's own walk root (never its narrower source cache). */
-function repoRootOf(reposDir: string | undefined, snapshot: StaticWorkspaceSnapshot | undefined): { repoRoot?: string } {
-  const root = reposDir ?? snapshot?.reposDir
-  return root ? { repoRoot: root } : {}
+/** The value-free part of a repository read (mounts as a count). */
+function repositoryCounts(read: Phase0RepositoryRead | null) {
+  if (read?.kind !== 'walked') return read
+  const { mountedRepos, ...counts } = read
+  return { ...counts, mountedRepos: mountedRepos.length }
 }
 
 interface Phase0Counts {
@@ -89,7 +70,8 @@ function emitStage(params: Phase0ReconParams, stage: 'static_ast' | 'host_finger
 export async function runPhase0Recon(params: Phase0ReconParams): Promise<Phase0ReconResult> {
   const { storage, runId, signal, timeline } = params
   const origins = normalizeOrigins(params.origins)
-  const staticSnapshot = resolveStaticSnapshot(params)
+  const repository = readRepository(params)
+  const mountedRepos = mountsOf(repository)
   const ledger: Phase0ProbeLedger = {
     requestsUsed: 0,
     ceiling: resolvePrepassRequestCeiling({ runBudgetRequests: params.budgetRequests })?.ceiling ?? Number.POSITIVE_INFINITY,
@@ -98,7 +80,7 @@ export async function runPhase0Recon(params: Phase0ReconParams): Promise<Phase0R
   const declared: DeclaredSurfaceSummary = await timeline.attempt.trace({
     atom: { kind: 'declared_surface_loaded' },
     run: () => ingestDeclaredSurface({
-      storage, runId, scopeRevision: params.scopeRevision, origins, grant: params.grant, reposDir: params.reposDir, staticSnapshot, signal,
+      storage, runId, scopeRevision: params.scopeRevision, origins, grant: params.grant, reposDir: params.reposDir, mountedRepos, signal,
     }),
     succeeded: loaded => ({
       kind: 'declared_surface_loaded',
@@ -164,8 +146,8 @@ export async function runPhase0Recon(params: Phase0ReconParams): Promise<Phase0R
   storage.event(runId, 'phase0.discovery', 'Phase-0 discovery counts.', {
     ...counts(), frameworksDetected: declared.sdlRoutes > 0 ? ['graphql'] : [], declaredSurface: declared,
     skippedDeadHosts, stops,
-    // The snapshot walk outcome (file-budget deferral, enumeration cap, cause-coded unreadable subtrees), never silent.
-    staticWorkspace: staticSnapshot ? staticSnapshot.walkStats : null,
+    // The repository walk outcome (files, dropped entries, withheld paths, cause-coded unreadable folders), never silent.
+    staticWorkspace: repositoryCounts(repository),
   })
   // static rows per TARGET origin (coverage telemetry): a reference attached to a foreign (IdP / API) origin counts for none
   const handoff = (repoSpecRowsByOrigin: Readonly<Record<string, number>>) => ({
@@ -182,9 +164,8 @@ export async function runPhase0Recon(params: Phase0ReconParams): Promise<Phase0R
     run: () => {
       const saved = finalizePhase0DiscoverySurface({
         storage, scopeRevision: params.scopeRevision,
-        mountedRepos: phase0MountedRepos(params.reposDir, staticSnapshot), runId, origins, grant: params.grant, signal,
-        // Every snapshot carries the root it walked, so each configuration feeds the one declared-spec root walk.
-        ...(repoRootOf(params.reposDir, staticSnapshot)),
+        mountedRepos, runId, origins, grant: params.grant, signal,
+        ...(params.reposDir ? { repoRoot: params.reposDir } : {}),
       })
       if (!signal.aborted) storage.updateRunPhase0Completed(runId, Date.now())
       return saved

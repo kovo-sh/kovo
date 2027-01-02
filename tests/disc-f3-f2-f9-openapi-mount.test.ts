@@ -32,7 +32,6 @@ import {
 } from '../src/server/engine/coding-swarm/seam-surface.ts'
 import { observedSurfaceLines } from '../src/server/engine/coding-swarm/shared-plane-surface.ts'
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
-import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { Store } from '../src/server/store.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import { discoveredOps } from './helpers/route-coverage.ts'
@@ -218,7 +217,6 @@ describe('F2: a Phase-0 served spec reaches openapi-routes.jsonl', () => {
     const plane = tmp(t)
     const surface = createSeamSurface({
       timeline: UNRECORDED_TURN0,
-      runtime: liveHostRuntime,
       repoRoot: SOURCE_REPO_DIR,
       origins: ['http://127.0.0.1:9'],
       externalReport: null,

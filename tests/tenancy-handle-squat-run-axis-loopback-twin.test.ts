@@ -4,7 +4,7 @@
  * `priorRunGrants` read, never the retired C53-only round stamp.
  *
  * Both registry worked examples run end to end:
- *   - vulnerable twin (global reads / latest-claim slug mirror): the untouched kernel confirms (`kernel_confirmed`);
+ *   - vulnerable twin (global reads / latest-claim slug mirror): the untouched kernel leaves the policy open (`effect_policy_open`);
  *   - clean twin (tenant-scoped reads): the kernel rejects with the witness's refutation code (0 FP).
  *
  * Real wire seams: loopback HTTP fixture <- real `RequestBroker` (persona vault injection) -> real
@@ -198,10 +198,10 @@ const CLEAN_REJECT = {
 
 describe('tenancy_handle_squat on the run-wide kernel axis (loopback twin)', () => {
   for (const witness of ['sequential_prediction', 'pre_registration'] as const) {
-    it(`${witness}: the vulnerable twin confirms through the untouched kernel`, async t => {
+    it(`${witness}: the untouched kernel leaves the vulnerable twin to the policy review`, async t => {
       const out = await proveOn(t, 'vulnerable', witness)
-      assert.equal(out.confirmed, true, JSON.stringify(out))
-      assert.equal(out.reasonCode, 'kernel_confirmed', JSON.stringify(out))
+      assert.equal(out.confirmed, false, JSON.stringify(out))
+      assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
     })
 
     it(`${witness}: the tenant-scoped clean twin rejects (0 FP)`, async t => {

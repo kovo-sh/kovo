@@ -171,7 +171,6 @@ function runtimeOver(broker: RequestBroker): ScopedBrowserRuntime {
   let loads = 0
   return {
     openLivePage: unexpectedRuntimeLivePage,
-    runSession: () => Promise.reject(new Error('the sweep drives no session')),
     async visitPage(persona, url, opts) {
       const html = await tapped(broker, persona ?? '', 'GET', url, opts)
       if (html === null) throw new Error('document aborted')

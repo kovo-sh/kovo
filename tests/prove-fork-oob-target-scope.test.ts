@@ -84,6 +84,11 @@ async function serveUniverse(t: TestContext, twin: Twin, egress: Egress) {
           notes.set(id, { owner: actor, body: String(json['body']) })
           return [201, { id }]
         }
+        // The host asks whether the sender may read the note itself: only its owner may, in both twins.
+        if (req.method === 'GET' && req.url?.startsWith('/notes/')) {
+          const read = notes.get(req.url.replace('/notes/', ''))
+          return read?.owner === actor ? [200, { body: read.body }] : [404, { error: 'none' }]
+        }
         if (req.url !== '/export') return [200, { ok: true }]
         const note = notes.get(String(json['noteId']))
         if (!note || (twin === 'clean' && note.owner !== actor)) return [404, { error: 'none' }]

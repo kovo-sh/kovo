@@ -8,11 +8,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
-import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
-import {
-  declaredBodyFieldPaths,
-  declaredBodySlots,
-} from '../src/server/discovery/graph/world-graph-openapi-body.ts'
+import { declaredBodyFieldPaths } from '../src/server/discovery/graph/world-graph-openapi-body.ts'
 import { readDeclaredSpecDocument } from '../src/server/discovery/graph/world-graph-openapi.ts'
 import { parseGraphqlSdlOperations } from '../src/server/discovery/route-ir/graphql-sdl.ts'
 import { planeDeclaredGraphqlOf } from '../src/server/engine/coding-swarm/declared-graphql-surface.ts'
@@ -68,11 +64,6 @@ describe('nested OpenAPI body paths', () => {
       ...nested.map(name => ({ name, location: 'json' })),
       ...['meta', ...nested.map(name => `meta.${name}`)].map(name => ({ name, location: 'form' })),
     ])
-    assert.deepEqual(
-      declaredBodySlots(bodies).map(slot => slot.name),
-      ['name', 'profile', 'members', 'meta'],
-      'the top-level reader is unchanged',
-    )
   })
 
   test('a top-level array of objects yields its item paths', () => {
@@ -186,7 +177,6 @@ test('both nested surfaces survive the shared-plane write and read', async t => 
   }
   const surface = createSeamSurface({
     timeline: UNRECORDED_TURN0,
-    runtime: liveHostRuntime,
     repoRoot,
     origins: ['http://127.0.0.1:3000'],
     externalReport: null,

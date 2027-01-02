@@ -5,7 +5,7 @@
  * mirror readback `Rb` sent while the variant write `Wa` was still in flight completes after it (fact-log `Wa < Rb`)
  * yet may have been served before `Wa` landed, so its missing mutation canary proves no one-way mirror: it must fail
  * closed. Loads the R3-05 corpus pin `r305-qa-d3b9c4fcf-squat-straddle-fp`; the strictly ordered and the untimed
- * (legacy) twins keep confirming.
+ * (legacy) twins keep leaving the policy open.
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -131,8 +131,8 @@ function input(orders: Orders | null): PreRegistrationInput {
 }
 type Verdict = ReturnType<typeof evaluateTenancyHandleSquat>
 const verdict = (orders: Orders | null): Verdict => evaluateTenancyHandleSquat(input(orders))
-const confirms = (v: Verdict): void =>
-  assert.equal(v.confirmed, true, `${v.rejectedBy}: ${v.reason}`)
+const staysOpen = (v: Verdict): void =>
+  assert.equal(v.rejectedBy, 'effect_policy_open', `${v.rejectedBy}: ${v.reason}`)
 const ordersViolation = (v: Verdict): void => {
   assert.equal(v.confirmed, false, v.reason)
   assert.equal(v.rejectedBy, 'order_violation', v.reason)
@@ -153,9 +153,9 @@ describe('tenancy_handle_squat pre_registration chain orders by host span (FIX-Q
     )
   })
 
-  it('clean twins: a strictly host-ordered chain and the untimed legacy chain confirm', () => {
-    confirms(verdict(CLEAN))
-    confirms(verdict(null))
+  it('clean twins: a strictly host-ordered chain and the untimed legacy chain stay open', () => {
+    staysOpen(verdict(CLEAN))
+    staysOpen(verdict(null))
   })
 
   it('bh-proof-d3b9c4fcf-6: a mirror readback Rb straddling the variant write Wa rejects', () => {
