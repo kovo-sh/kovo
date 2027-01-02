@@ -40,6 +40,7 @@ import {
   answeredFamiliesOf,
   type PersonaAccessStanding,
   sealsAccess,
+  sealsDisclosure,
 } from './access-settlement.ts'
 import { type ActedBasis, hasActed, isTellingRedirect, rowBasisOf } from './acted-basis.ts'
 import { anonymousCarrierSplitsOf, type AnonymousCarrierSplit } from './anonymous-carrier-split.ts'
@@ -61,8 +62,9 @@ import {
 
 /** The families every operation is asked: it stays open until each is settled. */
 const OPEN_ON_EVERY_OPERATION = ['authz', 'input_execution', 'header_contract'] as const
-/** The families only some operations are asked ({@link askedProofFamiliesOf}). */
-type AnswerFamily = 'cross_site' | 'protocol_state'
+/** The families only some operations are asked ({@link askedProofFamiliesOf}), in the order a row lists them. */
+type AnswerFamily = 'cross_site' | 'protocol_state' | 'disclosure'
+const ANSWER_FAMILIES: readonly AnswerFamily[] = ['cross_site', 'protocol_state', 'disclosure']
 export type AskedProofFamily = (typeof OPEN_ON_EVERY_OPERATION)[number] | AnswerFamily
 
 /**
@@ -190,7 +192,8 @@ function settledClaimsOf(family: ProofFamily, proof: SurfaceProof): readonly Set
  * Whether a verdict settles its claim in `family`: the kernel confirmed it, or its reject code is a refutation in the
  * shared reject lattice. The code decides, never the ledger outcome (most refutations are recorded `open`). A
  * `policy_sealed` round settles access control for its subject ({@link sealsAccess}): the policy review decides the sealed
- * effect, so no further access-control prove as that subject is owed there. An open policy without that seal, a defect of
+ * effect, so no further access-control prove as that subject is owed there. A sealed disclosure claim settles `disclosure`
+ * alone, as a sealed access one settles `authz` alone. An open policy without that seal, a defect of
  * the attempt or its script, an unarmed host and a missing or unregistered code leave the claim owed, and so does a canary
  * absence: the ledger holds no fact that the probe selected the owner's object. An uninvoked browser binding settles only
  * beside the host fact that its page rendered without the nonce.
@@ -201,7 +204,10 @@ export function isSettling(proof: SurfaceProof, family: ProofFamily): boolean {
     case 'confirmed':
       return true
     case 'policy_sealed':
-      return family === 'authz' && sealsAccess(verdict.sealed)
+      return (
+        (family === 'authz' && sealsAccess(verdict.sealed)) ||
+        (family === 'disclosure' && sealsDisclosure(verdict.sealed))
+      )
     case 'host_unarmed':
       return false
     case 'kernel_judged':
@@ -366,8 +372,9 @@ function credentialFamiliesOf(
 
 /**
  * What one answer asks beside the families every operation is asked: what its credential does ({@link credentialFamiliesOf}),
- * and `cross_site` where the app acted on a write that a cookie alone signed in, whatever it answered with: a browser
- * attaches that cookie to another site's request too.
+ * `disclosure` where it served a read (what a write answers is no reason to hold the write open), and `cross_site` where
+ * the app acted on a write that a cookie alone signed in, whatever it answered with: a browser attaches that cookie to
+ * another site's request too.
  */
 function answerFamiliesOf(
   a: SurfaceAnswer,
@@ -378,7 +385,12 @@ function answerFamiliesOf(
     a.requestAuth === 'cookie_only' &&
     isStateChangingMethod(operation.method) &&
     hasActed(a, operation, observedMounts)
-  return [...credentialFamiliesOf(a, operation), ...(isCookieWrite ? ['cross_site' as const] : [])]
+  const isServedRead = isServedAnswer(a) && !isStateChangingMethod(operation.method)
+  return [
+    ...credentialFamiliesOf(a, operation),
+    ...(isCookieWrite ? ['cross_site' as const] : []),
+    ...(isServedRead ? ['disclosure' as const] : []),
+  ]
 }
 
 /**
@@ -401,7 +413,7 @@ export function askedProofFamiliesOf({
     operation === null ? [] : answers.flatMap(a => answerFamiliesOf(a, operation, observedMounts)),
   )
   if (sources.includes('auth_custody')) asked.add('protocol_state')
-  const bySurface = (['cross_site', 'protocol_state'] as const).filter(f => asked.has(f))
+  const bySurface = ANSWER_FAMILIES.filter(f => asked.has(f))
   return [...OPEN_ON_EVERY_OPERATION, ...bySurface]
 }
 
@@ -665,7 +677,9 @@ export const owingOf = (
 
 /** Whether the row owes a family that only some operations are asked ({@link askedProofFamiliesOf}). */
 export const owesAnswerFamily = (r: OpenOperationRow): boolean =>
-  r.outstandingProofFamilies.some(f => f === 'cross_site' || f === 'protocol_state')
+  r.outstandingProofFamilies.some(
+    f => f === 'cross_site' || f === 'protocol_state' || f === 'disclosure',
+  )
 
 /** The acted writes with a family no prove round reached a verdict on. */
 export const untriedWritesOf = (open: readonly OpenOperationRow[]): OpenOperationRow[] =>

@@ -21,8 +21,7 @@ import {
 import { requestBodySlots } from './observed-sign-in-operation.ts'
 import { pathOf } from './provider-control.ts'
 import { pageText } from './sign-in-observation.ts'
-import { NoSessionError } from './sign-in-proof.ts'
-import type { SignInResponderError } from './sign-in-seen.ts'
+import type { StopOf } from './sign-in-cause.ts'
 
 const originOf = (url: string): string => URL.parse(url)?.origin ?? ''
 const nameOf = (pair: string): string => pair.split('=', 1)[0]!.trim()
@@ -49,17 +48,6 @@ function handedOver(returned: CapturedExchange): string[] {
   return [...inAddress, ...inForm].filter(value => bearerCredentialValue(value) !== null)
 }
 
-/** The provider signed the account in, and the app failed at the address it was sent back to. */
-export class FailedReturnError extends NoSessionError {
-  /** Null when the app gave no answer at all: then the message says why. */
-  readonly answer: SignInResponderError | null
-
-  constructor(message: string, answer: SignInResponderError | null) {
-    super('AUTH_FAILED', message)
-    this.answer = answer
-  }
-}
-
 /** Why the app has signed nobody in, for a browser that stands on `page`: the app failed at its return address. Null when it did not. */
 export async function failedReturn(seen: {
   readonly exchanges: readonly CapturedExchange[]
@@ -67,7 +55,7 @@ export async function failedReturn(seen: {
   readonly signIn: PersonaSignIn
   readonly isApp: (origin: string) => boolean
   readonly hidden: HiddenValues
-}): Promise<FailedReturnError | null> {
+}): Promise<StopOf<'failed_return'> | null> {
   const { exchanges, page, signIn, isApp } = seen
   const isDocument = ({ resourceType }: CapturedExchange) => resourceType === 'document'
   const left = exchanges.findLastIndex(
@@ -93,8 +81,9 @@ export async function failedReturn(seen: {
     ? ' That request was a form of the provider, and it came without a `SameSite=None` cookie that the app had set: a browser ' +
       `adds one only at a secure address. If the app needs it there, ${SET_SECURE_ADDRESS}.`
     : ''
-  return new FailedReturnError(
-    `The lab's sign-in provider signed the account in, but the app signed nobody in. ${failed}${cookie}`,
-    answer.responder === 'kovo_proxy' ? null : answer,
-  )
+  return {
+    kind: 'failed_return',
+    message: `The lab's sign-in provider signed the account in, but the app signed nobody in. ${failed}${cookie}`,
+    answer: answer.responder === 'kovo_proxy' ? null : answer,
+  }
 }

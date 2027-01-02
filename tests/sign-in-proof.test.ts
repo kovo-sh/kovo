@@ -14,7 +14,7 @@ import {
   signInByHand,
   type SignInProof,
 } from '../src/server/boundary/auth/sign-in-proof.ts'
-import { FormNotSentError } from '../src/server/boundary/auth/sign-in-submit.ts'
+import { formNotSent } from '../src/server/boundary/auth/sign-in-submit.ts'
 import { hasLabFirebase } from '../src/server/boundary/egress/lab-firebase-service.ts'
 import { signInAt } from './helpers/form-login-driver.ts'
 import { chromiumGap, signedInAs, SESSION_COOKIE } from './helpers/real-sign-in-browser.ts'
@@ -134,9 +134,9 @@ test('each proof of a sign-in says what an app that asks again refused', () => {
   }
   for (const [proof, code, message] of Object.values(said)) {
     assert.equal(refusalCode(proof), code)
-    const error = askedAgain(proof, { ...at, otherwise: 'Use a cookie', atProvider: false })
-    assert.equal(error.code, code)
-    assert.match(error.message, message)
+    const stop = askedAgain(proof, { ...at, otherwise: 'Use a cookie', atProvider: false })
+    assert.deepEqual([stop.kind, stop.ended, stop.code], ['told', 'without_session', code])
+    assert.match(stop.message, message)
     assert.equal(provenSignIn(proof, { ...at, page: 'p', byHand: '' }), proof)
     assert.equal(withCode(proof, false), proof, 'a second factor adds no proof')
   }
@@ -175,7 +175,7 @@ test("in a lab with Kovo's Firebase no session made by hand is advised, wherever
     const byHand = signInByHand(labFirebase)
     const asked = () =>
       provenSignIn({ kind: 'none', because: 'password_not_asked' }, { ...at, byHand })
-    const sent = new FormNotSentError({ kind: 'button_off' }, null, 'the page', byHand)
+    const sent = formNotSent({ kind: 'button_off' }, null, 'the page', byHand)
     const messages = [sent.message]
     assert.throws(asked, ({ message }: Error) => messages.push(message) > 0)
     return messages

@@ -120,10 +120,9 @@ describe('an answer that issued a credential', () => {
     assert.deepEqual(extraAfter('POST /api/login', 200, { json, setCookie: SESSION }), both)
     assert.deepEqual(extraAfter('POST /api/login', 200, { json }), ['protocol_state'])
     const token = { answerHeaders: { 'x-auth-token': 'opaque-1' } }
-    assert.deepEqual(extraAfter('GET /api/session', 200, token), ['protocol_state'])
-    assert.deepEqual(extraAfter('GET /api/session', 200, { setCookie: SESSION }), [
-      'protocol_state',
-    ])
+    const read = ['protocol_state', 'disclosure']
+    assert.deepEqual(extraAfter('GET /api/session', 200, token), read)
+    assert.deepEqual(extraAfter('GET /api/session', 200, { setCookie: SESSION }), read)
   })
 })
 
@@ -141,7 +140,8 @@ describe('clean twin: an answer that issued none', () => {
       ['POST /api/login', 401, { setCookie: SESSION }, 'anon'],
     ]
     for (const [op, status, answer, persona] of cases) {
-      assert.deepEqual(extraAfter(op, status, answer, persona), [], op)
+      const extra = op.startsWith('GET ') && status === 200 ? ['disclosure'] : []
+      assert.deepEqual(extraAfter(op, status, answer, persona), extra, op)
       s.send(op, status, answer, persona)
     }
     assert.deepEqual(s.issuanceCounts(), [0, 0])

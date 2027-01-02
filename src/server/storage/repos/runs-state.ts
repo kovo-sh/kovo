@@ -21,6 +21,7 @@ import {
   Worker,
   workerStatusOf,
 } from '../assignment-machine.ts'
+import { hiddenText, hideSecrets } from '../../core/redact/hidden-text.ts'
 import * as tables from '../schema.ts'
 import { provenanceOriginsFor, type ScopePolicy } from '../../core/scope/policy.ts'
 import {
@@ -209,10 +210,15 @@ export abstract class RunsStateRepository extends RunsLifecycleRepository {
           this.session.deleteRunRowsInTx(runId)
         const files = filesOfRun(this.session.directory, runId, sessionIds, flatArtifactIds)
         this.session.filesToRemove.add(files)
-        this.session.event(null, 'run.deleted', `Deleted run ${runId}.`, {
-          projectId: existing.projectId,
-          runId,
-        })
+        this.session.event(
+          null,
+          'run.deleted',
+          hiddenText`Deleted run ${hideSecrets(runId, [])}.`,
+          {
+            projectId: existing.projectId,
+            runId,
+          },
+        )
         return { projectId: existing.projectId, files, tenantBlobFiles }
       },
       { behavior: 'immediate' },

@@ -466,7 +466,7 @@ export function bindScopedBrowserGrant(options: ScopedBrowserGrantOptions): Scop
         ...(timeoutMs ? { timeoutMs } : {}),
         ...(attestationNonce !== null ? { attestationNonce } : {}),
         ...(opts.quiesceOf ? { quiesceOf: opts.quiesceOf } : {}),
-        ...(opts.universe.kind === 'fork' ? { forkDial: opts.universe.dial } : {}),
+        universe: opts.universe,
         requestGuard: opts.requestGuard,
         ...(options.onExchange ? { onExchange: options.onExchange } : {}),
       },

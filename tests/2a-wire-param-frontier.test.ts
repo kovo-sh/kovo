@@ -106,8 +106,8 @@ after(async () => {
   await new Promise<void>(resolve => server.close(() => resolve()))
 })
 
-/** One oracle per proof family every operation is asked. */
-const ORACLES = ['tenancy_canary', 'xss_stored', 'header_contract'] as const
+/** One oracle per proof family a served read is asked. */
+const ORACLES = ['tenancy_canary', 'xss_stored', 'header_contract', 'sensitive_disclosure'] as const
 
 function run(t: TestContext) {
   const { transport, factLog, st } = realSeamRun(

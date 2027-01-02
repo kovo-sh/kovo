@@ -9,6 +9,7 @@
 import { assertNever } from '../../../shared/run-status.ts'
 import { PersonaAuthError, type PersonaAuthErrorCode } from './persona-auth-types.ts'
 import { pathOf } from './provider-control.ts'
+import type { StopOf } from './sign-in-cause.ts'
 import { refusedMailMessage, type MailedSecret } from './sign-in-mail.ts'
 
 /**
@@ -110,18 +111,20 @@ export function provenSignIn(
 }
 
 /** The account gave its proof, and the app then asked again or left no session: by itself that says nothing of the proof. */
-export class NoSessionError extends PersonaAuthError {}
+export const noSession = (code: PersonaAuthErrorCode, message: string): StopOf<'told'> => ({
+  kind: 'told',
+  ended: 'without_session',
+  code,
+  message,
+})
 
 /** The page changed the account's own record in the lab's Firestore, and nobody knows whether that is still to be made. */
-export class UnansweredChangeError extends PersonaAuthError {
-  constructor() {
-    super(
-      'AUTH_FAILED',
-      "The page changed the account's own record in the lab's Firestore, and the answer to that never came. The change may still be " +
-        'made, so Kovo does not count the account as signed in: test it again. `kovo lab logs kovo-firestore --json` shows what the ' +
-        'lab answered.',
-    )
-  }
+export const UNANSWERED_CHANGE: StopOf<'change_unanswered'> = {
+  kind: 'change_unanswered',
+  message:
+    "The page changed the account's own record in the lab's Firestore, and the answer to that never came. The change may still be " +
+    'made, so Kovo does not count the account as signed in: test it again. `kovo lab logs kovo-firestore --json` shows what the ' +
+    'lab answered.',
 }
 
 /** Whether a sign-in that left no session may be a refusal of the account's password. */
@@ -139,14 +142,14 @@ export function askedAgain(
     readonly otherwise: string
     readonly atProvider: boolean
   },
-): NoSessionError {
+): StopOf<'told'> {
   const { account, loginUrl, otherwise, atProvider } = at
   switch (proof.kind) {
     case 'mailed':
-      return new NoSessionError(refusalCode(proof), refusedMailMessage(account, proof.secret))
+      return noSession(refusalCode(proof), refusedMailMessage(account, proof.secret))
     case 'lab_provider':
     case 'provider_page':
-      return new NoSessionError(
+      return noSession(
         refusalCode(proof),
         atProvider
           ? `The sign-in of ${account} on ${loginUrl} did not complete: the provider's own page still asks to sign in.`
@@ -155,7 +158,7 @@ export function askedAgain(
       )
     case 'password':
     case 'one_time_code':
-      return new NoSessionError(
+      return noSession(
         refusalCode(proof),
         `Browser login on ${loginUrl} did not complete (credentials rejected or an interactive challenge blocked the submit; ` +
           `${otherwise}).`,

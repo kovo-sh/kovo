@@ -19,6 +19,7 @@ import { OUTSIDE_SCAN } from '../../src/server/boundary/egress/lab-firestore-tur
 import { PersonaAuthManager } from '../../src/server/boundary/auth/persona-auth.ts'
 import { CLOSE_AFTER_SIGN_IN } from '../../src/server/boundary/auth/persona-auth-types.ts'
 import { ScopedBrowser } from '../../src/server/boundary/browser/scoped-browser.ts'
+import { CANONICAL_LOGIN } from '../../src/server/broker-session-isolation.ts'
 import { UNGUARDED_REQUESTS } from '../helpers/unguarded-requests.ts'
 import type { PersonaSignIn } from '../../src/server/boundary/custody/lab-sign-in-providers.ts'
 import type { ResolvedPersona } from '../../src/server/boundary/custody/vault.ts'
@@ -192,6 +193,7 @@ test('the scan browser renders the page and records the script as a cut capture'
     const visit = await browser.visitPage(
       {
         runId: null,
+        universe: CANONICAL_LOGIN,
         requestGuard: UNGUARDED_REQUESTS,
         origin,
         pathAndQuery: '/',

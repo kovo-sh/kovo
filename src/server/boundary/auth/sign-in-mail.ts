@@ -6,12 +6,14 @@
  */
 import type { LabMail } from '../../core/ports/lab-mail.ts'
 import { SIGN_IN_STEP_BUDGET } from '../../core/budgets/run-safety-budgets-auth.ts'
+import { err, ok, type Result } from '../../core/fx/result.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import type { VendorSecret } from '../egress/lab-vendor-route.ts'
 import type { SignInEmailCode } from '../custody/lab-sign-in-providers.ts'
 import { comparableAddress } from './account-address.ts'
 import { bearerCredentialValue, isTokenLike } from './credential-values.ts'
 import { PersonaAuthError } from './persona-auth-types.ts'
+import type { StopOf } from './sign-in-cause.ts'
 import { sanitizedOriginPath } from './session-liveness-refusal.ts'
 import type { SignInTimers } from './sign-in-page-activity.ts'
 import { fragmentValues } from './sign-in-write-surface.ts'
@@ -180,13 +182,13 @@ export async function awaitMailedSecret(input: {
   /** What the account is called: its address is hidden wherever Kovo shows a message. */
   readonly account: string
   /** Why the app was never asked for a message, or null. */
-  readonly notRequested: () => PersonaAuthError | null
+  readonly notRequested: () => StopOf<'mail_not_requested'> | null
   readonly sinceId: number
   readonly isLabOrigin: (origin: string) => boolean
   readonly timeoutMs: number
   readonly timers: SignInTimers
   readonly assertLive: () => void
-}): Promise<MailedSecret> {
+}): Promise<Result<MailedSecret, StopOf<'mail_not_requested'>>> {
   const { mail, email, account, timers, timeoutMs } = input
   const { mailPollMs } = SIGN_IN_STEP_BUDGET
   const address = comparableAddress(email)
@@ -197,12 +199,12 @@ export async function awaitMailedSecret(input: {
     let refusal: string | null = null
     for (const message of own) {
       const read = readMail(message, mail, input.isLabOrigin)
-      if (read.kind !== 'refused') return read
+      if (read.kind !== 'refused') return ok(read)
       refusal ??= read.reason
     }
     if (waitedMs >= timeoutMs) {
       const unasked = came.length === 0 ? input.notRequested() : null
-      if (unasked !== null) throw unasked
+      if (unasked !== null) return err(unasked)
       const elsewhere = came.length === 0 ? '' : ` (it did send ${came.length} to another address)`
       throw new PersonaAuthError(
         'AUTH_FAILED',

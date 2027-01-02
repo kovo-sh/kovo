@@ -20,7 +20,10 @@ import {
   parseCanonicalOperationKey,
   type CanonicalOperationKey,
 } from '../../core/url/lead-operation-key.ts'
-import type { ProofFamily } from '../../verify/coding-prove/oracle-spec-row-helpers.ts'
+import {
+  isAccessFamily,
+  type ProofFamily,
+} from '../../verify/coding-prove/oracle-spec-row-helpers.ts'
 import { proofFamiliesOf, routesOfLabel } from '../../verify/coding-prove/prove-oracle-routing.ts'
 import { statusBucketOf } from './kovo-run-render.ts'
 import { settlesOperation, type ProveDisposition } from './prove-rejection-disposition.ts'
@@ -119,19 +122,20 @@ function statusSplitsOf(
  */
 type AnomalyRetirement =
   | { readonly kind: 'any_confirmation' }
-  | { readonly kind: 'confirmation_of'; readonly family: ProofFamily }
+  | { readonly kind: 'access_confirmation' }
   | { readonly kind: 'confirmation_by'; readonly route: string }
   | { readonly kind: 'never' }
 
 /**
- * A difference between personas is an access-control question, so only an access-control confirmation answers it; any
- * confirmation shows an unexplored template was explored; a host canary that crossed principals is never answered. A
- * callback is answered by the callback route's own confirmation alone: another injection there says nothing of it.
+ * A difference between personas is an access-control question, so only an access-control confirmation
+ * ({@link isAccessFamily}) answers it; any confirmation shows an unexplored template was explored; a host canary that
+ * crossed principals is never answered. A callback is answered by the callback route's own confirmation alone: another
+ * injection there says nothing of it.
  */
 const ANOMALY_RETIREMENT = {
-  authentication_split: { kind: 'confirmation_of', family: 'authz' },
-  principal_split: { kind: 'confirmation_of', family: 'authz' },
-  multi_persona_write: { kind: 'confirmation_of', family: 'authz' },
+  authentication_split: { kind: 'access_confirmation' },
+  principal_split: { kind: 'access_confirmation' },
+  multi_persona_write: { kind: 'access_confirmation' },
   unexplored_template: { kind: 'any_confirmation' },
   foreign_canary: { kind: 'never' },
   redirect_canary: { kind: 'never' },
@@ -152,8 +156,8 @@ function retiredBy(kind: WireAnomalyKind, { verdict, families, routes }: Settled
   switch (r.kind) {
     case 'any_confirmation':
       return verdict === 'confirmed'
-    case 'confirmation_of':
-      return verdict === 'confirmed' && families.includes(r.family)
+    case 'access_confirmation':
+      return verdict === 'confirmed' && families.some(isAccessFamily)
     case 'confirmation_by':
       return verdict === 'confirmed' && routes.includes(r.route)
     case 'never':

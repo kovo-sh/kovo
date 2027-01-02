@@ -9,7 +9,7 @@ import assert from 'node:assert/strict'
 import { test, type TestContext } from 'node:test'
 import { ACCOUNT, signInAt } from './helpers/form-login-driver.ts'
 import { chromiumGap, signedInAs, SESSION_COOKIE } from './helpers/real-sign-in-browser.ts'
-import { signInFlowApp } from './helpers/sign-in-flow-app.ts'
+import { routedProvider, signInFlowApp } from './helpers/sign-in-flow-app.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { SignInFailed } from './helpers/sign-in-result.ts'
 
@@ -87,6 +87,33 @@ test('a modal window that opens over the form and stays is named', async t => {
   const { ended, writes } = await signIn(t, `<main>${FORM}</main>${modal('never')}`)
   assertNamed(ended, NEWS, 'pressed')
   assert.deepEqual(writes, [])
+})
+
+test('a window over the form of a page that is not of the app says that, and nothing is pressed or typed there', async t => {
+  if (SKIP !== null) return t.skip(SKIP)
+  const env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
+  t.after(() => env[Symbol.dispose]())
+  const asked: string[] = []
+  const reports = `<script>
+    addEventListener('keydown', event => fetch('/seen?key=' + event.key), true)
+    addEventListener('input', () => fetch('/seen?typed'), true)
+    fetch('/seen?shown')
+  </script>`
+  const other = await routedProvider(t, 'payments', ({ url = '' }) => {
+    asked.push(url)
+    return { body: `<main>${FORM}</main>${reports}${modal('never')}` }
+  })
+  const app = await signInFlowApp(t, {
+    'GET /login': { status: 302, headers: { location: `${other.origin}/form` } },
+  })
+  const ended = await signInAt(app.origin, { vendorRoutes: other.routes })
+  assert.ok(ended instanceof SignInFailed, String(ended))
+  assert.match(
+    ended.message,
+    /^The sign-in page is on idp\.example\.test, .* so Kovo typed none there\.$/,
+  )
+  assert.equal(ended.kind, 'not_completed')
+  assert.deepEqual([asked, app.writes], [['/form', '/seen?shown'], []])
 })
 
 test('a window that makes the page inert and stays is named, though it lies beside the field', async t => {

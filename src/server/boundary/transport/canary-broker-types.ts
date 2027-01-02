@@ -308,23 +308,37 @@ export interface MintedCanary {
 }
 
 /**
- * Listener body served for a token: legacy `kovo-canary-ok`, a per-token secret, simulated IMDS JSON, or a
- * script-declared Stage-1 reply (`declared_reply`: no secret is served, so its receipt attests no digest).
+ * Listener body served for a token: legacy `kovo-canary-ok`, a per-token secret (the default document, or a declared
+ * reply that carries it), simulated IMDS JSON, or a script-declared Stage-1 reply (`declared_reply`: no secret is
+ * served, so its receipt attests no digest).
  */
 export type CanaryResponseBodyMode = 'secret_readback' | 'imds_json' | 'declared_reply' | 'default'
+declare const readbackSecretHandle: unique symbol
 /**
- * The body a live readback token serves: its per-token secret document, or a host-validated declared reply
- * (`kovo.mint('oobCanary', { reply })`: exact bytes, content type and optional content disposition, fixed at mint, never computed per request).
+ * The opaque stand-in for a readback token's own secret inside its declared reply. The broker alone fills it, with the
+ * secret of the token it is serving, so a handle never names another token's secret and never leaves as plaintext.
+ */
+export type ReadbackSecretHandle = string & { readonly [readbackSecretHandle]: true }
+
+/** A declared reply's parts: exact bytes, content type and optional content disposition, fixed at mint. */
+interface DeclaredReplyParts {
+  readonly bodyBytes: Uint8Array
+  readonly contentType: string
+  /** The reply's `content-disposition`, served verbatim; absent: the script declared none. */
+  readonly contentDisposition?: string
+}
+/**
+ * The body a live readback token serves: its default per-token secret document, or a host-validated reply declared with
+ * `kovo.mint('oobCanary', { reply })`. `declared_plain` is served byte for byte and attests no secret;
+ * `declared_with_secret` holds `secretHandle` in its body, which the broker swaps for the token's secret as it serves it.
  */
 export type ReadbackReplyBody =
   | { readonly kind: 'secret' }
-  | {
-      readonly kind: 'declared'
-      readonly bodyBytes: Uint8Array
-      readonly contentType: string
-      /** The reply's `content-disposition`, served verbatim; absent: the script declared none. */
-      readonly contentDisposition?: string
-    }
+  | ({ readonly kind: 'declared_plain' } & DeclaredReplyParts)
+  | ({
+      readonly kind: 'declared_with_secret'
+      readonly secretHandle: ReadbackSecretHandle
+    } & DeclaredReplyParts)
 /**
  * `internal_hit`: the internal sentinel served its readback secret on the dedicated internal listener. `imds_hit`
  * stays the simulated-IMDS receipt until the OOB custody kernel consumes `internal_hit` for both. `redirect_served`:

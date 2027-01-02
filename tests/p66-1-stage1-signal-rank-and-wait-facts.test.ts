@@ -260,7 +260,7 @@ describe('the open_work segment', () => {
     answer('GET /denied', 'mia', 403)
     // The other families' counts stand, whatever access control settles.
     const others =
-      'unproved_input_execution=3 unproved_header_contract=3 ' +
+      'unproved_input_execution=3 unproved_header_contract=3 unproved_disclosure=1 ' +
       'untried_input_execution_writes=2 untried_header_contract_writes=2'
     assert.equal(
       openWork(),
@@ -282,7 +282,8 @@ describe('the open_work segment', () => {
     const ops = ['GET /items', 'POST /items', 'DELETE /items/7']
     declareClosedSchema(ledger, A, ...ops)
     for (const op of ops)
-      for (const oracle of ['xss_stored', 'header_contract']) prove(op, 'mia', oracle)
+      for (const oracle of ['xss_stored', 'header_contract', 'sensitive_disclosure'])
+        prove(op, 'mia', oracle)
     assert.equal(openWork(), null)
     assert.deepEqual(launched, [], 'the host starts no worker')
   })

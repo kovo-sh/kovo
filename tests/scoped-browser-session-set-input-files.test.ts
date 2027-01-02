@@ -20,6 +20,7 @@ import type {
   PlaywrightPage,
 } from '../src/server/boundary/browser/scoped-browser-types.ts'
 import { validateVisitActions } from '../src/server/boundary/browser/scoped-browser-visit-validation.ts'
+import { CANONICAL_LOGIN } from '../src/server/broker-session-isolation.ts'
 import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import { MAX_JSON_PARSE_CHARS } from '../src/server/core/budgets/run-safety-budgets-transport.ts'
@@ -124,7 +125,7 @@ function harness(
       return await lease.browser.visitPage(
         {
           ...{ runId: scopePolicy?.runId ?? null, origin: ORIGIN, pathAndQuery: '/upload' },
-          ...{ requestGuard: UNGUARDED_REQUESTS, actions },
+          ...{ universe: CANONICAL_LOGIN, requestGuard: UNGUARDED_REQUESTS, actions },
         },
         grant,
         lease.signal,

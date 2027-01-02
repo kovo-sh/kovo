@@ -24,6 +24,7 @@ import type {
   RawHttpResponse,
 } from '../src/server/boundary/transport/broker.ts'
 import { RequestAdmissionEngine } from '../src/server/boundary/transport/request-admission.ts'
+import { CANONICAL_LOGIN } from '../src/server/broker-session-isolation.ts'
 import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
 
 const APP = 'https://app.fixture.test'
@@ -157,6 +158,7 @@ async function armedVisitHops(base: Grant) {
     await browser.visitPage(
       {
         runId: null,
+        universe: CANONICAL_LOGIN,
         requestGuard: UNGUARDED_REQUESTS,
         origin: APP,
         pathAndQuery: '/page',

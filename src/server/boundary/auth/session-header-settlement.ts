@@ -4,8 +4,7 @@
  * redact. Whether the cookies are a session is decided here too, on the wire: a harmless cookie never stands in for one.
  */
 import { assertNever } from '../../../shared/run-status.ts'
-import { isErr, ok, type Result } from '../../core/fx/result.ts'
-import { brandAcrossModuleCopies } from '../../core/js/module-copy-brand.ts'
+import { err, isErr, ok, type Result } from '../../core/fx/result.ts'
 import { cookieSlotReaches } from '../../core/http/cookie-scope.ts'
 import type { MintedPersonaSession, PersonaCookieRecord } from '../custody/vault.ts'
 import {
@@ -21,7 +20,7 @@ import {
 } from './issued-session-custody.ts'
 import type { SessionHeaderCandidates } from './issued-session-headers.ts'
 import { allowlistOrigins } from './persona-auth-cookies.ts'
-import { PersonaAuthError } from './persona-auth-types.ts'
+import type { StopOf } from './sign-in-cause.ts'
 import type { Throttled } from './sign-in-failure.ts'
 
 type ProofInput = Parameters<typeof proveIssuedSessionHeaders>[0]
@@ -43,17 +42,6 @@ export interface SettledSessionHeaders {
   readonly cookies: CookieEvidence
   /** A second sign-in has to decide; everything above then holds without any proven header. */
   readonly needsSecondSignIn: boolean
-}
-
-/** A completed sign-in whose headers proved no session, with nothing else that did. */
-export class UnprovenSessionHeadersError extends PersonaAuthError {
-  static {
-    brandAcrossModuleCopies(this, 'UnprovenSessionHeadersError')
-  }
-
-  constructor(message: string) {
-    super('AUTH_FAILED', message)
-  }
 }
 
 const NEXT_STEP: Readonly<Record<UnprovenReason, string>> = {
@@ -90,16 +78,17 @@ export function unprovenHeadersMessage(
  * Refuse a session whose qualified header another persona of the project already holds: the app cannot tell the two
  * apart by it. Nothing may be awaited between this and storing the session, or two sign-ins would miss each other.
  */
-export function assertPersonalCredentials(
+export function checkPersonalCredentials(
   loginUrl: string,
   session: MintedPersonaSession,
   peerCredentials: ReadonlySet<string>,
-): void {
+): Result<void, StopOf<'headers_unproven'>> {
   const own = [...heldHeaders(session).values()].flat()
-  if (own.some(([, value]) => peerCredentials.has(value)))
-    throw new UnprovenSessionHeadersError(
-      unprovenHeadersMessage(loginUrl, ['shared_across_personas']),
-    )
+  if (!own.some(([, value]) => peerCredentials.has(value))) return ok(undefined)
+  return err({
+    kind: 'headers_unproven',
+    message: unprovenHeadersMessage(loginUrl, ['shared_across_personas']),
+  })
 }
 
 /** The `Cookie` header a browser holding `cookies` sends to `url` (RFC 6265 §5.4); null for none. */

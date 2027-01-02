@@ -24,8 +24,9 @@
  *      - `--write-baseline` is **removal-only** by default (monotone ratchet): refuses to add new
  *        entries unless `--allow-add-with-ticket` supplies per-entry `{ owner, ticket, expires }`.
  *      - Base-relative (`KOVO_GATE_BASE_REF`, `scripts/lib/ratchet-base-compare.ts`): the committed baseline may not
- *        add a runtime cycle, nor a `baselinedExports` key without a `ticketedAdditions` entry, relative to the base
- *        ref's baseline, so hand-appending keys in the same diff cannot circumvent the removal-only writer; a new
+ *        add a runtime cycle the base tree does not hold (`scripts/lib/unwired-cycle-baseline.ts`), nor a
+ *        `baselinedExports` key without a `ticketedAdditions` entry, relative to the base ref's baseline, so
+ *        hand-appending keys in the same diff cannot circumvent the removal-only writer; a new
  *        `keepUnwired` row, or a new / widened (later `expires`, swapped `ticket`) `ticketedAdditions` row, needs an
  *        `Allow-unwired-ticket: <ticket>` commit trailer (`scripts/lib/unwired-ticket-gate.mts`).
  *   2c. Move-ledger alias resolution (W0-A, `scripts/path-moves.json` via `scripts/lib/path-aliases.ts`):
@@ -77,7 +78,7 @@ import {
 } from './lib/check-unwired-capability-ports.ts'
 import { enforceBaseRatchet } from './lib/ratchet-base-compare.ts'
 import type { StaticCheckContext } from './lib/static-program-cache.mts'
-import { shrinkOnlyAllowedCycles } from './lib/unwired-cycle-baseline.ts'
+import { cyclesOfBaseTree, shrinkOnlyAllowedCycles } from './lib/unwired-cycle-baseline.ts'
 import { canonicalizeCycle, cycleNodes, findRuntimeImportCycles } from './lib/unwired-import-cycles.ts'
 import {
   aliasSetOf,
@@ -657,7 +658,14 @@ export function main(argv: readonly string[], ctx?: StaticCheckContext): number 
       const ticketGate: NewTicketGate = allowNewTicketedAddition
         ? { kind: 'cli-override' }
         : { kind: 'trailers', allowed: () => allowedUnwiredTickets(rootDir, baseRef, 'HEAD', process.env) }
-      return raisedUnwiredBaseline(base, candidate, ticketGate, ledger, loadLiveShimPooling(rootDir, ledger))
+      const pooling = loadLiveShimPooling(rootDir, ledger)
+      const canon = (c: string) => canonicalizeCycle(c, ledger, pooling)
+      const listed = new Set(base.allowedCycles.map(canon))
+      const added = candidate.allowedCycles.filter(c => !listed.has(canon(c)))
+      // An entry for a cycle the base tree holds raises nothing: the base's scan limit only kept it out of its list.
+      const old = new Set(cyclesOfBaseTree(rootDir, baseRef, added, ledger))
+      const allowedCycles = candidate.allowedCycles.filter(c => !old.has(c))
+      return raisedUnwiredBaseline(base, { ...candidate, allowedCycles }, ticketGate, ledger, pooling)
     },
   })
   for (const m of gate.messages) console.error(`check-unwired: ${m}`)

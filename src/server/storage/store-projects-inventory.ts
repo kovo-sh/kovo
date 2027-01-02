@@ -2,6 +2,7 @@
  * `ProjectsRepository` layer: bulk inventory scope/removal.
  */
 import { and, eq, inArray, type SQL } from 'drizzle-orm'
+import { hiddenText } from '../core/redact/hidden-text.ts'
 import * as tables from './schema.ts'
 import { ProjectsRepositoryAssets } from './store-projects-assets.ts'
 
@@ -75,7 +76,7 @@ export abstract class ProjectsRepositoryInventory extends ProjectsRepositoryAsse
       this.session.event(
         null,
         'inventory.assets_scope_bulk_updated',
-        `${actionVerb} ${updatedIds.length} ${updatedIds.length === 1 ? 'host' : 'hosts'} in project scope.`,
+        hiddenText`${actionVerb} ${updatedIds.length} ${updatedIds.length === 1 ? 'host' : 'hosts'} in project scope.`,
         {
           projectId: project.id,
           updatedCount: updatedIds.length,
@@ -131,7 +132,7 @@ export abstract class ProjectsRepositoryInventory extends ProjectsRepositoryAsse
       this.session.event(
         null,
         'inventory.assets_bulk_deleted',
-        `Removed ${removedIds.length} ${removedIds.length === 1 ? 'host' : 'hosts'} from project inventory.`,
+        hiddenText`Removed ${removedIds.length} ${removedIds.length === 1 ? 'host' : 'hosts'} from project inventory.`,
         {
           projectId: project.id,
           removedCount: removedIds.length,

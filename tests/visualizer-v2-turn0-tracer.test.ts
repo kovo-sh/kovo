@@ -11,6 +11,7 @@ import {
 } from '../src/server/api/routes/run-timeline.ts'
 import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
 import { createProjectPersona } from '../src/server/boundary/custody/vault.ts'
+import { hideSecrets, type HiddenText } from '../src/server/core/redact/hidden-text.ts'
 import { GlobalKillSwitch } from '../src/server/kill-switch.ts'
 import {
   buildRunTimeline,
@@ -113,6 +114,13 @@ function turn0(events: readonly RunTimelineEvent[], executing = false) {
   return { timeline, phase, step }
 }
 
+type Hide = (text: string) => HiddenText
+const plain: Hide = text => hideSecrets(text, [])
+const without =
+  (value: string): Hide =>
+  text =>
+    hideSecrets(text, [{ value, placeholder: '[redacted]' }])
+
 /** An in-memory sink with a hand-moved clock. */
 function memoryAttempts() {
   const events: { kind: string; detail: Record<string, unknown> }[] = []
@@ -127,8 +135,9 @@ function memoryAttempts() {
   const clock = { wallNow: () => now, monotonicNow: () => now }
   return {
     events,
-    open: () => new StepAttempt(sink, 'run-1', 'persona_auth', clock),
-    openSurfaceMap: () => new StepAttempt(sink, 'run-1', 'surface_map', clock),
+    open: (hide: Hide = plain) => new StepAttempt(sink, 'run-1', 'persona_auth', hide, clock),
+    openSurfaceMap: (hide: Hide = plain) =>
+      new StepAttempt(sink, 'run-1', 'surface_map', hide, clock),
     advance: (ms: number) => void (now += ms),
     breakSink: (value: boolean) => void (broken = value),
   }
@@ -154,7 +163,6 @@ const loginCall = <T>(handle: string, run: () => T) => ({
     },
   }),
   failed: () => null,
-  scrub: (text: string) => text,
 })
 
 test('a passing sign-in records every persona and login; steps with no record are not claimed as successful', async t => {
@@ -246,15 +254,14 @@ test('a failed sign-in still rejects, marks its parents, and leaves no planted c
   for (const secret of [PASSWORD, COOKIE, TOKEN]) assert.equal(everything.includes(secret), false)
 })
 
-test('the caller scrubs error text at the source, and text it cannot scrub is withheld', () => {
+test('the attempt hides secrets in error text at the source, and withholds text it cannot hide them in', () => {
   const memory = memoryAttempts()
   const boom = () => {
     throw new Error(`rejected ${PASSWORD}`)
   }
-  const attempt = memory.open()
-  const scrub = (text: string) => text.replaceAll(PASSWORD, '[redacted]')
-  assert.throws(() => attempt.trace({ ...loginCall('user_a', boom), scrub }), /rejected/)
-  assert.throws(() => attempt.trace({ ...loginCall('user_b', boom), scrub: boom }), /rejected/)
+  const hides = memory.open(without(PASSWORD))
+  assert.throws(() => hides.trace(loginCall('user_a', boom)), /rejected/)
+  assert.throws(() => memory.open(boom).trace(loginCall('user_b', boom)), /rejected/)
   assert.equal(JSON.stringify(memory.events).includes(PASSWORD), false)
   const messages = turn0(memory.events)
     .step('persona_auth')
@@ -345,7 +352,7 @@ const detailsOf = (events: readonly RunTimelineEvent[]) =>
     .step('surface_map')
     .steps.map(row => buildTimelineStepPage(events, false, row.stepId)?.detail)
 
-const asIs = { run: () => undefined, failed: () => null, scrub: (text: string) => text }
+const asIs = { run: () => undefined, failed: () => null }
 
 test("surface mapping is Turn-0's second step, and each of its six atomic steps reads back as recorded", () => {
   const memory = memoryAttempts()
@@ -436,7 +443,7 @@ test("surface mapping is Turn-0's second step, and each of its six atomic steps 
 
 test('a surface step that fails or is skipped keeps its reason', () => {
   const memory = memoryAttempts()
-  const attempt = memory.openSurfaceMap()
+  const attempt = memory.openSurfaceMap(without(TOKEN))
   const unreachable = {
     kind: 'origin_probed' as const,
     origin: ORIGIN,
@@ -456,7 +463,6 @@ test('a surface step that fails or is skipped keeps its reason', () => {
       },
       succeeded: () => detail,
       failed: () => detail,
-      scrub: (text: string) => text.replaceAll(TOKEN, '[redacted]'),
     }
     assert.throws(() => attempt.trace(call), /no answer/)
   }

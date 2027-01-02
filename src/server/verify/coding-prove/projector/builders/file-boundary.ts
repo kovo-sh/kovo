@@ -225,7 +225,8 @@ function readTriggerOf(
   const names = rec.path.split('/').slice(-2)
   const namesSentinel = (text: string): boolean => names.every(name => text.includes(name))
   const carriers = [...state.mints.values()].flatMap(({ reply, plaintext }) =>
-    reply?.kind === 'declared' &&
+    reply !== undefined &&
+    reply.kind !== 'secret' &&
     namesSentinel(
       `${reply.contentDisposition ?? ''}\n${Buffer.from(reply.bodyBytes).toString('latin1')}`,
     )

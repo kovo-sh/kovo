@@ -192,7 +192,12 @@ interface KovoWsOutcome {
   readonly exchangeId: string
 }
 
-type KovoWs = (user: KovoUser | KovoPersonaId | KovoUserSlot, req: KovoWsRequest) => Promise<KovoWsOutcome>
+type KovoWs = (
+  user: KovoUser | KovoPersonaId | KovoUserSlot,
+  req: KovoWsRequest,
+  /** Called with each received message, in order; what it returns is sent next (\`undefined\`: nothing). */
+  onMessage?: (message: { readonly data: string; readonly opcode: 'text' | 'binary' }) => KovoWsMessage,
+) => Promise<KovoWsOutcome>
 
 /** Explore: persistent across explore rounds; --prove: a round-local view of the frozen explore snapshot. */
 interface KovoState {

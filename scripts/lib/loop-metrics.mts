@@ -21,6 +21,7 @@ import {
   accessSubjectOf,
   answeredFamiliesOf,
   sealsAccess,
+  sealsDisclosure,
   servedIdsAddressedBy,
 } from '../../src/server/engine/coding-swarm/access-settlement.ts'
 import { hasActed } from '../../src/server/engine/coding-swarm/acted-basis.ts'
@@ -201,7 +202,8 @@ const isHopProved = (o: SurfaceOperationRecord | undefined): boolean =>
     p =>
       p.phase !== 'prior_run' &&
       (p.verdict.kind === 'confirmed' ||
-        (p.verdict.kind === 'policy_sealed' && sealsAccess(p.verdict.sealed))),
+        (p.verdict.kind === 'policy_sealed' &&
+          (sealsAccess(p.verdict.sealed) || sealsDisclosure(p.verdict.sealed)))),
   ) === true
 
 export function loopMetricsOf({

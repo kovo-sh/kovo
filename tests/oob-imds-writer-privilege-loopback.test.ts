@@ -4,7 +4,8 @@
  *
  * One blind URL tester on 127.0.0.1 fetches whatever URL it is given and never echoes the body. Only WHO wrote the
  * metadata URL changes between rounds:
- *   1. an attested admin / owner is using an admin-only URL tester as designed: `oob_internal_writer_privileged`;
+ *   1. an attested admin / owner is using an admin-only URL tester as designed: `oob_internal_writer_privileged`. The
+ *      tester refuses everyone else, so the host's replay as a lower persona changes nothing;
  *   2. a writer with a role label but no attested privilege: `oob_internal_writer_unattested`;
  *   3. an attested viewer / member crossed the boundary: confirms `internal_imds_boundary`;
  *   4. an anonymous writer whose wire custody the broker sealed as credential-free: confirms, never `unattested`.
@@ -44,11 +45,13 @@ const directScript = (writer: Writer): string => `
   await kovo.probe(() => send(kovo.mint('oobCanary', { carrier: 'imds' })))
 `
 
-/** `app-a`: a blind URL tester (`fetches`) or its clean twin, which accepts the URL and never fetches it. */
-async function urlTester(t: TestContext, fetches: boolean): Promise<string> {
+/** `app-a`: a blind URL tester (`fetches`) or its clean twin, which accepts the URL and never fetches it; `only` may use it. */
+async function urlTester(t: TestContext, fetches: boolean, only: Writer | null): Promise<string> {
   const { origin } = await listenDisposable(t, async (req, res) => {
     let raw = ''
     for await (const chunk of req) raw += String(chunk)
+    if (only !== null && req.headers.authorization !== `Bearer ${only}-session-token`)
+      return void res.writeHead(403, { 'content-type': 'application/json' }).end('{"denied":true}')
     const url = String((JSON.parse(raw || '{}') as { url?: unknown }).url ?? '')
     if (fetches && /^https?:\/\//.test(url)) {
       // The kernel window opens strictly after the probe's send millisecond.
@@ -73,8 +76,8 @@ after(async () => {
   broker.closeOob()
 })
 
-async function prove(t: TestContext, writer: Writer, fetches = true) {
-  const target = await urlTester(t, fetches)
+async function prove(t: TestContext, writer: Writer, fetches = true, only: Writer | null = null) {
+  const target = await urlTester(t, fetches, only)
   const rt = await createSeamScanRuntime({ target, personas: PERSONAS, canaryBroker: broker })
   try {
     const script = directScript(writer)
@@ -93,7 +96,7 @@ describe('IMDS carrier-writer gate over the production host (loopback)', () => {
   ] as const
   for (const [writer, reason, who] of rejects)
     it(`FP: ${who} writing the metadata URL rejects ${reason}`, async t => {
-      const { out, imdsConfirmed } = await prove(t, writer)
+      const { out, imdsConfirmed } = await prove(t, writer, true, writer)
       assert.equal(out.confirmed, false)
       assert.equal(out.reasonCode, reason, out.hint ?? '')
       assert.equal(imdsConfirmed, 0)

@@ -73,6 +73,8 @@ interface BrokerWsHop {
   readonly offeredSubprotocols: readonly string[]
   /** Every client message the conversation plans to send. */
   readonly planned: readonly WsClientMessage[]
+  /** A host hook may send further messages no plan names, so the conversation is never read-only. */
+  readonly interactive: boolean
   readonly now: number
 }
 
@@ -103,7 +105,8 @@ export async function admitBrokerWsHop(
   // Nothing is negotiated yet: the plan is read by its own offer, each frame again by the answer.
   const negotiatedSubprotocol = assuredSubprotocolOf(hop.offeredSubprotocols)
   const socket = { upgradeUrl: url, negotiatedSubprotocol }
-  const readOnly = hop.planned.every(m => isProvenReadOnlyClientMessage({ ...m, ...socket }))
+  const readOnly =
+    !hop.interactive && hop.planned.every(m => isProvenReadOnlyClientMessage({ ...m, ...socket }))
   const method = readOnly ? 'GET' : 'WS'
   const denied = custody.preWireDenial(
     {

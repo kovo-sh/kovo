@@ -30,6 +30,7 @@ import type { Grant } from '../../src/server/boundary/transport/broker.ts'
 import { listenDisposable, type DisposableListener } from '../helpers/disposable.ts'
 import { withEnv } from '../helpers/with-env.ts'
 import { assertLayoutGates } from './_gates.ts'
+import { CANONICAL_LOGIN } from '../../src/server/broker-session-isolation.ts'
 import { UNGUARDED_REQUESTS } from '../helpers/unguarded-requests.ts'
 import { SealedRunBroker } from '../helpers/sealed-run-broker.ts'
 
@@ -165,6 +166,7 @@ async function visit(
   return browser.visitPage(
     {
       runId: null,
+      universe: CANONICAL_LOGIN,
       requestGuard: UNGUARDED_REQUESTS,
       origin: target,
       pathAndQuery: path,
@@ -256,6 +258,7 @@ describe('document-referenced passive subresources', () => {
         const unarmed = await browser.visitPage(
           {
             runId: null,
+            universe: CANONICAL_LOGIN,
             requestGuard: UNGUARDED_REQUESTS,
             origin: target,
             pathAndQuery: '/unarmed',

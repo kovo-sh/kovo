@@ -123,6 +123,26 @@ const step = <T>(
 const turn = () => new Promise(done => setImmediate(done))
 
 describe('the phases of a scripted sign-in', () => {
+  test('a step waits for the answers still due, unless it gave up', async () => {
+    for (const givesUp of [false, true]) {
+      const gate = open()
+      let isOver = false
+      const asked = await request('/ingest')
+      const ended: Promise<string> = gate
+        .withSubmit(SECRET, 60_000, async ({ giveUp }) => {
+          assert.equal(await admits(gate, asked), true)
+          if (givesUp) giveUp()
+          return 'the stop'
+        })
+        .finally(() => (isOver = true))
+      for (let turns = 0; turns < 5; turns++) await turn()
+      assert.equal(isOver, givesUp)
+      if (!givesUp) await reply(gate, asked)
+      assert.equal(await ended, 'the stop')
+      assert.equal(await admits(gate, await request('/ingest')), false, 'the step is over')
+    }
+  })
+
   test('reads always pass; a write needs a step, and the proxy knows only that', async () => {
     const gate = open(true)
     const idle = async () => {

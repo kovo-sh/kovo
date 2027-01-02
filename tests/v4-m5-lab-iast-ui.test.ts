@@ -6,6 +6,7 @@ import { test } from 'node:test'
 import { ScopedBrowser } from '../src/server/boundary/browser/scoped-browser.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
+import { CANONICAL_LOGIN } from '../src/server/broker-session-isolation.ts'
 import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
 import { withEnv } from './helpers/with-env.ts'
 
@@ -69,7 +70,7 @@ test('B3 interactive ScopedBrowser: 100% broker-proxied, unapproved origin block
     t.after(() => browser.close()) // the warm pooled Chromium lives until close()
     const canary = 'kovoSinkMarker9876'
     const visit = await browser.visitPage({
-      runId: null, requestGuard: UNGUARDED_REQUESTS,
+      runId: null, universe: CANONICAL_LOGIN, requestGuard: UNGUARDED_REQUESTS,
       origin: iaOrigin,
       pathAndQuery: '/',
       enableSinkHook: true,

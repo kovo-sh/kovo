@@ -559,7 +559,8 @@ function admitCallerHeaders(
       )
     }
     // What a message does is the app's to decide, so a read-only run sends the live target none; a lab fork is its own copy.
-    if (planned?.universe.kind === 'canonical' && planned.texts.length > 0 && capabilityTier < 2) {
+    const sends = planned !== undefined && (planned.interactive || planned.texts.length > 0)
+    if (sends && planned.universe.kind === 'canonical' && capabilityTier < 2) {
       return build(
         'deny',
         'tier_insufficient',

@@ -21,7 +21,7 @@ import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 
 /** Every registry route that answers another question than access control, in menu order. */
 const FAMILIES = describeOracles()
-  .filter(r => r.proofFamily !== 'authz')
+  .filter(r => r.proofFamily !== 'authz' && r.proofFamily !== 'disclosure')
   .map(r => r.canonical)
 
 /** What the prompt has always offered beside access control: a registry edit may add to these, never drop one. */

@@ -3,7 +3,7 @@
  * {@link TRIP_LINE_PREFIX} and carries the attempt's run tag and trip nonce, so text echoed by a target or a sandbox
  * cannot forge an abort. The nonce belongs to the host coordinator: never put it in a target or sandbox environment.
  */
-import type { RunId } from '../../../shared/brands.ts'
+import type { RunFolder } from '../../../shared/brands.ts'
 import type { ContractViolation } from './contract.ts'
 import { renderFacts } from './redact.ts'
 
@@ -30,7 +30,11 @@ export type TripAuth =
   | { readonly kind: 'unsupervised' }
 
 /** Header fields first, then the facts as `fact.<key>=<value>`, so a fact can never pose as a header field. */
-export function formatTripLine(runId: RunId, auth: TripAuth, violation: ContractViolation): string {
+export function formatTripLine(
+  runId: RunFolder,
+  auth: TripAuth,
+  violation: ContractViolation,
+): string {
   const [tag, nonce] =
     auth.kind === 'supervised' ? [auth.runTag, auth.tripNonce] : (['-', '-'] as const)
   const header = `tag=${tag} nonce=${nonce} run=${runId} sev=${violation.severity} id=${violation.id}`

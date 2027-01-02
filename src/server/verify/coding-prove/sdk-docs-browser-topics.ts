@@ -213,6 +213,19 @@ export const websockets = (): readonly string[] =>
       'await kovo.probe(listen(outsider))',
     ),
     '',
+    'When a message depends on what the server sent after the upgrade (a challenge, a join token), pass a handler: it gets',
+    'each received message, and what it returns is sent next (`undefined` sends nothing):',
+    '',
+    ...fence(
+      "const join = (user: KovoUser) => () => kovo.ws(user, { url: '/ws', messages: [{ type: 'hello' }] }, ({ data }) => {",
+      '  const m = JSON.parse(data)',
+      "  return m.type === 'challenge' ? { type: 'join', token: m.token, topic } : undefined",
+      '})',
+    ),
+    '',
+    'The host cannot replay such a conversation signed out: where the proof needs an anonymous control, send it yourself',
+    '(`await kovo.control(join(anon))`).',
+    '',
     '`{ binaryBase64 }` sends one binary frame; `untilFirstNext` stops a subscription after its first `next`.',
   )
 

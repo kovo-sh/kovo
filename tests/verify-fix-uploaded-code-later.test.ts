@@ -7,7 +7,9 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { keepFile, scanOf, storedUpload } from './helpers/verify-fix-scan.ts'
 
-const IS_DONE = `{ windowMs: 300, until: r => r.headers.get('x-state') === 'done' }`
+/** Waits until the file ran, at most `windowMs`: short where the wait has to run out, long where it must not. */
+const untilDone = (windowMs: number) =>
+  `async () => (await kovo.settle(show, { windowMs: ${windowMs}, until: r => r.headers.get('x-state') === 'done' })).reads.at(-1).value`
 
 /** Reads the page until the file ran, up to twice, and does `wait` between two reads. */
 const loop = (wait: string) => `async () => {
@@ -20,10 +22,7 @@ const loop = (wait: string) => `async () => {
 const SLEEP = 'await new Promise(resolve => setTimeout(resolve, 20))'
 
 const SLOW_WORKER = {
-  'the script waited for the run, and the wait ran out': [
-    `async () => (await kovo.settle(show, ${IS_DONE})).reads.at(-1).value`,
-    201,
-  ],
+  'the script waited for the run, and the wait ran out': [untilDone(300), 201],
   'the script waited with its own timer between two reads': [loop(SLEEP), 201],
   'the script waited with its own timer and read once': [
     `async () => { ${SLEEP}; return show() }`,
@@ -47,10 +46,7 @@ for (const [name, [render, storeStatus]] of Object.entries(SLOW_WORKER))
 /** A repaired app, and scripts that did not wait by themselves. The second one's wait ended because the page was done. */
 const REPAIRED = {
   'the script read each page once': [storedUpload(), 0],
-  'the host waited until the page was done': [
-    storedUpload(`async () => (await kovo.settle(show, ${IS_DONE})).reads.at(-1).value`),
-    1,
-  ],
+  'the host waited until the page was done': [storedUpload(untilDone(3_000)), 1],
   'the script read the page before and after the code': [
     {
       ...storedUpload(),

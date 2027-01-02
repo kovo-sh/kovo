@@ -254,7 +254,7 @@ describe('C47-MWPI W1-S4: fused Universal Root Agent cutover', () => {
           'confirmed=0 (authz=0 non_authz=0) persona_exchanges=alice:1,bob:0 anchored_dirs=0/1 ' +
           'route_ledger=0d/1s unsent_operations=0 live_routes=1 ' +
           'verbs_sent(GET=1 POST=0 PUT=0 PATCH=0 DELETE=0) declared_spec_ops=0 ' +
-          'open_work(unproved_2xx_reads=1 unproved_input_execution=1 unproved_header_contract=1) route_coverage=',
+          'open_work(unproved_2xx_reads=1 unproved_input_execution=1 unproved_header_contract=1 unproved_disclosure=1) route_coverage=',
       ),
     )
     assert.equal(counters.get('coding_swarm.peak_concurrency'), 1)
@@ -363,7 +363,7 @@ describe('C47-MWPI W1-S4: fused Universal Root Agent cutover', () => {
     await run({ ...rt, surfaceLedger }, { concurrencyTopology: { explicitOverride: 1 } })
     const rootTurns = seen.filter(s => s.id === ROOT)
     const openWork = (n: number) =>
-      `open_work(unsent_source_reads=${n} unproved_2xx_reads=1 unproved_input_execution=1 unproved_header_contract=1)`
+      `open_work(unsent_source_reads=${n} unproved_2xx_reads=1 unproved_input_execution=1 unproved_header_contract=1 unproved_disclosure=1)`
     const footer = (n: number) =>
       ` confirmed=0 (authz=0 non_authz=0) persona_exchanges=alice:1,bob:0 anchored_dirs=0/1 ` +
       `route_ledger=${n}d/1s unsent_operations=${n} live_routes=1 ` +
@@ -380,7 +380,7 @@ describe('C47-MWPI W1-S4: fused Universal Root Agent cutover', () => {
     assert.ok(first!.endsWith('/route-coverage.json'))
     assert.deepEqual(facts, [
       NO_PROVES_LINE,
-      '[host facts] unproved_served_claims=1 [GET /api/items/:id (authz,input_execution,header_contract) ' +
+      '[host facts] unproved_served_claims=1 [GET /api/items/:id (authz,input_execution,header_contract,disclosure) ' +
         'coverage=single_persona_2xx served=alice untested=anonymous,bob proves=0]',
       '[host facts] unvisited_source_dirs=1 [src/]',
       `${UNSENT}3 [GET /api/a; GET /api/b; GET /api/c]`,

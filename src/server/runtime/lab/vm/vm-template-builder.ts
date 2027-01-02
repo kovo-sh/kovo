@@ -138,7 +138,8 @@ async function capture(
   try {
     const vm = claimVm(machineScope, ports, 'base')
     const { overlayDir, socketDir: socketBaseDir } = vm
-    const relays = await ports.openRelays({ vmId: templateId, socketBaseDir, overlayDir })
+    const asked = { vm: { kind: 'template', templateId }, socketBaseDir, overlayDir } as const
+    const relays = await ports.openRelays(asked)
     machineScope.defer(() => relays.close())
     const prepare = spentMs + clock.lap()
     const boot = () =>

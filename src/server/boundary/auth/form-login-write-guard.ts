@@ -85,6 +85,7 @@ import {
   followsMailedLink,
   signsWithTyped,
   type HostStep,
+  type SignInStepHandle,
   type SignInStepIntent,
 } from './sign-in-step.ts'
 import {
@@ -137,16 +138,6 @@ const FROM_IDP = 'its headers carried a value an identity provider had given'
 type AuthCausalEpoch = 'anonymous' | 'idp_active' | 'secret_committed'
 const EPOCHS: readonly AuthCausalEpoch[] = ['anonymous', 'idp_active', 'secret_committed']
 
-/** What a step tells the host that drives it, and what the host tells the step. */
-export interface SignInStepHandle {
-  /** Aborted once the step admits no more writes. */
-  readonly over: AbortSignal
-  /** Aborted once a write was refused after an identity provider answered the secret: the page may wait for it for good. */
-  readonly stopped: AbortSignal
-  /** Called right before the host presses the control that submits the step. */
-  press(): void
-}
-
 /** The writes of ONE scripted sign-in: its driver says what it does, the CDP gate and the proxy ask. */
 export class SignInCustodyGate {
   readonly #policy: { readonly allowLocalLab: boolean }
@@ -182,7 +173,7 @@ export class SignInCustodyGate {
 
   /**
    * Run `action`, one sign-in step of the host, and then wait up to `drainMs` for the answers still due, so that none of
-   * them reaches the next step's page. An answer later than that belongs to no step.
+   * them reaches the next step's page. An answer later than that belongs to no step. A step that threw or gave up waits for none.
    */
   async withSubmit<T>(
     intent: SignInStepIntent,
@@ -203,8 +194,11 @@ export class SignInCustodyGate {
       if (step.press === 'awaited') step.press = 'pressed'
     }
     try {
-      const result = await action({ over: step.over.signal, stopped: step.stopped.signal, press })
-      await this.#drain(step, drainMs)
+      let gaveUp = false
+      const giveUp = (): void => void (gaveUp = true)
+      const { over, stopped } = step
+      const result = await action({ over: over.signal, stopped: stopped.signal, press, giveUp })
+      if (!gaveUp) await this.#drain(step, drainMs)
       return result
     } finally {
       this.#end(step, step.wrote ? null : STEP_OVER)

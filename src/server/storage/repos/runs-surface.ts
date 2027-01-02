@@ -2,6 +2,7 @@
  * Runs repository, layer 5 of the class chain behind `RunsRepository` (`./runs.ts`): the role of each origin in the
  * approved attack surface.
  */
+import { hiddenText, hideSecrets } from '../../core/redact/hidden-text.ts'
 import { assetOriginForProject, supportOriginForProject } from '../../../domain.ts'
 import { normalizeScopeOrigin, originRoles, type OriginRole } from '../../core/scope/policy.ts'
 import type { Run } from '../store-session.ts'
@@ -58,7 +59,7 @@ export abstract class RunsSurfaceRepository extends RunsStepsAuditRepository {
         this.session.event(
           currentRun.id,
           'scope.origin_role',
-          `Origin ${normalized} assigned the ${role} role.`,
+          hiddenText`Origin ${hideSecrets(normalized, [])} assigned the ${role} role.`,
           {
             origin: normalized,
             role,

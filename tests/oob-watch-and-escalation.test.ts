@@ -5,6 +5,8 @@
  *     served an internal hit or a 3xx hop, and the drain never waits past its registered window.
  *   - Through the real broker, prove host and kernel, that wait turns a blind internal hit on attested disjoint bases
  *     into `internal_service_boundary`; the same target that never fetches stays rejected.
+ *   - A round with no inert control asks for no grace: the brokered control and probe re-run keep the drain window, so an
+ *     echoed internal body still confirms by readback.
  *   - On a co-hosted private base the host never sends an `internal` rung: no round's drain window could credit it.
  *   - The inert control is brokered only after the kernel said `oob_control_missing`.
  */
@@ -67,6 +69,7 @@ function settled(a: {
   readonly latencyMs?: number
   readonly watchedMs: number
   readonly protocol?: string
+  readonly control?: 'sent' | 'missing'
 }) {
   const t0 = a.t0 ?? 1_000_000
   const hitMs = t0 + (a.latencyMs ?? 10)
@@ -79,6 +82,15 @@ function settled(a: {
         { protocol, hmacVerified: true, receivedAtMs: hitMs },
       ],
     },
+    inertControl:
+      a.control === 'missing'
+        ? null
+        : {
+            startedAtMs: t0 - 20,
+            endedAtMs: t0 - 10,
+            observedUntilMs: t0 + a.watchedMs,
+            oobHits: [],
+          },
     ...(a.receiptKinds.length > 0
       ? { boundary: { imdsReceipts: a.receiptKinds.map(receiptKind => ({ receiptKind })) } }
       : {}),
@@ -114,6 +126,14 @@ describe('pendingControlWatchMs: the grace an internal or redirect receipt needs
       assert.equal(pendingControlWatchMs(settled({ receiptKinds, watchedMs: 1_000 })), null)
     const tcp = settled({ receiptKinds: ['internal_hit'], watchedMs: 1_000, protocol: 'tcp' })
     assert.equal(pendingControlWatchMs(tcp), null)
+  })
+
+  it('asks for no grace without an inert control, only for the latency coverage', () => {
+    for (const kind of ['internal_hit', 'redirect_served']) {
+      const round = { receiptKinds: [kind], latencyMs: 400, control: 'missing' } as const
+      assert.equal(pendingControlWatchMs(settled({ ...round, watchedMs: 500 })), 300)
+      assert.equal(pendingControlWatchMs(settled({ ...round, watchedMs: 1_000 })), null)
+    }
   })
 
   it('asks for the latency coverage first, so a grace past the window never costs it', () => {
@@ -238,13 +258,19 @@ const pairedScript = (liveMint: string): string => `
 const fetchText = async (url: string): Promise<string> =>
   (await fetch(url, { signal: AbortSignal.timeout(2_000) })).text()
 
-async function proveBlindInternal(t: TestContext, runId: string, fetches: boolean) {
+/** A broker whose public external base and private internal base the host attests disjoint. */
+async function disjointBroker(t: TestContext, now: () => number): Promise<CanaryBroker> {
   const listener = {
     ...{ host: '127.0.0.1', port: 0, publicBaseUrl: 'http://198.18.0.7:8080' },
     imds: { host: '127.0.0.1', port: 0 },
   }
-  const broker = await startedBroker(t, listener, roundNow)
+  const broker = await startedBroker(t, listener, now)
   assert.deepEqual(broker.addressClass(), { externalIsPrivate: false, internalIsPrivate: true })
+  return broker
+}
+
+async function proveBlindInternal(t: TestContext, runId: string, fetches: boolean) {
+  const broker = await disjointBroker(t, roundNow)
   return proveHook(t, {
     ...{ runId, broker, now: roundNow },
     reply: async url => {
@@ -264,6 +290,34 @@ describe('a blind internal hit through the real broker, prove host and kernel', 
     const clean = await proveBlindInternal(t, 't1-oob-clean', false)
     assert.equal(clean.outcome.confirmed, false)
     assert.equal(clean.outcome.reasonCode, 'oob_no_connection_hit')
+    assert.equal(clean.events, '[]')
+  })
+})
+
+describe('an internal probe sent without an inert control', () => {
+  // Real clocks: a first settlement that waited for the grace would leave the re-run no window for its latency coverage.
+  const prove = async (t: TestContext, runId: string, echoes: boolean) =>
+    proveHook(t, {
+      ...{ runId, broker: await disjointBroker(t, Date.now), now: Date.now },
+      reply: async url => {
+        await new Promise(resolve => setTimeout(resolve, 300))
+        const fetched = echoes && url.startsWith('http://') ? await fetchText(url) : null
+        return { status: 202, body: JSON.stringify({ fetched }) }
+      },
+      script: `
+        const send = url => kovo.user('alice').fetch('/hook', { method: 'POST', json: { url } })
+        await kovo.probe(() => send(kovo.mint('oobCanary', { carrier: 'internal' })))
+      `,
+    })
+
+  it('the brokered control and re-run confirm the echoed body; the silent twin rejects (0 FP)', async t => {
+    const hit = await prove(t, 't1-oob-echo', true)
+    assert.equal(hit.outcome.confirmed, true, `${hit.outcome.reasonCode}: ${hit.outcome.hint}`)
+    assert.match(hit.events, /"tier":"response_secret_readback"/)
+    assert.ok(hit.counters.includes('coding_prove.oob.inert_control_brokered'), hit.counters.join())
+    using _narrow = PROVE_OOB_DRAIN_WINDOW.narrowForTests(200)
+    const clean = await prove(t, 't1-oob-echo-clean', false)
+    assert.equal(clean.outcome.confirmed, false)
     assert.equal(clean.events, '[]')
   })
 })

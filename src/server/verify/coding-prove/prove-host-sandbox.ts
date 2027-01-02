@@ -111,6 +111,7 @@ const SHARED_SUBJECT_USAGE =
 import { roundRetryAfterPolicyOf } from './prove-rate-limit-probe.ts'
 import { dispatchExchange } from './prove-host-dispatch.ts'
 import { runProveWebsocket } from './prove-ws-dispatch.ts'
+import { realmMessageHandler } from './prove-ws-interactive.ts'
 import { dispatchBurst, type ProveBurstArm } from './prove-burst.ts'
 import {
   captureScriptCall,
@@ -663,8 +664,10 @@ export function openRoundSandbox(
     },
   })
   /** One `kovo.ws` conversation: a recorded exchange of the round, so a phase block attributes it like any request. */
-  const ws = async ([user, ...rest]: unknown[]) => {
-    const outcome = await runProveWebsocket(core, [slotPersonaIdOf(users, user), ...rest], state)
+  const ws = async ([user, request, onMessage, ...rest]: unknown[]) => {
+    const handler = realmMessageHandler(onMessage, callScript)
+    const args = [slotPersonaIdOf(users, user), request, handler, ...rest]
+    const outcome = await runProveWebsocket(core, args, state)
     const recorded = state.exchanges.find(e => e.exchangeId === outcome.exchangeId)
     if (recorded === undefined) throw new Error('kovo.ws: the conversation has no round exchange')
     recordScopedExchange(recorded)

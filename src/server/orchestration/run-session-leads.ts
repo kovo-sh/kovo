@@ -15,6 +15,7 @@
  */
 import { WITNESS_REFS_EVIDENCE_KEY, witnessRefsOf, type VerificationLead } from '../../lead.ts'
 import { splitLeadOperationKey } from '../core/url/lead-operation-key.ts'
+import { splitOperationSuffix } from '../protocol/operation-key.ts'
 import type { LiveRunGraph } from '../engine/live-adapters.ts'
 import {
   UNRECORDED_SETTLEMENT,
@@ -26,7 +27,7 @@ import type {
   StoredVerificationLead,
   VerificationLeadInput,
 } from '../storage/repos/verification-leads.ts'
-import { leadOrigin } from '../verify/leads/confirmed-operation.ts'
+import { leadOrigin, provedOperationOf } from '../verify/leads/confirmed-operation.ts'
 import { committedOperationsOf } from '../verify/leads/committed-confirmations.ts'
 import { confirmedProbeOfCapsule, type LedgerOperation } from '../verify/leads/lead-admission.ts'
 import { readKernelInputSnapshot } from '../verify/replay/kernel-input-snapshot.ts'
@@ -112,10 +113,11 @@ const sortedCounts = (counts: ReadonlyMap<string, number>): Record<string, numbe
 
 /**
  * What earlier sessions of a resumed run confirmed (the live ledger is in memory and ended with them): the operation of
- * every receipt committed with a finding, plus that of every lead a finding superseded (its key keeps a protocol opId the
- * receipt may lack), under the class that finding proved, or the lead's own when no receipt names one. A
- * confirmed capsule no committed receipt cites is one round of an unfinished proof: its operation stays open. A
- * capsule that fails to decode is skipped here: it fails the close's selection closed.
+ * every receipt committed with a finding, plus, for every lead a finding superseded, the same target under the protocol
+ * opId of the lead's key, which the receipt may lack. The lead's own key may be wider than the proof, so it stands in only
+ * where no receipt names a target.
+ * A confirmed capsule no committed receipt cites is one round of an unfinished proof: its operation stays open. A capsule
+ * that fails to decode is skipped here: it fails the close's selection closed.
  * Leads an older Kovo stored under a core's own name first take the name of their claim, so the session neither closes them
  * with a finding on another question nor stores them a second time.
  */
@@ -131,20 +133,23 @@ export function priorConfirmedOperationsOf(
       p?.verification?.confirmed === true ? [{ findingId, receipt: p.receipt }] : [],
     )
   const receipts = committed.map(c => c.receipt)
-  const provedClassOf = new Map(committed.map(c => [c.findingId, c.receipt.vulnClass]))
+  const receiptsOf = Map.groupBy(committed, c => c.findingId)
   const superseded = storage
     .listVerificationLeadsForRun(runId, { includeSuperseded: true })
-    .flatMap(({ origin, operationKey, vulnClass, supersededByFindingId }): LedgerOperation[] =>
-      supersededByFindingId === null
-        ? []
-        : [
-            {
-              origin: leadOrigin(origin),
-              operationKey,
-              vulnClass: provedClassOf.get(supersededByFindingId) ?? vulnClass,
-            },
-          ],
-    )
+    .flatMap(({ origin, operationKey, vulnClass, supersededByFindingId }): LedgerOperation[] => {
+      if (supersededByFindingId === null) return []
+      const own = { origin: leadOrigin(origin), operationKey, vulnClass }
+      const { opId } = splitOperationSuffix(operationKey)
+      // Repeat confirms of one finding leave it several receipts.
+      const proofs = receiptsOf.get(supersededByFindingId) ?? []
+      if (proofs.length === 0) return [own]
+      return proofs.map(({ receipt: { target, vulnClass: proved } }) => {
+        const { method, pathAndQuery } = target
+        return method === undefined || pathAndQuery === undefined
+          ? { ...own, vulnClass: proved }
+          : provedOperationOf({ origin: target.origin, method, pathAndQuery }, opId, proved)
+      })
+    })
   if (receipts.length === 0) return superseded
   const reader = storage.createKisExchangeReader(runId)
   try {

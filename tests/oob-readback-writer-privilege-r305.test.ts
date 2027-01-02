@@ -4,7 +4,9 @@
  * in-process seam (real `RequestBroker`, `CanaryBroker`, `CodingProveHost`, kernel).
  *
  * The loopback `app-a` fetches a URL and shows its body, at once (`/api/url-test`) or on a later `/api/sync` of a URL
- * saved by `/api/webhook`. Only WHO sends each request changes between rounds.
+ * saved by `/api/webhook`. Only WHO sends each request changes between rounds, and who may choose the URL: in the
+ * privileged cases that is the writer alone. Open to members, the host's own replay as a member is the TP twin
+ * (`s1-oob-schema-readback-secret-and-member-replay.test.ts`).
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -98,13 +100,23 @@ const storedScript = (writer: Writer, trigger: Writer): string => `
   await kovo.probe(() => save(kovo.mint('oobCanary')), { after: sync })
 `
 
-/** `app-a`: shows the body of the URL it fetched, or (`fetches: false`) its clean twin that never fetches. */
-async function echoingFetcher(t: TestContext, fetches: boolean): Promise<string> {
+/**
+ * `app-a`: shows the body of the URL it fetched, or (`fetches: false`) its clean twin that never fetches. `only`: the one
+ * persona that may choose a URL (`null`: anyone).
+ */
+async function echoingFetcher(
+  t: TestContext,
+  fetches: boolean,
+  only: Writer | null,
+): Promise<string> {
   let saved = ''
   const { origin } = await listenDisposable(t, async (req, res) => {
     let raw = ''
     for await (const chunk of req) raw += String(chunk)
     const { url = '' } = JSON.parse(raw || '{}') as { url?: string }
+    const denied = only !== null && req.headers.authorization !== `Bearer ${only}-session-token`
+    if (denied && req.url !== '/api/sync')
+      return void res.writeHead(403, { 'content-type': 'application/json' }).end('{"ok":false}')
     if (req.url === '/api/webhook') saved = url
     const target = req.url === '/api/sync' ? saved : req.url === '/api/url-test' ? url : ''
     let preview = ''
@@ -132,8 +144,8 @@ after(async () => {
   broker.closeOob()
 })
 
-async function prove(t: TestContext, script: string, fetches = true) {
-  const target = await echoingFetcher(t, fetches)
+async function prove(t: TestContext, script: string, fetches = true, only: Writer | null = null) {
+  const target = await echoingFetcher(t, fetches, only)
   const rt = await createSeamScanRuntime({ target, personas: PERSONAS, canaryBroker: broker })
   try {
     const out = await rt.kernel.runProofScript({ oracle: 'oob_custody', script })
@@ -145,16 +157,21 @@ async function prove(t: TestContext, script: string, fetches = true) {
 
 describe('attested-private readback writer gate over the production host (loopback)', () => {
   const rejects = [
-    ['an admin using the URL tester', directScript('root'), PRIVILEGED],
-    ['an owner using the URL tester', directScript('boss'), PRIVILEGED],
-    ['a role label with no attested privilege', directScript('labelled'), UNATTESTED],
-    ['an admin-saved URL a member triggers', storedScript('root', 'mel'), PRIVILEGED],
-    ['an owner-saved URL a viewer triggers', storedScript('boss', 'vera'), PRIVILEGED],
-    ['an unattested-saved URL a member triggers', storedScript('labelled', 'mel'), UNATTESTED],
+    ['an admin using the URL tester', directScript('root'), PRIVILEGED, 'root'],
+    ['an owner using the URL tester', directScript('boss'), PRIVILEGED, 'boss'],
+    ['a role label with no attested privilege', directScript('labelled'), UNATTESTED, null],
+    ['an admin-saved URL a member triggers', storedScript('root', 'mel'), PRIVILEGED, 'root'],
+    ['an owner-saved URL a viewer triggers', storedScript('boss', 'vera'), PRIVILEGED, 'boss'],
+    [
+      'an unattested-saved URL a member triggers',
+      storedScript('labelled', 'mel'),
+      UNATTESTED,
+      null,
+    ],
   ] as const
-  for (const [who, script, reason] of rejects)
+  for (const [who, script, reason, only] of rejects)
     it(`FP: ${who} rejects ${reason}`, async t => {
-      const { out, readbacks } = await prove(t, script)
+      const { out, readbacks } = await prove(t, script, true, only)
       assert.equal(out.confirmed, false)
       assert.equal(out.reasonCode, reason, out.hint ?? '')
       assert.equal(readbacks, 0)

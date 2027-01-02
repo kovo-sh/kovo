@@ -21,6 +21,7 @@ import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import { BROWSER_TEARDOWN_STEP_DEADLINE_MS } from '../src/server/run-safety-budgets.ts'
 import { FakeCdpBrowserPage } from './helpers/scoped-browser-port-fake.ts'
+import { CANONICAL_LOGIN } from '../src/server/broker-session-isolation.ts'
 import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
 import { realGrant } from './helpers/real-grant.ts'
 
@@ -130,7 +131,13 @@ describe('scoped browser loopback proxy cleanup on a failed visit', () => {
     await assert.rejects(
       runIsolatedVisit(
         host,
-        { runId: null, requestGuard: UNGUARDED_REQUESTS, origin: TARGET, pathAndQuery: '/app' },
+        {
+          runId: null,
+          universe: CANONICAL_LOGIN,
+          requestGuard: UNGUARDED_REQUESTS,
+          origin: TARGET,
+          pathAndQuery: '/app',
+        },
         makeGrant(t),
         AbortSignal.timeout(4_000),
       ),
@@ -157,6 +164,7 @@ describe('scoped browser loopback proxy cleanup on a failed visit', () => {
         host,
         {
           runId: null,
+          universe: CANONICAL_LOGIN,
           requestGuard: UNGUARDED_REQUESTS,
           origin: TARGET,
           pathAndQuery: '/app',

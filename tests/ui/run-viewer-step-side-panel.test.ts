@@ -9,6 +9,7 @@ import { join, resolve } from 'node:path'
 import test, { type TestContext } from 'node:test'
 import type { Page } from '@playwright/test'
 import { liveHostRuntime } from '../../src/server/core/fx/host-runtime.ts'
+import { hideSecrets } from '../../src/server/core/redact/hidden-text.ts'
 import { openLoopTimeline } from '../../src/server/observability/loop-timeline.ts'
 import { PostLoopStepAttempt } from '../../src/server/observability/post-loop-timeline.ts'
 import { StepAttempt } from '../../src/server/observability/run-timeline-tracer.ts'
@@ -43,8 +44,9 @@ function createRun(store: Store, projectId: string): string {
 
 /** Two sign-ins and a brief that holds one very long word. */
 function recordTurnZero(store: Store, runId: string) {
-  const nothing = { failed: () => null, scrub: String }
-  const auth = new StepAttempt(store, runId, 'persona_auth', liveHostRuntime)
+  const nothing = { failed: () => null }
+  const hide = (text: string) => hideSecrets(text, [])
+  const auth = new StepAttempt(store, runId, 'persona_auth', hide, liveHostRuntime)
   for (const handle of ['user_a', 'user_b'])
     auth.trace({
       atom: { kind: 'persona_login', handle },
@@ -55,7 +57,7 @@ function recordTurnZero(store: Store, runId: string) {
       }),
       ...nothing,
     })
-  new StepAttempt(store, runId, 'root_brief', liveHostRuntime).trace({
+  new StepAttempt(store, runId, 'root_brief', hide, liveHostRuntime).trace({
     atom: { kind: 'brief_rendered' },
     run: () => {},
     succeeded: () => ({ kind: 'brief_rendered', text: LONG_BRIEF }),

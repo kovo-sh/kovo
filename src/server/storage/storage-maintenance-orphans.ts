@@ -6,14 +6,14 @@
  * live references, or in-flight files within the grace window. The facade binds its data dir, scratch
  * roots, grace window and `safeUnlinkFile` primitive through `OrphanSweepHost`.
  *
- * Custody typing: the raw snapshot is parsed ONCE into typed liveness sets (`RunId`, `SessionId`,
+ * Custody typing: the raw snapshot is parsed ONCE into typed liveness sets (`RunFolder`, `SessionId`,
  * `ArtifactId`, `BlobRef`; `core/ids/custody-ids.ts`) so run and session ids never share one merged set.
  * Protective run/session sets holding a non-custody token abort the sweep (fail closed, zero deletions); an
  * on-disk name that does not parse as the expected custody id is never deleted.
  */
 import { lstatSync, readdirSync, realpathSync, rmdirSync, unlinkSync } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
-import type { ArtifactId, BlobRef, RunId, SessionId } from '../../shared/brands.ts'
+import type { ArtifactId, BlobRef, RunFolder, SessionId } from '../../shared/brands.ts'
 import { ORPHAN_SWEEP_WALK_MAX_ENTRIES } from '../core/budgets/run-safety-budgets-storage.ts'
 import {
   parseArtifactId,
@@ -46,8 +46,8 @@ type NameMatcher = (name: string) => boolean
 
 /** Typed custody view of `GcLivenessSnapshot`: run and session liveness stay in separate typed sets. */
 interface CustodyLiveness {
-  readonly protectedRunIds: ReadonlySet<RunId>
-  readonly liveRunIds: ReadonlySet<RunId>
+  readonly protectedRunIds: ReadonlySet<RunFolder>
+  readonly liveRunIds: ReadonlySet<RunFolder>
   readonly activeSessionIds: ReadonlySet<SessionId>
   readonly liveSessionIds: ReadonlySet<SessionId>
   readonly liveTenantSegments: ReadonlySet<string>
@@ -116,7 +116,7 @@ function liveScratchDirMatcher(liveScratchDirs: ReadonlySet<string>): LiveDirMat
   }
 }
 
-function isProtectedByActiveRunName(name: string, activeRunIds: ReadonlySet<RunId>): boolean {
+function isProtectedByActiveRunName(name: string, activeRunIds: ReadonlySet<RunFolder>): boolean {
   const exact = parseRunId(name)
   if (exact !== null && activeRunIds.has(exact)) return true
   for (const runId of activeRunIds) {
@@ -141,7 +141,7 @@ export function sweepStaleTree(
   options: {
     removeRootIfEmpty: boolean
     isProtectedName?: NameMatcher
-    activeRunIds?: ReadonlySet<RunId>
+    activeRunIds?: ReadonlySet<RunFolder>
     isLiveDir?: LiveDirMatcher
   },
 ): {
@@ -374,8 +374,8 @@ function sweepArtifactsDir(
   artifactsRoot: string,
   cutoffMs: number,
   refs: {
-    activeRuns: ReadonlySet<RunId>
-    liveRunIds: ReadonlySet<RunId>
+    activeRuns: ReadonlySet<RunFolder>
+    liveRunIds: ReadonlySet<RunFolder>
     liveTenantSegments: ReadonlySet<string>
     referencedArtifacts: ReadonlySet<ArtifactId>
     referencedBlobs: ReadonlySet<BlobRef>
@@ -571,8 +571,8 @@ function sweepAgentSessionsDir(
   sessionsRoot: string,
   cutoffMs: number,
   refs: {
-    activeRuns: ReadonlySet<RunId>
-    liveRunIds: ReadonlySet<RunId>
+    activeRuns: ReadonlySet<RunFolder>
+    liveRunIds: ReadonlySet<RunFolder>
     liveSessionIds: ReadonlySet<SessionId>
   },
   report: OrphanSweepReport,

@@ -43,6 +43,7 @@ import { runEngineArgv } from '../container-engine-runner.ts'
 import type { DbPlantExecutor } from '../db-plant.ts'
 import { createLabDbExecutor } from '../db-plant-read-session.ts'
 import type { VmGuestDockerRunner } from '../lab-cgroup-resolver.ts'
+import type { LabGuestVm } from '../lab-proxy-egress-sink.ts'
 import { assertSandboxRuleVmArgv, assertVmHostPath } from '../sandbox-rule-vm.ts'
 import { openCorrelatedQmpSession, qmpConnectionLost } from './qmp-session.ts'
 import type { QmpLiveSession, QmpResult } from './qmp-session.ts'
@@ -81,9 +82,8 @@ export interface VmGuestContract {
 type VmRelayEnds = Pick<VmCloneRelays, 'socketDir' | 'guestForwards' | 'endHelpers' | 'close'>
 
 /** Binds the host streams of one VM (`openCloneRelays` over the run's services, or none of them). */
-export type VmRelayOpener = (vm: {
-  /** A fork's id, or the template's while it is captured. */
-  readonly vmId: string
+export type VmRelayOpener = (asked: {
+  readonly vm: LabGuestVm
   readonly socketBaseDir: string
   readonly overlayDir: string
 }) => Promise<VmRelayEnds>

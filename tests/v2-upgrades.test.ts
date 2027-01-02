@@ -34,6 +34,7 @@ import { exportReportMarkdown } from '../src/server/report-export.ts'
 import { ScopedBrowser } from '../src/server/boundary/browser/scoped-browser.ts'
 import { findings as findingsTable } from '../src/server/storage/schema.ts'
 import { Store } from '../src/server/store.ts'
+import { CANONICAL_LOGIN } from '../src/server/broker-session-isolation.ts'
 import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
 
 const publicAddr: PublicAddress = { address: '93.184.216.34', family: 4 }
@@ -422,7 +423,10 @@ test('a race_burst replay spec never retests as fixed, and the broker burst and 
 
   // An isolated visit (dedicated Chromium + context) renders the sink page.
   const sinkVisit = await browser.visitPage(
-    { runId: null, requestGuard: UNGUARDED_REQUESTS, origin: sandpackOrigin, pathAndQuery: '/sink?q=kovo', waitAfterLoadMs: 200 },
+    {
+      ...{ runId: null, universe: CANONICAL_LOGIN, requestGuard: UNGUARDED_REQUESTS },
+      ...{ origin: sandpackOrigin, pathAndQuery: '/sink?q=kovo', waitAfterLoadMs: 200 },
+    },
     tier2Grant,
     AbortSignal.timeout(20_000),
   )

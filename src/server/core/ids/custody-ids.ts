@@ -1,5 +1,5 @@
 /**
- * Single authoritative minting module for the custody identifier brands (`RunId`, `SessionId`, `ArtifactId`,
+ * Single authoritative minting module for the custody identifier brands (`RunFolder`, `SessionId`, `ArtifactId`,
  * `BlobRef`) declared in `src/shared/brands.ts` (owner registry: `scripts/brand-registry.json`). These ids become
  * filesystem segments (`agent-sessions/<sessionId>.sqlite`, `artifacts/<runId>/<bucket>/<id>.txt`), so every
  * path builder parses them here first.
@@ -9,7 +9,13 @@
  * `METHOD /path`-shaped operation strings are all rejected (`null`), so an id can never double as a filesystem
  * path fragment or an operation key.
  */
-import type { ArtifactId, BlobRef, ExchangeId, RunId, SessionId } from '../../../shared/brands.ts'
+import type {
+  ArtifactId,
+  BlobRef,
+  ExchangeId,
+  RunFolder,
+  SessionId,
+} from '../../../shared/brands.ts'
 import { creditReading, parseWireJsonText } from '../json/wire-json.ts'
 
 /** One token of the custody alphabet, 1..256 chars, starting with an alphanumeric (never `.`/`..`). */
@@ -32,9 +38,9 @@ function validCustodyToken(raw: unknown): string | null {
   return raw
 }
 
-export function parseRunId(raw: unknown): RunId | null {
+export function parseRunId(raw: unknown): RunFolder | null {
   const token = validCustodyToken(raw)
-  return token === null ? null : (token as RunId)
+  return token === null ? null : (token as RunFolder)
 }
 
 export function parseSessionId(raw: unknown): SessionId | null {

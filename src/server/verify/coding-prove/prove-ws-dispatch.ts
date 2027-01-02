@@ -31,7 +31,7 @@ import {
 import { recordedTargetOf } from './prove-host-dispatch.ts'
 import { assertPasswordCanaryOnFork } from './prove-host-mints-nonauthz.ts'
 import { nextHostTick } from './prove-host-order.ts'
-import { NO_REALM_HANDLES, snapshotRealmInput } from './prove-realm-snapshot.ts'
+import { snapshotRealmInput } from './prove-realm-snapshot.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
 import type { WriteAcceptance } from './prove-host-hop.ts'
 import { commitRoundExchange } from './prove-round-exchange-ledger.ts'
@@ -71,6 +71,7 @@ import {
 import {
   KOVO_WS_USAGE,
   normalizeProveWsCall,
+  outboundMessageOf,
   planProveWebsocket,
   ProveWsRequestError,
   projectProveWebsocket,
@@ -81,6 +82,7 @@ import {
   type WsRequestRefusal,
   wsPlanScope,
 } from './prove-ws-external.ts'
+import { WS_CALL_HANDLES, WsMessageHandler, WsReplyTurns } from './prove-ws-interactive.ts'
 import { WS_EXCHANGE_METHOD as WS_METHOD } from '../../core/http/request-method.ts'
 import {
   wsAttestedFingerprintOf,
@@ -96,7 +98,8 @@ const wsMisuse = (problem: string) =>
 /**
  * One brokered WebSocket / GraphQL-over-WS conversation (sandbox `kovo.ws`). Scope and same-origin
  * `Origin` are host-pinned; persona auth + credential scrubbing ride the runtime port; minted secrets
- * are substituted on egress and scrubbed on ingress.
+ * are substituted on egress and scrubbed on ingress. `scriptArgs` is `(user, req, onMessage?)`: the handler answers what the
+ * target sends after the `101` (`prove-ws-interactive.ts`), inside the one conversation and its one recorded exchange.
  */
 export async function runProveWebsocket(
   core: ProveHostCore,
@@ -130,8 +133,10 @@ export async function runProveWebsocket(
     },
   }
   // Host queue, outside the realm watchdog: only a script-free host snapshot of the arguments is ever normalized.
-  const args = snapshotRealmInput(scriptArgs, 'args', NO_REALM_HANDLES, wsMisuse) as unknown[]
-  const input = normalizeProveWsCall(...args) // (user, req); misuse fails closed
+  const args = snapshotRealmInput(scriptArgs, 'args', WS_CALL_HANDLES, wsMisuse) as unknown[]
+  const [user, request, onMessage, ...extra] = args
+  const handler = messageHandlerOf(onMessage)
+  const input = normalizeProveWsCall(user, request, ...extra) // (user, req); misuse fails closed
   // Same persona gate as `kovo.http`: unknown personas fail closed before any wire write.
   const persona = wsPersonaOf(core, state, input.persona ?? ANONYMOUS_PERSONA, 'round_dial')
   const refused = ({ kind, message }: WsRequestRefusal): Error => {
@@ -141,6 +146,8 @@ export async function runProveWebsocket(
   const wsSend = unwrapOrThrow(boundWebsocketSendOf(core.ws), refused)
   const scope = wsPlanScope(core, state.mints.values())
   const req = unwrapOrThrow(planProveWebsocket({ ...input, persona }, scope, resolver), refused)
+  if (handler !== null && req.graphqlSubscription)
+    throw wsMisuse('untilFirstNext runs the broker conversation; onMessage cannot ride it')
   const dial = await wsHopDialOf(core, state, req.origin, ROUND_DIAL)
   // An explore hop on the shared live target re-checks its persona on the recon lane (`kovo.http` parity).
   if (state.explore && dial.kind === 'canonical')
@@ -152,19 +159,56 @@ export async function runProveWebsocket(
   const exchangeId = nextWsExchangeId(core, state)
   if (effectiveRoundSignal(state.signal).aborted)
     throw noAnswerError(noAnswer(`kovo.ws: round ${state.round} aborted`, 'ws_transport_error'))
-  const planned = { persona, wirePersona: req.persona ?? null, exchangeId, req, dial, planes }
+  const turns =
+    handler === null
+      ? null
+      : new WsReplyTurns(handler, {
+          scrub: t => scrubbedFrameText(state, t),
+          outbound: async answer => {
+            const from = planes.length
+            const message = outboundMessageOf(answer, resolver)
+            assertPasswordCanaryOnFork(state, usedHandles, dial)
+            const write = writeHopOf({ ...req, sendMessages: [message] }, persona, usedHandles)
+            await captureRenderSweepTwinsBeforeWrite(state, write, () =>
+              roundRenderSweepOf(core, state),
+            )
+            const recipient = nonceRecipientOf(core, persona)
+            const sent = planes.slice(from)
+            const releases = recordNonceRelease(state, sent, recipient, 'ws', core.onCounter)
+            return { message, releases }
+          },
+        })
+  const live = turns === null ? req : { ...req, onMessage: turns.hook }
+  const wirePersona = req.persona ?? null
+  const planned = { persona, wirePersona, exchangeId, req: live, dial, planes, turns }
   // Broker refusals (scope, admission, tarpit circuit) are catchable script errors with a structured code.
   const sent = unwrapOrThrow(await sendConversation(core, state, wsSend, planned), noAnswerError)
   const recorded = unwrapOrThrow(
     recordWebsocketExchange(core, state, persona, input, sent, usedHandles),
     noAnswerError,
   )
-  state.wsLedger.inputs.set(recorded.exchangeId, { input: { ...input, persona }, dial })
-  const spelled = jsonSpelledRoundOf(state)
-  const scrub = (t: string): string =>
-    scrubMintedSecretsFromBody(scrubMintedSecretsFromBody(t, spelled), state)
+  // Only a planned conversation can be replayed as anyone else: an answer to this one's server is no answer to another's
+  // (a stale token would read as a refusal), and the host runs no script once the script phase ended.
+  if (turns === null)
+    state.wsLedger.inputs.set(recorded.exchangeId, { input: { ...input, persona }, dial })
+  else {
+    core.onCounter?.('coding_prove.ws.interactive_recorded')
+    if (turns.outcome.kind === 'failed') throw turns.outcome.cause
+  }
+  const scrub = (t: string): string => scrubbedFrameText(state, t)
   return projectProveWebsocket(sent.res, scrub, recorded.exchangeId)
 }
+
+/** The script's `onMessage` argument (`null`: none was given); anything but a function is a misuse. */
+function messageHandlerOf(onMessage: unknown): WsMessageHandler | null {
+  if (onMessage === undefined) return null
+  if (!(onMessage instanceof WsMessageHandler)) throw wsMisuse('"onMessage" must be a function')
+  return onMessage
+}
+
+/** Frame text as a script reads it: every minted secret stripped, in its JSON spelling too. */
+const scrubbedFrameText = (state: RoundState, text: string): string =>
+  scrubMintedSecretsFromBody(scrubMintedSecretsFromBody(text, jsonSpelledRoundOf(state)), state)
 
 /** One planned conversation, ready for the transport. */
 interface PlannedWsConversation {
@@ -176,6 +220,8 @@ interface PlannedWsConversation {
   readonly dial: HopDial
   /** Every text the conversation puts on the wire: the nonces it releases are read off them. */
   readonly planes: readonly string[]
+  /** The handler answering the target's messages (`null`: the conversation sends only what it planned). */
+  readonly turns: WsReplyTurns | null
 }
 
 /** Hand `planned` to the transport under the round's quiesce admission: the settled conversation, or why there is none. */
@@ -185,7 +231,7 @@ async function sendConversation(
   wsSend: CodingProveWsSend,
   planned: PlannedWsConversation,
 ): Promise<Result<SettledWsConversation, NoAnswer>> {
-  const { persona, wirePersona, exchangeId, req, dial, planes } = planned
+  const { persona, wirePersona, exchangeId, req, dial, planes, turns } = planned
   const signal = effectiveRoundSignal(state.signal)
   try {
     const admission = await admitRoundHop(core, state, req.origin, signal, UNPLANTED_HOP, dial)
@@ -196,7 +242,7 @@ async function sendConversation(
     const fork = wsForkDialOf(dial)
     const { session, caller } = state
     const res = await wsSend(wirePersona, req, admission.value, exchangeId, session, fork, caller)
-    return ok({ exchangeId, req, res, sentOrder, dial, releases })
+    return ok({ exchangeId, req, res, sentOrder, dial, releases, turns })
   } catch (cause) {
     return err(proveSendFailureOf(cause, 'ws'))
   }
@@ -277,6 +323,7 @@ interface SettledWsConversation {
   readonly dial: HopDial
   /** The sink nonces the conversation released, recorded before it was handed to the transport. */
   readonly releases: readonly NonceRelease[]
+  readonly turns: WsReplyTurns | null
 }
 
 type WsAcceptance = Exclude<WriteAcceptance, { readonly kind: 'http' }>
@@ -289,10 +336,14 @@ const isUnanswered = (res: SettledWsConversation['res']): boolean =>
  * How the target settled a conversation: a refused upgrade, a `101` whose GraphQL-over-WS conversation failed or was cut
  * or whose raw script broke, or an accepted conversation. A `client_stop` is accepted: the server served the operation
  * before the client ended it (what it would have sent later is the capture's extent, not its acceptance). A raw script
- * whose planned frames were not all sent is unsettled: the target never saw what the unsent ones carried. So is an
- * upgrade nobody answered.
+ * whose planned frames were not all sent is unsettled: the target never saw what the unsent ones carried. So is one that
+ * ended before its `onMessage` handler did, and an upgrade nobody answered.
  */
-function wsAcceptanceOf({ req, res }: Pick<SettledWsConversation, 'req' | 'res'>): WsAcceptance {
+function wsAcceptanceOf({
+  req,
+  res,
+  turns,
+}: Pick<SettledWsConversation, 'req' | 'res' | 'turns'>): WsAcceptance {
   if (isUnanswered(res)) return { kind: 'ws_unsettled', end: { kind: 'transport_error' } }
   if (!res.connected) return { kind: 'ws_refused', status: res.upgradeStatus ?? 0 }
   const settled: WsAcceptance =
@@ -300,7 +351,9 @@ function wsAcceptanceOf({ req, res }: Pick<SettledWsConversation, 'req' | 'res'>
       ? { kind: 'ws_conversation' }
       : { kind: 'ws_unsettled', end: { kind: 'transport_error' } }
   if (res.graphqlWs === null) {
-    const unsent = wsFrameTexts(res, 'sent').length < (req.sendMessages ?? []).length
+    const planned = (req.sendMessages ?? []).length
+    const unsent =
+      turns === null ? wsFrameTexts(res, 'sent').length < planned : !turns.settledIn(res, planned)
     return settled.kind === 'ws_conversation' && unsent
       ? { kind: 'ws_unsettled', end: { kind: 'frames_unsent' } }
       : settled
@@ -332,7 +385,7 @@ function recordWebsocketExchange(
   state: RoundState,
   persona: string,
   input: CodingProveWsInput,
-  { exchangeId, req, res, sentOrder, dial, releases }: SettledWsConversation,
+  { exchangeId, req, res, sentOrder, dial, releases, turns }: SettledWsConversation,
   usedHandles: ReadonlySet<string>,
 ): Result<RecordedRoundExchange, NoAnswer> {
   const unattested = unattestedConversationOf(core, persona, res)
@@ -348,7 +401,7 @@ function recordWebsocketExchange(
   const pInfo = personaInfoOf(core, persona)
   const url = new URL(req.pathAndQuery, req.origin)
   const status = res.upgradeStatus ?? 0
-  const acceptance = wsAcceptanceOf({ req, res })
+  const acceptance = wsAcceptanceOf({ req, res, turns })
   // The upgrade response is target-authored: its `x-kovo-exchange-id` is never a host fact-log id (SL4-04), so the
   // id is always host-minted and the header is dropped from the recorded view.
   const rawHeaders = Object.entries(input.headers ?? {}).map(([k, v]) => [k, String(v)] as const)
@@ -393,7 +446,8 @@ function recordWebsocketExchange(
   })
   recordForkScope(state, recorded.exchangeId, { dial }, UNREAD_FORK_SESSION)
   // A refused or broken conversation may still have delivered a frame: its release stays unsettled.
-  if (acceptance.kind === 'ws_conversation') settleNonceReleases(releases, recorded.exchangeId)
+  if (acceptance.kind === 'ws_conversation')
+    settleNonceReleases([...releases, ...(turns?.releases ?? [])], recorded.exchangeId)
   return ok(recorded)
 }
 
@@ -507,6 +561,7 @@ export async function sendWsAnonReplay(
     const sent = await sendConversation(core, state, wsSend.value, {
       ...{ persona: ANONYMOUS_PERSONA, wirePersona: null, exchangeId, req, dial },
       planes: [`${origin}${pathAndQuery}`, ...Object.values(framing ?? {}), ...blanked],
+      turns: null,
     })
     if (isErr(sent)) return failed('transport', sent.error.reasonCode)
     const exchange = recordWebsocketExchange(

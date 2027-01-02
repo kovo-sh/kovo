@@ -330,6 +330,7 @@ export function kovoProject(
         {
           ...{ origin: app.origin, pathAndQuery: path, persona: handle ?? undefined },
           runId: 'run-firebase',
+          universe: CANONICAL_LOGIN,
           requestGuard,
           actions: shows.map(selector => ({
             ...{ type: 'wait_for_selector', selector, timeoutMs: VISIT_MS },

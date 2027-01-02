@@ -6,6 +6,7 @@
  *
  * Defensive QA verification only: loopback-only benign sign-in lab.
  */
+import { err, ok } from '../src/server/core/fx/result.ts'
 import assert from 'node:assert/strict'
 import { test, type TestContext } from 'node:test'
 import { SignInCustodyGate } from '../src/server/boundary/auth/form-login-write-guard.ts'
@@ -140,6 +141,30 @@ for (const [what, scene, asked] of [
     assert.deepEqual([ended.code, ended.cause], ['credentials_refused', 'error_answer'])
     assert.doesNotMatch(ended.message, /network/)
   })
+
+test('a step that stopped is started over after a lost network, and its stop comes out without one', async () => {
+  const stop = { kind: 'covered', message: 'A window lies over the form.' } as const
+  const ended = async (errorText: string) => {
+    const network = new SignInNetwork(
+      () => true,
+      () => [],
+    )
+    let opened = 0
+    const result = await network.whileItHolds(
+      async () => {
+        const { on, tell } = standInEvents()
+        network.attach({ on }, () => undefined)
+        if (opened++ > 0) return ok('signed in')
+        tell('requestfailed', { failure: () => ({ errorText }), resourceType: () => 'script' })
+        return err(stop)
+      },
+      () => undefined,
+    )
+    return { opened, result }
+  }
+  assert.deepEqual(await ended('net::ERR_NETWORK_CHANGED'), { opened: 2, result: ok('signed in') })
+  assert.deepEqual(await ended('net::ERR_FAILED'), { opened: 1, result: err(stop) })
+})
 
 /** A sign-in whose every opening of the page loses a request for the next reason of `reasons`, and at last none. */
 async function openings(

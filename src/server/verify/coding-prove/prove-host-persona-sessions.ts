@@ -418,7 +418,15 @@ export function hostPersonaSessionWs(
       if (persona === null || session === undefined)
         return port.send(persona, req, quiesce, exchangeId, round, forkDial, caller)
       assertRegistered(persona, session)
-      const { persona: _persona, personaHandle: _handle, ...conversation } = req
+      const { persona: _persona, personaHandle: _handle, ...planned } = req
+      const { onMessage: hook } = planned
+      // The script's hook reads what the settled conversation shows it: never a captured session value.
+      const conversation: typeof planned = {
+        ...planned,
+        ...(hook && {
+          onMessage: m => hook({ ...m, data: maskSecrets(m.data, session.secrets) }),
+        }),
+      }
       const vaultPersona = session.rides.kind === 'vault_persona' ? session.rides.persona : null
       const onOrigin = new URL(req.origin).origin === session.headerOrigin
       const hop =

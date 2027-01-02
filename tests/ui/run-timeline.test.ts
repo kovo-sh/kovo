@@ -8,6 +8,7 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
 import { RunSurfaceLedger } from '../../src/server/core/coverage/run-surface-ledger.ts'
+import { hideSecrets } from '../../src/server/core/redact/hidden-text.ts'
 import { writeSurfaceCheckpoint } from '../../src/server/engine/coding-swarm/seam-surface-checkpoint.ts'
 import { createV9DurableTranscriptWriter } from '../../src/server/engine/live-transcript-writer.ts'
 import type { ProofVerdict } from '../../src/server/observability/loop-end.ts'
@@ -28,7 +29,8 @@ function tracer(sink: ConstructorParameters<typeof StepAttempt>[0], runId: strin
   let now = Date.now()
   const clock = { wallNow: () => now, monotonicNow: () => now }
   const took = (ms: number) => () => void (now += ms)
-  const nothing = { failed: () => null, scrub: String }
+  const nothing = { failed: () => null }
+  const hide = (text: string) => hideSecrets(text, [])
   const login = (on: StepAttempt<'persona_auth'>, handle: string, ms: number, fails = false) => {
     const detail = () => ({
       kind: 'persona_login' as const,
@@ -63,7 +65,7 @@ function tracer(sink: ConstructorParameters<typeof StepAttempt>[0], runId: strin
       if (fails)
         throw Object.assign(new Error('The sign-in was rejected.'), { code: 'LOGIN_REJECTED' })
     }
-    const call = { atom: { kind: 'persona_login' as const, handle }, run, scrub: String }
+    const call = { atom: { kind: 'persona_login' as const, handle }, run }
     try {
       on.trace({ ...call, succeeded: detail, failed: detail })
     } catch (error) {
@@ -72,7 +74,7 @@ function tracer(sink: ConstructorParameters<typeof StepAttempt>[0], runId: strin
   }
   return {
     failedAttempt() {
-      const auth = new StepAttempt(sink, runId, 'persona_auth', clock)
+      const auth = new StepAttempt(sink, runId, 'persona_auth', hide, clock)
       auth.trace({
         atom: { kind: 'personas_loaded' },
         run: took(4),
@@ -91,10 +93,10 @@ function tracer(sink: ConstructorParameters<typeof StepAttempt>[0], runId: strin
     /** A second attempt that signs in and gets as far as the brief. */
     resumedAttempt() {
       now += 400
-      const auth = new StepAttempt(sink, runId, 'persona_auth', clock)
+      const auth = new StepAttempt(sink, runId, 'persona_auth', hide, clock)
       login(auth, 'user_a', 180)
       login(auth, 'user_b', 205)
-      new StepAttempt(sink, runId, 'workspace', clock).trace({
+      new StepAttempt(sink, runId, 'workspace', hide, clock).trace({
         atom: { kind: 'sdk_docs_written' },
         run: took(35),
         succeeded: () => ({
@@ -103,7 +105,7 @@ function tracer(sink: ConstructorParameters<typeof StepAttempt>[0], runId: strin
         }),
         ...nothing,
       })
-      new StepAttempt(sink, runId, 'root_brief', clock).trace({
+      new StepAttempt(sink, runId, 'root_brief', hide, clock).trace({
         atom: { kind: 'brief_rendered' },
         run: took(60),
         succeeded: () => ({ kind: 'brief_rendered', text: BRIEF }),

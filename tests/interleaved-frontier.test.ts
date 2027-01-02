@@ -132,7 +132,12 @@ describe('the open work', () => {
     const s = surface()
     s.answer('GET /items/7', 'mia', 200)
     declareClosedSchema(s.ledger, ORIGIN, 'GET /items/7')
-    for (const oracle of ['intra_tenant_rbac', 'header_contract', 'xss_stored'])
+    for (const oracle of [
+      'intra_tenant_rbac',
+      'xss_stored',
+      'header_contract',
+      'sensitive_disclosure',
+    ])
       s.judge('GET /items/7', 'mia', oracle)
     assert.deepEqual(
       s.adapter.frontier().map(i => i.kind),

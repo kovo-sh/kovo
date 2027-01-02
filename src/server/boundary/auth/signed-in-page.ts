@@ -13,7 +13,7 @@ import { BROWSER_REFRESH_BUDGET } from '../../core/budgets/run-safety-budgets-au
 import { canonicalMethod } from '../../core/http/method-semantics.ts'
 import { reportCustodyFailure } from '../browser/browser-custody-failure.ts'
 import { shownAddress, type HiddenValues } from './login-observation.ts'
-import { err, isErr, ok, type Result } from '../../core/fx/result.ts'
+import { err, isErr, ok, type Result, unwrapOrThrow } from '../../core/fx/result.ts'
 import { PersonaAuthError } from './persona-auth-types.ts'
 import type {
   AfterSignIn,
@@ -24,7 +24,7 @@ import type {
   Renewal,
 } from './persona-auth-types.ts'
 import { normalizeRefreshAbortError, throwIfRefreshAborted } from './refresh-abort.ts'
-import { assertPersonalCredentials } from './session-header-settlement.ts'
+import { checkPersonalCredentials } from './session-header-settlement.ts'
 import type { SignInBrowser } from './sign-in-browser.ts'
 import type { FailedRenewal, Throttled } from './sign-in-failure.ts'
 import { notReached, unansweredNavigation } from './sign-in-lab-reachability.ts'
@@ -278,7 +278,8 @@ class SignedInPage {
   /** Stored before anybody uses it: from then on no log shows its tokens. */
   #take({ reading: { session }, inUse }: { reading: SessionReading; inUse: InUse }): 'renewed' {
     const { deps, request, loginUrl } = this.#of
-    assertPersonalCredentials(loginUrl, session, request.peerCredentials())
+    const personal = checkPersonalCredentials(loginUrl, session, request.peerCredentials())
+    unwrapOrThrow(personal, ({ message }) => new PersonaAuthError('AUTH_FAILED', message))
     deps.finishSession(request.persona.sessionPath, session, request.persist)
     this.#phase = waitsWith(inUse)
     return 'renewed'

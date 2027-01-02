@@ -401,6 +401,7 @@
     "src/server/kernel/support/missing-authentication-lifecycle.ts",
     "src/server/kernel/support/missing-authentication-prg-anchor.ts",
     "src/server/kernel/support/missing-authentication-request-authority.ts",
+    "src/server/kernel/support/missing-authentication-session-miss.ts",
     "src/server/kernel/support/modern-saas-custody-bind.ts",
     "src/server/kernel/support/negotiation-binding.ts",
     "src/server/kernel/support/non-public-wire-stage.ts",
@@ -5981,6 +5982,16 @@
       "reachableFrom": [
         "src/server/kernel/oracles/missing-authentication-unauth-read.ts::evaluateAnonymousPrivateRead",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat"
+      ]
+    },
+    {
+      "file": "src/server/kernel/support/missing-authentication-session-miss.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/proof-receipt.ts::verifyReceipt"
       ]
     },
     {

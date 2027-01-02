@@ -11,27 +11,28 @@ export function committedFinding(over: {
   readonly exchangeIds: readonly string[]
   readonly opId?: string
   readonly vulnClass?: string
+  readonly method?: 'GET' | 'POST'
 }): ConfirmedOutcome {
-  const { path, exchangeIds, opId, vulnClass = 'intra_tenant_rbac_bfla' } = over
+  const { path, exchangeIds, opId, vulnClass = 'intra_tenant_rbac_bfla', method = 'POST' } = over
   const copy = {
-    ...{ title: `Role bypass on POST ${path}`, category: 'access_control', cwe: 'CWE-285' },
+    ...{ title: `Role bypass on ${method} ${path}`, category: 'access_control', cwe: 'CWE-285' },
     severity: 'high',
     impact: 'A member runs an owner-only action.',
     remediation: 'Check the role.',
   } as const
   const replaySpec = buildConfirmedProbeReplaySpec({
-    ...{ ...copy, origin: ORIGIN, method: 'POST', pathAndQuery: path },
+    ...{ ...copy, origin: ORIGIN, method, pathAndQuery: path },
     ...{ stepDescription: 'probe', severityRationale: 'kernel', recheckInstructions: 'Re-run.' },
   })
   return {
-    ...{ kind: 'kernel', origin: ORIGIN, method: 'POST', path, vulnClass },
+    ...{ kind: 'kernel', origin: ORIGIN, method, path, vulnClass },
     ...(opId === undefined ? {} : { opId }),
     mutation: { kind: 'whole_operation' },
     dispatch: '',
     sourceOrigins: [ORIGIN],
     receipt: kernelCustodyReceiptRow({
       vulnClass,
-      target: { origin: ORIGIN, method: 'POST', pathAndQuery: path },
+      target: { origin: ORIGIN, method, pathAndQuery: path },
       exchangeIds,
       oobEventIds: [],
       actor: { kind: 'unattested' },

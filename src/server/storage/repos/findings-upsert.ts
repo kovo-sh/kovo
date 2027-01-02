@@ -17,6 +17,7 @@ import {
   type TriagedFinding,
 } from '../../core/dedup/finding-codec.ts'
 import { computeFindingFingerprint, isOriginWideCwe } from '../../core/dedup/finding-fingerprint.ts'
+import { hiddenText, hideSecrets } from '../../core/redact/hidden-text.ts'
 import * as tables from '../schema.ts'
 import {
   assertConfirmedVerificationClass,
@@ -79,11 +80,13 @@ export abstract class FindingsUpsertRepository extends FindingsMutationsReposito
         // Floor-confirmed rows are immutable: later agent passes may add evidence elsewhere but can
         // never overwrite, downgrade or reclassify the floor's own runtime confirmation.
         // Pending or static_verified floor rows remain monotonically upgradable once runtime proof arrives.
+        const title = hideSecrets(existing.finding.title, []) // hidden when the finding was stored
+        const id = hideSecrets(existing.id, [])
         if (isConfirmedFloorFinding(existing)) {
           this.session.event(
             run.id,
             'finding.floor_preserved',
-            `Rejected update of floor-confirmed finding "${existing.finding.title}" (${existing.id}); floor rows are immutable.`,
+            hiddenText`Rejected update of floor-confirmed finding "${title}" (${id}); floor rows are immutable.`,
             { findingId: existing.id, provenance: 'floor' },
           )
           return existing.finding
@@ -106,7 +109,7 @@ export abstract class FindingsUpsertRepository extends FindingsMutationsReposito
           this.session.event(
             run.id,
             'finding.downgrade_blocked',
-            `Kept confirmed status of "${existing.finding.title}" (${existing.id}); implicit downgrades are refused.`,
+            hiddenText`Kept confirmed status of "${title}" (${id}); implicit downgrades are refused.`,
             { findingId: existing.id, refusedStatus: rawIncomingFinding.status },
           )
           delete rawIncomingFinding.status
@@ -277,10 +280,11 @@ export abstract class FindingsUpsertRepository extends FindingsMutationsReposito
 
         FindingCodec.updateRow(this.session.client, run.id, existing.id, encoded)
 
+        const nextTitle = hideSecrets(mergedFinding.title, []) // the patch may bring a new one
         this.session.event(
           run.id,
           'finding.updated',
-          `Updated finding "${mergedFinding.title}" (${mergedFinding.status}).`,
+          hiddenText`Updated finding "${nextTitle}" (${mergedFinding.status}).`,
           {
             findingId: mergedFinding.id,
             status: encoded.status,
@@ -405,7 +409,7 @@ export abstract class FindingsUpsertRepository extends FindingsMutationsReposito
             this.session.event(
               input.runId,
               'finding.cross_run_update_refused',
-              `Refused update of finding ${input.existingId}: it belongs to another run; writes are run-scoped.`,
+              hiddenText`Refused update of finding ${hideSecrets(input.existingId, [])}: it belongs to another run; writes are run-scoped.`,
               { findingId: input.existingId },
             )
             return FindingCodec.toUpdateColumns({
@@ -415,12 +419,14 @@ export abstract class FindingsUpsertRepository extends FindingsMutationsReposito
             }).canonical
           }
           const prior = FindingCodec.fromRow(priorRaw)
+          const title = hideSecrets(prior.title, []) // hidden when the finding was stored
+          const id = hideSecrets(prior.id, [])
           // Floor-confirmed rows are immutable to non-floor writers (same guard as `updateProposedFinding`).
           if (isConfirmedFloorFinding(prior) && provenance !== 'floor') {
             this.session.event(
               input.runId,
               'finding.floor_preserved',
-              `Rejected update of floor-confirmed finding "${prior.title}" (${prior.id}); floor rows are immutable.`,
+              hiddenText`Rejected update of floor-confirmed finding "${title}" (${id}); floor rows are immutable.`,
               { findingId: prior.id, provenance: 'floor' },
             )
             return prior
@@ -429,7 +435,7 @@ export abstract class FindingsUpsertRepository extends FindingsMutationsReposito
             this.session.event(
               input.runId,
               'finding.downgrade_blocked',
-              `Kept confirmed status of "${prior.title}" (${prior.id}); implicit downgrades are refused.`,
+              hiddenText`Kept confirmed status of "${title}" (${id}); implicit downgrades are refused.`,
               { findingId: prior.id, refusedStatus: input.finding.status },
             )
             return prior

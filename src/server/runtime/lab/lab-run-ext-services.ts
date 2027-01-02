@@ -34,6 +34,7 @@ import type {
   LabExternalEndpoints,
   LabExternalServicesHost,
 } from './lab-external-host.ts'
+import type { LaunchedCopy } from './lab-launched-copy.ts'
 import type { VmForkContainerId } from './lab-proxy-egress-sink.ts'
 import type { MockHttpSink } from './ext-mock-http.ts'
 import type { MockSmtpInbox } from './ext-mock-smtp.ts'
@@ -229,14 +230,10 @@ export class LabRunExtServices {
     throw opened.error
   }
 
-  /** Join a fork's containers to the run's sensors until the release runs (`refused`: nothing bound). */
-  async watchFork(
-    runId: string,
-    containers: readonly [string, ...string[]],
-    signal: AbortSignal,
-  ): Promise<LabForkSensorWatch> {
-    const sensors = await this.#ofLab(runId)?.sensors
-    return sensors ? sensors.watchFork(containers, signal) : NOTHING_WATCHED
+  /** Join the containers of a copy to the run's sensors until the release runs (`refused`: nothing bound). */
+  async watchFork(copy: LaunchedCopy, signal: AbortSignal): Promise<LabForkSensorWatch> {
+    const sensors = await this.#ofLab(copy.runId)?.sensors
+    return sensors ? sensors.watchFork(copy.containers, signal) : NOTHING_WATCHED
   }
 
   resolverFor(runId: string): LabExtResolverMap {

@@ -475,6 +475,9 @@ describe('when, and by whose page, a breach was sent', () => {
     return { r, write, avatar }
   }
   const uncommitted = unsealed('uncommitted_hop_carried_nonce')
+  const binaryFrame = (nonce: string) => ({
+    ...{ nonces: [nonce], url: new URL('/live', ORIGIN), body: { kind: 'binary' } as const },
+  })
 
   test('an image the judged document asked for is sealed; the same image of any other page is not', async () => {
     const own = await planted()
@@ -498,7 +501,7 @@ describe('when, and by whose page, a breach was sent', () => {
     show(lost.r, 'viewer', 'judged').onUnrecorded({ ...LOST, ...lost.avatar, sentAtMs })
     assert.deepEqual(egressIn(lost.r, lost.write), uncommitted)
     const socket = await planted()
-    show(socket.r, 'viewer', 'judged').onExposedSocketFrame([socket.r.mint.nonce])
+    show(socket.r, 'viewer', 'judged').onExposedSocketFrame(binaryFrame(socket.r.mint.nonce))
     assert.deepEqual(egressIn(socket.r, socket.write), unsealed('unrecorded_nonce_release'))
   })
 
@@ -513,7 +516,7 @@ describe('when, and by whose page, a breach was sent', () => {
   test("a writer page's frame unseals up to the execution, before its write included (an autosaved draft)", async () => {
     const r = openRound()
     const tap = show(r, 'writer', 'form')
-    tap.onExposedSocketFrame([r.mint.nonce])
+    tap.onExposedSocketFrame(binaryFrame(r.mint.nonce))
     const sentAtMs = r.state.nonceEgress.breaches[0]!.sentAtMs
     const write = await r.submit('writer', JSON.stringify({ text: r.mint.nonce }))
     assert.deepEqual(egressIn(r, write, sentAtMs), unsealed('unrecorded_nonce_release'))
@@ -657,16 +660,20 @@ describe('a live lease on the wire', () => {
     }
     /** Opens a page socket; the returned function sends one client frame. */
     const socket = async (url: string) => {
-      const sent: string[] = []
-      let fromPage: ((m: string) => unknown) | null = null
+      const sent: (string | Buffer)[] = []
+      let fromPage: ((m: string | Buffer) => unknown) | null = null
       const side = { url: () => url, onClose: () => undefined, close: async () => undefined }
-      const peer = { ...side, send: (m: string) => void sent.push(m), onMessage: () => undefined }
+      const peer = {
+        ...side,
+        send: (m: string | Buffer) => void sent.push(m),
+        onMessage: () => undefined,
+      }
       const page = {
         ...{ ...side, protocols: () => [], send: () => undefined, connectToServer: () => peer },
-        onMessage: (h: (m: string) => unknown) => void (fromPage = h),
+        onMessage: (h: (m: string | Buffer) => unknown) => void (fromPage = h),
       }
       await onSocket!(page as unknown as TappablePageWebSocketRoute)
-      return { sent, frame: async (m: string) => void (await fromPage!(m)) }
+      return { sent, frame: async (m: string | Buffer) => void (await fromPage!(m)) }
     }
     const nothing = async () => undefined
     const page = {
@@ -687,6 +694,8 @@ describe('a live lease on the wire', () => {
   async function onLease(
     run: (l: {
       readonly breaches: string[]
+      /** The page's socket frames on the round ledger. */
+      readonly frames: ReturnType<typeof openRound>['state']['exchanges']
       readonly press: (text: string) => Promise<void>
       readonly browser: ReturnType<typeof chromium>
       readonly nonce: string
@@ -734,6 +743,9 @@ describe('a live lease on the wire', () => {
         get breaches() {
           return r.state.nonceEgress.breaches.map(b => b.reason)
         },
+        get frames() {
+          return r.state.exchanges.filter(e => e.method === 'WS')
+        },
       })
       await session.page.close()
     } finally {
@@ -749,9 +761,35 @@ describe('a live lease on the wire', () => {
       assert.deepEqual(lease.breaches, [])
       await lease.press(lease.nonce)
       assert.deepEqual(lease.breaches, [], 'typing alone sends nothing')
-      await socket.frame('compressed bytes')
-      assert.deepEqual(socket.sent, ['heartbeat', 'compressed bytes'], 'every frame is relayed')
+      const compressed = Buffer.from('compressed bytes')
+      await socket.frame(compressed)
+      assert.deepEqual(socket.sent, ['heartbeat', compressed], 'every frame is relayed')
       assert.deepEqual(lease.breaches, ['unrecorded_nonce_release'])
+    }))
+
+  test('a text frame is recorded as sent: it counts only when it carries the nonce, whole or in pieces', () =>
+    onLease(async lease => {
+      const socket = await lease.browser.socket(`${origin.replace('http', 'ws')}/live?token=q`)
+      await lease.press(lease.nonce)
+      await socket.frame('heartbeat')
+      assert.deepEqual(lease.breaches, [])
+      const [recorded] = lease.frames
+      assert.deepEqual(
+        [recorded?.method, recorded?.pathAndQuery, recorded?.requestBody, recorded?.status],
+        ['WS', '/live', 'heartbeat', 101],
+      )
+      for (const key of lease.nonce.slice(0, -1)) await socket.frame(JSON.stringify({ ins: key }))
+      assert.deepEqual(lease.breaches, [], 'one character is still missing')
+      await socket.frame(JSON.stringify({ ins: lease.nonce.at(-1) }))
+      assert.deepEqual(lease.breaches, ['recorded_frame_carried_nonce'])
+    }))
+
+  test('a text frame that holds the whole nonce, encoded or not, is a second way it reached the app', () =>
+    onLease(async lease => {
+      const socket = await lease.browser.socket(`${origin.replace('http', 'ws')}/live`)
+      await lease.press(lease.nonce)
+      await socket.frame(JSON.stringify({ token: btoa(lease.nonce) }))
+      assert.deepEqual(lease.breaches, ['recorded_frame_carried_nonce'])
     }))
 
   test('a static resource counts only when its request carries the nonce', () =>

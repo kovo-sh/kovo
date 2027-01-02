@@ -6,15 +6,17 @@
  * An app may sign in the session that the browser already had, so a page with nothing new in the browser may be signed in too.
  * Then what the page still asks decides: a page that waits for nothing of the link is left alone, its "Log out" included.
  */
+import { isErr, ok, type Result } from '../../core/fx/result.ts'
 import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
 import type { AuthBrowserPage } from './auth-browser-driver.ts'
 import type { CapturedExchange } from './credential-provenance.ts'
-import type { SignInStepHandle, SignInStepIntent } from './form-login-write-guard.ts'
+import type { SignInStepHandle, SignInStepIntent } from './sign-in-step.ts'
 import { PersonaAuthError } from './persona-auth-types.ts'
 import { pathOf } from './provider-control.ts'
 import { sanitizedOriginPath } from './session-liveness-refusal.ts'
 import type { SignInBrowser } from './sign-in-browser.ts'
-import { pressControl } from './sign-in-cover.ts'
+import type { NamedStop } from './sign-in-cause.ts'
+import { pressControl, type Covered } from './sign-in-cover.ts'
 import { seeing } from './sign-in-fields.ts'
 import type { PageJudge } from './sign-in-on-page.ts'
 import { broughtSession, type Held } from './sign-in-holdings.ts'
@@ -29,8 +31,8 @@ export interface MailedLink {
   /** Runs one step of the sign-in (`form-login-write-guard.ts`) and waits for what it brings. */
   readonly step: (
     intent: SignInStepIntent,
-    act: (submitting: SignInStepHandle) => Promise<void>,
-  ) => Promise<void>
+    act: (submitting: SignInStepHandle) => Promise<Result<void, Covered>>,
+  ) => Promise<Result<void, NamedStop>>
   /** Resolves once the page has loaded. */
   readonly settled: () => Promise<void>
   /** What the browser holds now that the app may know it by. */
@@ -186,13 +188,13 @@ function documentUrl(response: unknown): string | null {
 export async function openMailedLink(
   { page, observer, isApp }: Pick<SignInBrowser, 'page' | 'observer' | 'isApp'>,
   link: MailedLink,
-): Promise<void> {
+): Promise<Result<void, NamedStop>> {
   const { url, account, shown } = link
   const before = await link.held()
   const tokens = linkTokens(url)
   /** The document behind the link; null when the app sent the browser on without it, or answered an error. */
   let linkPage: string | null = null
-  await link.step({ kind: 'mailed_link', url }, async ({ press }) => {
+  const went = await link.step({ kind: 'mailed_link', url }, async ({ press }) => {
     press()
     const answered = await page.goto(url, {
       ...{ waitUntil: 'domcontentloaded', timeout: link.timeoutMs },
@@ -202,9 +204,11 @@ export async function openMailedLink(
     const from = documentUrl(answered)
     const isOwn = from === withoutHash(url) || tokens.some(token => from?.includes(token))
     linkPage = isOwn && status !== null && status < 400 ? from : null
+    return ok(undefined)
   })
+  if (isErr(went)) return went
   // The app sent the browser on: the link did its part.
-  if (linkPage === null) return
+  if (linkPage === null) return ok(undefined)
   await link.settled()
 
   /** Whether a page that shows `asks` did not sign in, as far as the page and the browser tell. */
@@ -227,9 +231,9 @@ export async function openMailedLink(
     return isApp(new URL(page.url()).origin) ? await controlsOn(page) : []
   }
   const asks = await onItsPage()
-  if (asks.length === 0) return
+  if (asks.length === 0) return ok(undefined)
   // A form that still holds the token is waiting for it, whatever cookies came with its page.
-  if (!holdsToken(asks, tokens) && !(await stillAsks(asks))) return
+  if (!holdsToken(asks, tokens) && !(await stillAsks(asks))) return ok(undefined)
 
   const opened = `Kovo opened the link of the newest message the app sent to ${account}`
   const button = onlyButton(asks, isApp)
@@ -243,9 +247,10 @@ export async function openMailedLink(
     )
   console.info(JSON.stringify({ type: 'auth.mailed_link.button', control: shown(button.words) }))
   const control = page.locator(`${CONTROLS} >> nth=${button.at}`)
-  await link.step({ kind: 'mailed_link_button', tokens }, submitting =>
+  const pressed = await link.step({ kind: 'mailed_link_button', tokens }, submitting =>
     pressControl(page, control, { could: 'submit', shown, takes: link.takes }, submitting),
   )
+  if (isErr(pressed)) return pressed
   await link.settled()
   const left = await onItsPage()
   if (left.length > 0 && (await stillAsks(left)))
@@ -254,4 +259,5 @@ export async function openMailedLink(
       `${opened} and pressed the one button of its page, ${JSON.stringify(shown(button.words))}, but the app did not sign the ` +
         'account in: its log says why.',
     )
+  return ok(undefined)
 }

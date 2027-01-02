@@ -137,9 +137,9 @@ test('every route answers one pinned question, read off its own row', () => {
       ...['auth_bypass', 'cross_account_enrollment', 'cross_tenant_read', 'cross_tenant_write'],
       'egress_exfil',
       ...['exported_artifact_download', 'field_scope_rls', 'intra_tenant_rbac'],
-      ...['jwt_oauth_bypass', 'missing_authentication', 'sensitive_disclosure'],
-      'tenancy_handle_squat',
+      ...['jwt_oauth_bypass', 'missing_authentication', 'tenancy_handle_squat'],
     ],
+    disclosure: ['sensitive_disclosure'],
     usage_limit: [
       ...['anti_abuse_parity', 'app_stated_limits', 'signed_url_upload_policy'],
       'xff_ratelimit_bypass',

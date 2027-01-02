@@ -146,9 +146,11 @@ test('a labelled seed still running at the boot deadline fails, naming it', asyn
 })
 
 test('the server sign-in failure advice survives CLI redaction with the word "persona"', () => {
-  for (const file of ['persona-auth-login.ts', 'persona-auth-json.ts']) {
+  for (const file of ['sign-in-completion.ts', 'persona-auth-login.ts', 'persona-auth-json.ts']) {
     const source = readFileSync(join(ROOT, 'src', 'server', 'boundary', 'auth', file), 'utf8')
-    assert.ok(source.includes('use a cookie-based or token-based'), file)
+    // The steps of a browser sign-in give no advice of their own: its end does.
+    if (file !== 'persona-auth-login.ts')
+      assert.ok(source.includes('use a cookie-based or token-based'), file)
     assert.ok(
       !/Bearer persona/i.test(source),
       `${file}: "Bearer persona" reads as an Authorization value`,

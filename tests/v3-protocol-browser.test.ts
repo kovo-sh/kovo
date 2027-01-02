@@ -16,6 +16,7 @@ import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { ScopedBrowser } from '../src/server/boundary/browser/scoped-browser.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { CANONICAL_LOGIN } from '../src/server/broker-session-isolation.ts'
 import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
 import { tier3ApprovalRequired } from '../src/server/boundary/transport/request-admission.ts'
 import { REQUEST_BODY_MAX_BYTES } from '../src/server/run-safety-budgets.ts'
@@ -538,7 +539,7 @@ test('v3 ScopedBrowser & browser_chain: 100% broker-proxied, out-of-scope abort,
 
     // Direct ScopedBrowser.visitPage: fill -> click -> wait_for_selector -> dom_xss_sink_hook
     const visit = await browser.visitPage({
-      runId: null, requestGuard: UNGUARDED_REQUESTS,
+      runId: null, universe: CANONICAL_LOGIN, requestGuard: UNGUARDED_REQUESTS,
       origin: appOrigin,
       pathAndQuery: '/vuln',
       enableSinkHook: true,
@@ -572,7 +573,7 @@ test('v3 ScopedBrowser & browser_chain: 100% broker-proxied, out-of-scope abort,
 
     // Safe page uses textContent: zero innerHTML canary traces
     const safeVisit = await browser.visitPage({
-      runId: null, requestGuard: UNGUARDED_REQUESTS,
+      runId: null, universe: CANONICAL_LOGIN, requestGuard: UNGUARDED_REQUESTS,
       origin: appOrigin,
       pathAndQuery: '/safe',
       enableSinkHook: true,
