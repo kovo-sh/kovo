@@ -376,7 +376,7 @@ export function findNonErrorBatchRecord(
 }
 /**
  * `walk` tells an own-tenant-only veto whether the markers are all of them (`budget_exhausted`: some may be unseen, a
- * text marker past the body / line ceilings included).
+ * text marker past the body / line ceilings or any marker of an `unread` body included).
  */
 export interface TenantMarkerScan {
   readonly markers: Set<string>
@@ -402,7 +402,8 @@ export function scanTenantMarkers(
   skipDenied = false,
   known?: ReadonlySet<string>,
 ): TenantMarkerScan {
-  // c60-f7910c6032: an `unread` body yields no markers and never falls through to the text-marker scan below.
+  // c60-f7910c6032: an `unread` body yields no markers and never falls through to the text-marker scan below. Its markers
+  // are unseen, never absent, so its walk is exhausted.
   const out = new Set<string>(),
     reading = readBodyJson({ json, body }),
     val = reading.kind === 'parsed' ? reading.value : undefined
@@ -419,6 +420,8 @@ export function scanTenantMarkers(
       },
     }),
   )
+  if (reading.kind === 'unread')
+    walk = { kind: 'budget_exhausted', nodesVisited: walk.nodesVisited, ceiling: 'nodes' }
   if (reading.kind === 'absent' && known?.size && typeof body === 'string') {
     const kn = new Set([...known].map(normKey)),
       cand = new Set<string>()
