@@ -44,7 +44,9 @@ import {
   testCredentialFingerprint,
 } from './helpers/prove-host-test-ports.ts'
 import { recordingWsSend } from './helpers/recording-ws-send.ts'
+import { rootCaller } from './helpers/route-hops.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
+import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -260,6 +262,57 @@ describe('an interactive kovo.ws conversation', () => {
     const { core, state } = openRound(realSocketPorts(t, app.origin).opts)
     await assert.rejects(runProveWebsocket(core, ['alice', hello, 'join'], state), /onMessage/)
     assert.deepEqual([app.seen.length, state.exchanges.length], [0, 0])
+  })
+})
+
+// No recording double here: the handler reaches the real broker only if both egress hops forward it (`wsHostHooksOf`).
+describe('an interactive kovo.ws conversation through the production live egress', () => {
+  async function openCell(t: TestContext) {
+    const app = await startChallengeApp(t)
+    const rt = await createSeamScanRuntime({ targetHosting: 'host_process', target: app.origin })
+    t.after(() => rt.dispose())
+    const sentTypes = () => app.seen.map(frame => (JSON.parse(frame) as { type: string }).type)
+    return { app, rt, sentTypes }
+  }
+
+  test('a script on the run kernel answers the challenge', async t => {
+    const { rt, sentTypes } = await openCell(t)
+    const out = await rt.kernel.runExploreScript({
+      script: `
+        const out = await kovo.ws('anon', ${JSON.stringify(hello)}, async ({ data }) => {
+          const m = JSON.parse(data)
+          return m.type === 'challenge' ? { type: 'join', token: m.token } : undefined
+        })
+        return out.frames.map(f => f.direction + ':' + JSON.parse(f.data).type)`,
+      ...{ roundId: 'w1:e1', caller: rootCaller() },
+    })
+    assert.deepEqual(sentTypes(), ['hello', 'join'], JSON.stringify(out))
+    assert.match(JSON.stringify(out), /sent:hello.+received:challenge.+sent:join.+received:joined/)
+  })
+
+  test('the conversation is recorded as settled', async t => {
+    const { app, rt, sentTypes } = await openCell(t)
+    const transport = rt.cell.seam.v9WebSocketTransport
+    assert.ok(transport)
+    const { core, state } = openRound({
+      ...realSocketPorts(t, app.origin).opts,
+      runId: rt.cell.run.id,
+      sendWebsocket: {
+        kind: 'bound',
+        send: (persona, req, _quiesce, ...rest) =>
+          transport(persona, req, { kind: 'hop_lease' }, ...rest),
+      },
+    })
+    const join = async (m: Received) => {
+      const token = tokenOf(m)
+      return token === undefined ? undefined : { type: 'join', token }
+    }
+    await runProveWebsocket(core, ['anon', hello, new WsMessageHandler(join)], state)
+    assert.deepEqual(
+      state.exchanges.map(e => hostHopOf(e)?.acceptance?.kind),
+      ['ws_conversation'],
+    )
+    assert.deepEqual(sentTypes(), ['hello', 'join'])
   })
 })
 
