@@ -7,6 +7,8 @@ import test from 'node:test'
 import type { ActionContext } from '../src/server/app/action-context.ts'
 import { createActionContext } from '../src/server/app/action-context.ts'
 import { labRpc } from '../src/server/app/rpc/lab.ts'
+import { labConfigOfProject } from '../src/server/app/rpc/lab-config-of-project.ts'
+import { labConfigSchema } from '../src/domain.ts'
 import { Execution } from '../src/server/execution.ts'
 import { labBootTimeoutMs, LabRunner } from '../src/server/lab-runner.ts'
 import type { LabConfig } from '../src/server/lab-proxy.ts'
@@ -104,3 +106,22 @@ test(
     )
   },
 )
+
+test('every lab setting of a project reaches the lab runner, and one that is not set is left out', () => {
+  const service = {
+    ...{ name: 'db', image: 'postgres:16', dockerfile: 'db/Dockerfile', startCommand: 'postgres' },
+    ...{ internalPort: 5432, healthPath: '/up', env: { MODE: 'b' }, memoryLimit: '1g', cpus: '2' },
+    ...{ pidsLimit: 64, dependsOn: ['cache'] },
+  }
+  const set = {
+    ...{ enabled: true, repo: 'acme/api', startCommand: 'node .', dockerfile: 'Dockerfile' },
+    ...{ dockerComposeFile: 'compose.yml', healthPath: '/health', internalPort: 8080, image: 'node:24' },
+    ...{ env: { MODE: 'a' }, buildTimeoutMs: 1_000, healthTimeoutMs: 2_000, memoryLimit: '2g', cpus: '1' },
+    ...{ pidsLimit: 128, services: [service, { name: 'cache' }], seedRecipe: 'seed-recipe.json' },
+    ...{ iastEnabled: false, iastRuntime: 'node' },
+  }
+  const stored = labConfigSchema.parse({ ...set, allowPublicRegistryDeps: false })
+  assert.deepEqual(labConfigOfProject(stored), set)
+  const unset = labConfigOfProject(labConfigSchema.parse({ image: undefined, services: undefined }))
+  assert.deepEqual(Object.keys(unset), ['enabled', 'healthPath'])
+})

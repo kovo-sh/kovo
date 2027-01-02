@@ -42,6 +42,7 @@ export function makeFreshProviderCall(
     onTelemetry?: TelemetryCallback
   },
 ): PatchLlmCall {
+  const { spend, ...passedOn } = options
   return async ({ systemPrompt, userPrompt }) => {
     const routed = resolveProfilePoolForRole('reasoning', profiles)
     const primary = routed.find(p => isProfileHealthy(p, Date.now())) ?? routed[0]
@@ -49,10 +50,8 @@ export function makeFreshProviderCall(
       routed,
       scenario,
       providerOptionsFor(options.runId, 'reasoning', 'patch-author', {
-        signal: options.signal,
-        secrets: options.secrets,
-        spend: options.spend,
-        onTelemetry: options.onTelemetry,
+        ...passedOn,
+        ...(spend ? { spend } : {}),
         maxCalls: 2,
         thinkingLevel: primary?.thinkingLevel === 'off' ? 'off' : 'high',
       }),

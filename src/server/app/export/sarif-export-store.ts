@@ -3,17 +3,26 @@
  * triage metadata, and project patch proposals + coverage entries into SARIF inputs.
  */
 import { eq } from 'drizzle-orm'
-import type { Finding } from '../../../domain.ts'
+import type { CodeLocation, Finding } from '../../../domain.ts'
 import { resolveSavedReportTriage, type OperatorTriageOverlay } from '../../../findings-view.ts'
 import { FindingCodec } from '../../core/dedup/finding-codec.ts'
 import { findings as findingsTable, replaySpecs } from '../../storage/schema.ts'
 import type { Store } from '../../store.ts'
 import { decodeStoredCompositeProof } from './receipt-export-retest.ts'
 import type {
+  SarifCodeLocation,
   SarifCoverageInput,
   SarifFindingInput,
   SarifPatchInput,
 } from './sarif-export-types.ts'
+
+const sarifCodeLocation = ({ repo, file, startLine, endLine, label }: CodeLocation): SarifCodeLocation => ({
+  repo,
+  file,
+  startLine,
+  endLine,
+  ...(label !== undefined ? { label } : {}),
+})
 
 export function hydrateFindingsForSarif(
   storage: Store,
@@ -49,29 +58,31 @@ export function hydrateFindingsForSarif(
         ? String((specRow.spec as { kind?: unknown }).kind ?? '')
         : null
     const securityPolicyDisclaimer = f.securityPolicyDisclaimer ?? decoded?.securityPolicyDisclaimer
+    const verificationTier = f.verificationTier ?? row?.verificationTier
     return {
       ...f,
       ...(securityPolicyDisclaimer ? { securityPolicyDisclaimer } : {}),
-      verificationTier: f.verificationTier ?? row?.verificationTier ?? undefined,
-      verificationStatus: decoded?.verificationStatus ?? row?.verificationClass ?? undefined,
-      provenance: decoded?.provenance ?? row?.provenance ?? undefined,
-      sourceOrigins: row?.sourceOrigins ?? undefined,
-      assetId: row?.assetId ?? undefined,
-      operatorTriage: resolveSavedReportTriage<OperatorTriageOverlay>(
-        (f as { operatorTriage?: OperatorTriageOverlay | null }).operatorTriage,
-        decoded?.operatorTriage,
-      ),
+      ...(verificationTier ? { verificationTier } : {}),
+      verificationStatus: decoded?.verificationStatus ?? row?.verificationClass ?? null,
+      provenance: decoded?.provenance ?? row?.provenance ?? null,
+      sourceOrigins: row?.sourceOrigins ?? null,
+      assetId: row?.assetId ?? null,
+      operatorTriage:
+        resolveSavedReportTriage<OperatorTriageOverlay>(
+          (f as { operatorTriage?: OperatorTriageOverlay | null }).operatorTriage,
+          decoded?.operatorTriage,
+        ) ?? null,
       hasReceipt,
       hasCompositeReceipt,
       hasOobBacking,
       replaySpecKind,
-      fingerprintHash: f.fingerprintHash ?? row?.fingerprintHash ?? undefined,
-      supersededByFindingId: f.supersededByFindingId ?? row?.supersededByFindingId ?? undefined,
-      counterevidence: f.counterevidence ?? row?.counterevidence ?? undefined,
-      confidenceRationale: f.confidenceRationale ?? row?.confidenceRationale ?? undefined,
+      fingerprintHash: f.fingerprintHash ?? row?.fingerprintHash ?? null,
+      supersededByFindingId: f.supersededByFindingId ?? row?.supersededByFindingId ?? null,
+      counterevidence: f.counterevidence ?? row?.counterevidence ?? null,
+      confidenceRationale: f.confidenceRationale ?? row?.confidenceRationale ?? null,
       severityChangeConditions:
-        f.severityChangeConditions ?? row?.severityChangeConditions ?? undefined,
-      codeLocations: f.codeLocations ?? row?.codeLocations ?? undefined,
+        f.severityChangeConditions ?? row?.severityChangeConditions ?? null,
+      codeLocations: (f.codeLocations ?? row?.codeLocations)?.map(sarifCodeLocation) ?? null,
       method: specRow?.proofReceipt?.receipt?.target?.method ?? null,
       param: specRow?.proofReceipt?.receipt?.target?.param ?? null,
     }
@@ -86,7 +97,7 @@ export function readPatchProposalsFromStore(storage: Store, runId: string): Sari
     status: row.status,
     callerCompatibility: row.callerCompatibility,
     diff: row.diff,
-    codeLocations: row.codeLocations,
+    codeLocations: row.codeLocations.map(sarifCodeLocation),
     reviewNotes: row.reviewNotes,
     dynamicRetestVerdict: row.dynamicRetestVerdict,
   }))

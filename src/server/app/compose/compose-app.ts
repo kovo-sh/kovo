@@ -101,7 +101,7 @@ function wireOwnedBroker(
   broker.setReauth(poolReauthOf(personaAuth))
   broker.setMintIsolatedSession(({ personaHandle, runId, askedBy, ...asked }) => {
     const { origin, universe, waiting } = asked
-    const options = { storage, origin, universe, waiting }
+    const options = { storage, universe, waiting, ...(origin !== undefined ? { origin } : {}) }
     return askedBy.kind === 'round'
       ? personaAuth.mintRoundPersonaSession(askedBy, personaHandle, runId, options)
       : personaAuth.mintIsolatedPersonaSession(personaHandle, runId, options)

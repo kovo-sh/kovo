@@ -36,7 +36,7 @@ export function synthesizeGate6BaselineCaller(params: Gate6BaselineCallerParams)
   const fromExplicit = explicit
     ? controlArmOnly(params.replaySpec, buildSafeBaselineCandidate({
       origin: explicit.origin, method: explicit.method, pathAndQuery: explicit.pathAndQuery,
-      persona: explicit.persona, headers: explicit.headers, grant: params.grant,
+      persona: explicit.persona, ...(explicit.headers !== undefined ? { headers: explicit.headers } : {}), grant: params.grant,
     }))
     : null
   if (fromExplicit) return { caller: fromExplicit, expectStatus, source: 'explicit' }

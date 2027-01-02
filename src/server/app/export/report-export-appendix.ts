@@ -254,7 +254,7 @@ export function appendCoverageAndEvidenceSections(
       continue
     }
     const sha = createHash('sha256').update(entry.json).digest('hex')
-    const label = entry.label ?? (entry.kind && evidenceLabels[entry.kind]) ?? 'Evidence'
+    const label = entry.label ?? (entry.kind === null ? undefined : evidenceLabels[entry.kind]) ?? 'Evidence'
     lines.push(
       `${label} · ${inline(entry.origin, policy)}`,
       '',

@@ -333,7 +333,7 @@ export async function measureProjectDiskBytes(
       maxInodes: remainingInodes,
       scope: 'project',
       targetLabel: fullName,
-      signal: options.signal,
+      ...(options.signal !== undefined ? { signal: options.signal } : {}),
     })
     totalBytes += usage.bytes
     totalFiles += usage.fileCount
@@ -597,6 +597,6 @@ export async function unlinkProjectMountedRepoLocked(
     reposDir,
     repoSlug,
     () => unlinkProjectMountedRepoUnlocked(dataDir, projectId, repoSlug, options),
-    { signal: options.signal },
+    options.signal ? { signal: options.signal } : {},
   )
 }

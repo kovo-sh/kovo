@@ -22,7 +22,7 @@ function decodeBaselinePath(p: string): string | null {
 }
 
 function sanitizeBaselineHeaders(
-  headers: Record<string, string> | undefined,
+  headers: Readonly<Record<string, string>> | undefined,
 ): Record<string, string> | undefined {
   if (!headers) return undefined
   const out = new Map<string, string>()
@@ -55,7 +55,7 @@ const isSafeBaselinePath = (p: unknown): p is string => {
   return !path.split('/').some(seg => seg === '..' || seg === '.')
 }
 
-const requestKey = (r: { method: string; pathAndQuery: string; persona?: string }): string =>
+const requestKey = (r: Pick<ReplayStep['request'], 'method' | 'pathAndQuery' | 'persona'>): string =>
   JSON.stringify([r.method.toUpperCase(), r.pathAndQuery, r.persona?.trim() ?? ''])
 
 /**
@@ -78,9 +78,10 @@ function probeArmRequestKeys(spec: DeclarativeReplaySpec): Set<string> {
 }
 
 /** Drops a baseline candidate that replays a probe arm or an `authMutation` step of `spec` (fail closed to `null`). */
-export function controlArmOnly<
-  T extends { method: string; pathAndQuery: string; persona?: string },
->(spec: DeclarativeReplaySpec, caller: T | null): T | null {
+export function controlArmOnly(
+  spec: DeclarativeReplaySpec,
+  caller: BrokerHttpRequest | null,
+): BrokerHttpRequest | null {
   if (!caller) return null
   return probeArmRequestKeys(spec).has(requestKey(caller)) ? null : caller
 }
@@ -90,14 +91,14 @@ export function buildSafeBaselineCandidate(input: {
   method?: unknown
   pathAndQuery?: unknown
   persona?: unknown
-  headers?: Record<string, string>
-  grant?: Grant
+  headers?: Readonly<Record<string, string>>
+  grant: Grant
 }): BrokerHttpRequest | null {
   const origin = typeof input.origin === 'string' ? input.origin.trim() : ''
   const method = typeof input.method === 'string' ? input.method.trim().toUpperCase() : 'GET'
   if (!origin || !isBodilessReadMethod(method) || !isSafeBaselinePath(input.pathAndQuery))
     return null
-  if (input.grant && !input.grant.canRead(origin)) return null
+  if (!input.grant.canRead(origin)) return null
   const persona =
     typeof input.persona === 'string' && input.persona.trim() ? input.persona.trim() : undefined
   const headers = sanitizeBaselineHeaders(input.headers)
@@ -112,28 +113,28 @@ export function buildSafeBaselineCandidate(input: {
   }
 }
 
-function synthesizeFromStep(step: ReplayStep | undefined, grant?: Grant): BrokerHttpRequest | null {
+function synthesizeFromStep(step: ReplayStep | undefined, grant: Grant): BrokerHttpRequest | null {
   if (!step || step.request.authMutation) return null
   return buildSafeBaselineCandidate({
     origin: step.request.origin,
     method: step.request.method,
     pathAndQuery: step.request.pathAndQuery,
     persona: step.request.persona,
-    headers: step.request.headers,
+    ...(step.request.headers !== undefined ? { headers: step.request.headers } : {}),
     grant,
   })
 }
 
 export function synthesizeFromDeclarativeSpec(
   spec: DeclarativeReplaySpec,
-  grant?: Grant,
+  grant: Grant,
 ): BrokerHttpRequest | null {
   return controlArmOnly(spec, synthesizeSpecControlCandidate(spec, grant))
 }
 
 function synthesizeSpecControlCandidate(
   spec: DeclarativeReplaySpec,
-  grant?: Grant,
+  grant: Grant,
 ): BrokerHttpRequest | null {
   switch (spec.kind) {
     case 'http_chain':
@@ -151,7 +152,7 @@ function synthesizeSpecControlCandidate(
           method: spec.method,
           pathAndQuery: spec.pathAndQuery,
           persona: spec.persona,
-          headers: spec.headers,
+          ...(spec.headers !== undefined ? { headers: spec.headers } : {}),
           grant,
         })
       )
