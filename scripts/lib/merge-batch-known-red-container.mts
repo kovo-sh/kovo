@@ -10,14 +10,23 @@
  *     often than in each of them, and passed at least as often as in the one where it passed less often. So a case that is
  *     missing on the tip is not known. Cases are compared by name, with the names of their parents, and counted: two cases
  *     may have one name;
- *   - the rest of the check passed too. The first failed suite stops the others, so the check goes on without the suites that
- *     already have a result on this tip (`settled`) until each part has one.
+ *   - the rest of the check passed too. A suite that names its failed cases stops no other one, and the base is asked about it
+ *     at once, beside them. What the check still left out (`LaneSuites.whole`), say Layer 1, runs in a further check
+ *     without the suites that already have a result on this tip (`settled`), until each part has one.
  * The gate beside the check goes on meanwhile. The landing step lets a `known_red` tip land only when that gate passed.
  *
  * What a run said comes here as data, never read back from a log: the suite runner leaves one record per suite in a directory
  * of the check (`RECORDS_ENV`, merge-batch-landing.mts `runLandingChecks`).
  */
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+} from 'node:fs'
 import { join } from 'node:path'
 import { writeFileAtomic } from './atomic-write.mts'
 import { addItem, type BacklogInput, defaultBacklogPath, mutateBacklog } from './coord-backlog.mts'
@@ -52,17 +61,30 @@ export interface LaneSuites {
   readonly failed: readonly string[]
   /** Those its suite runner had an end for. One that was stopped has none. */
   readonly records: readonly SuiteRecord[]
+  /** Nothing of the check is left to run: every container suite of the diff is in `records`, and there is no other part. */
+  readonly whole: boolean
 }
 
 /** The directory of the records, in the environment of one landing check's lanes. */
 export const RECORDS_ENV = 'KOVO_DOCKER_SUITE_RECORDS'
 /** In it: the suites the lane says failed, one per line. */
 export const FAILED_LIST = 'failed-suites'
+/** In it, once nothing of the check is left to run (`LaneSuites.whole`). */
+export const WHOLE_MARK = 'whole'
+/** In it: the suites whose failure names its cases, one per line; merge-stream.sh `names_its_cases` reads it. */
+const NAMED_LIST = 'named-suites'
 const SETTLED_LIST = 'settled-suites'
 const RECORDS = 'records'
 
 const listed = (file: string): readonly string[] =>
   existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter(Boolean) : []
+
+/** Every run of a failed suite with its cases; null: it did not fail, or a run of it names no failed case. */
+function namedRuns(r: SuiteRecord): readonly (readonly CaseEnds[])[] | null {
+  if (r.end !== 'failed' || r.runs.length === 0) return null
+  const runs = r.runs.flatMap(run => (run?.some(c => c.failed > 0) ? [run] : []))
+  return runs.length === r.runs.length ? runs : null
+}
 
 /** The records of one check; `settled` already have a result on its tip and do not run again. */
 export function openSuiteRecords(settled: readonly string[]) {
@@ -70,14 +92,23 @@ export function openSuiteRecords(settled: readonly string[]) {
   const records = join(dir, RECORDS)
   mkdirSync(records)
   writeFileAtomic(join(dir, SETTLED_LIST), settled.map(s => `${s}\n`).join(''))
+  const told = new Set<string>()
+  // A record that is being written has another name until it is whole.
+  const files = () => readdirSync(records).filter(f => f.endsWith('.json'))
+  const recordIn = (f: string) => JSON.parse(readFileSync(join(records, f), 'utf8')) as SuiteRecord
   return {
     dir,
+    /** The records that came since the last call, while the check runs. */
+    news: (): readonly SuiteRecord[] => {
+      const fresh = files().filter(f => !told.has(f))
+      for (const f of fresh) told.add(f)
+      return fresh.map(recordIn)
+    },
     /** Once the check's processes are gone. */
     read: (): LaneSuites => ({
       failed: listed(join(dir, FAILED_LIST)),
-      records: readdirSync(records).map(
-        f => JSON.parse(readFileSync(join(records, f), 'utf8')) as SuiteRecord,
-      ),
+      records: files().map(recordIn),
+      whole: existsSync(join(dir, WHOLE_MARK)),
     }),
     drop: () => rmSync(dir, { recursive: true, force: true }),
   }
@@ -89,8 +120,10 @@ export function suiteRecordsOf(env: NodeJS.ProcessEnv) {
   if (!dir) return null
   return {
     settled: (suite: string): boolean => listed(join(dir, SETTLED_LIST)).includes(suite),
-    give: (r: SuiteRecord): void =>
-      writeFileAtomic(join(dir, RECORDS, `${encodeURIComponent(r.suite)}.json`), JSON.stringify(r)),
+    give: (r: SuiteRecord): void => {
+      writeFileAtomic(join(dir, RECORDS, `${encodeURIComponent(r.suite)}.json`), JSON.stringify(r))
+      if (namedRuns(r)) appendFileSync(join(dir, NAMED_LIST), `${r.suite}\n`)
+    },
   }
 }
 
@@ -211,10 +244,14 @@ export interface KnownRedSuite {
   readonly suite: string
   readonly cases: readonly string[]
 }
-/** One landing check; the suites of `settled` have their result on this tip and are left out. */
+/**
+ * One landing check; the suites of `settled` have their result on this tip and are left out. `heard` gets the record of each
+ * other one while the check still runs.
+ */
 type CheckLanes = (
   req: LandingCheckRequest,
   settled: readonly string[],
+  heard: (r: SuiteRecord) => void,
 ) => Promise<LandingCheckResult>
 
 /** A suite that failed on the tip, every run of it with its cases. */
@@ -228,13 +265,8 @@ function namedFailures({ failed, records }: LaneSuites): readonly NamedFailure[]
   const suites: NamedFailure[] = []
   for (const r of records) {
     if (r.end === 'passed') continue
-    if (r.end === 'no_result') return null
-    const runs: (readonly CaseEnds[])[] = []
-    for (const run of r.runs) {
-      if (!run?.some(c => c.failed > 0)) return null
-      runs.push(run)
-    }
-    if (runs.length === 0) return null
+    const runs = namedRuns(r)
+    if (!runs) return null
     suites.push({ suite: r.suite, runs })
   }
   const named = suites.map(s => s.suite)
@@ -254,14 +286,18 @@ const worseThan = (base: readonly CaseEnds[], runs: NamedFailure['runs']): reado
     })
   })
 
+const knownRed = (
+  { reason, logPath }: Extract<LandingCheckResult, { ok: false }>,
+  known: readonly KnownRedSuite[],
+): LandingCheckResult => ({ ok: false, fault: 'known_red', known, reason, logPath })
+
 export function withKnownRed(
   check: CheckLanes,
   ask: AskBase,
   say: (line: string) => void,
 ): (req: LandingCheckRequest) => Promise<LandingCheckResult> {
   /** Is no case worse than on the base? */
-  async function redOnBase(req: LandingCheckRequest, { suite, runs }: NamedFailure) {
-    const got = await ask({ repo: req.repo, sha: req.baseSha, suite }, req.stop)
+  function redOnBase(req: LandingCheckRequest, { suite, runs }: NamedFailure, got: BaseAnswer) {
     const at = `merge-batch: container suite ${suite} on base ${req.baseSha.slice(0, 12)}`
     if (got.kind === 'no_result') {
       say(redact(`${at} has no result: ${JSON.stringify(got.why)}`))
@@ -271,26 +307,51 @@ export function withKnownRed(
     if (own.length) say(redact(`${at} is better on ${JSON.stringify(own)}`))
     return own.length === 0
   }
-  return async req => {
-    const first = await check(req, [])
+  /** `onBase` gives the base's answer about a suite; the first call for it asks. */
+  async function judge(
+    req: LandingCheckRequest,
+    onBase: (suite: string) => Promise<BaseAnswer>,
+  ): Promise<LandingCheckResult> {
+    const heard = (r: SuiteRecord) => {
+      // Whoever needs the answer awaits it below; until then a stopped question is no unhandled rejection.
+      if (namedRuns(r)) onBase(r.suite).catch(() => {})
+    }
+    const first = await check(req, [], heard)
     const known: KnownRedSuite[] = []
     const settled = new Set<string>()
     for (let got = first; ;) {
-      if (got.ok)
-        return first.ok
-          ? first
-          : { ok: false, fault: 'known_red', known, reason: first.reason, logPath: first.logPath }
+      if (got.ok) return first.ok ? first : knownRed(first, known)
       // The rest of the check gave no verdict: the failure that is there stands.
       if (got.fault !== 'lane') return first
       const failures = got.suites ? namedFailures(got.suites) : null
       if (!got.suites || !failures || failures.some(f => settled.has(f.suite))) return got
-      const red = await Promise.allSettled(failures.map(f => redOnBase(req, f)))
+      const red = await Promise.allSettled(
+        failures.map(async f => redOnBase(req, f, await onBase(f.suite))),
+      )
       req.stop?.throwIfAborted()
       if (!red.every(r => r.status === 'fulfilled' && r.value)) return got
       for (const { suite, runs } of failures)
         known.push({ suite, cases: namesOf(runs.map(run => run.filter(c => c.failed > 0))) })
+      if (got.suites.whole) return knownRed(got, known)
       for (const r of got.suites.records) settled.add(r.suite)
-      got = await check(req, [...settled])
+      got = await check(req, [...settled], heard)
+    }
+  }
+  return async req => {
+    const over = new AbortController()
+    const stop = req.stop ? AbortSignal.any([req.stop, over.signal]) : over.signal
+    const asked = new Map<string, Promise<BaseAnswer>>()
+    const onBase = (suite: string) => {
+      const answer = asked.get(suite) ?? ask({ repo: req.repo, sha: req.baseSha, suite }, stop)
+      asked.set(suite, answer)
+      return answer
+    }
+    try {
+      return await judge(req, onBase)
+    } finally {
+      // No question outlives the check that asked it; an answer that came is kept by `ask`.
+      over.abort()
+      await Promise.allSettled(asked.values())
     }
   }
 }
