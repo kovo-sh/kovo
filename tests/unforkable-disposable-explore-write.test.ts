@@ -559,13 +559,14 @@ describe('P24-BS1b: run session seeds + live egress feed + production v9 grant (
     status: number,
     responseJson: unknown,
     respHeaders: Record<string, string> = {},
+    body = JSON.stringify(responseJson) ?? '',
   ) =>
     feedDisposableObjects(
       port,
       {},
       {
         ...{ origin: LAB, method, pathAndQuery, status, respHeaders, finalOrigin: LAB },
-        ...{ body: JSON.stringify(responseJson) ?? '', bodyTruncated: false },
+        ...{ body, bodyTruncated: false },
       },
       responseJson,
       `ex-${method}-${pathAndQuery}`,
@@ -605,6 +606,9 @@ describe('P24-BS1b: run session seeds + live egress feed + production v9 grant (
     egress(port, 'GET', '/api/items', 200, [{ id: 44 }])
     egress(port, 'POST', '/api/items', 201, { id: 9876 })
     egress(port, 'POST', '/api/invoices', 303, undefined, { Location: `${LAB}/api/invoices/5001` })
+    // A find-or-create redirects to a row of a list the host could not read.
+    egress(port, 'GET', '/notes', 200, undefined, {}, '<li>7</li>')
+    egress(port, 'POST', '/notes', 303, undefined, { Location: '/notes/7' })
     // A create echoing a seeded / read-observed ID never makes it disposable.
     egress(port, 'POST', '/api/items', 201, { id: 44 })
     const { approve, events } = labGrant(t, port)
@@ -618,9 +622,9 @@ describe('P24-BS1b: run session seeds + live egress feed + production v9 grant (
     assert.equal(admitted[0]?.detail.collectionPath, '/api/items')
     assert.equal(admitted[0]?.detail.createdByExchangeId, 'ex-POST-/api/items')
 
-    for (const id of ['41', '43', '44']) {
-      const verdict = approve(LAB, 'DELETE', `/api/items/${id}`, explore())
-      assert.equal(verdict.kind, 'denied', id)
+    for (const at of ['/api/items/41', '/api/items/43', '/api/items/44', '/notes/7']) {
+      const verdict = approve(LAB, 'DELETE', at, explore())
+      assert.equal(verdict.kind, 'denied', at)
       assert.equal(
         verdict.kind === 'denied' ? verdict.reason : null,
         'shared_recon_destructive_refused',
