@@ -27,5 +27,7 @@ export const oversizedCarriedOpId = (opId: string): string => `${OVERSIZED_CARRI
 export function operationKeySuffixOf(transport: string, opId: string): string {
   return opId === OVERSIZED_OP_ID ||
     opId.startsWith(OVERSIZED_CARRIED_PREFIX) ||
-    (transport !== 'rest' && transport !== 'trpc') ? opId : ''
+    (transport !== 'rest' && transport !== 'trpc')
+    ? opId
+    : ''
 }

@@ -111,7 +111,10 @@ test('an `operations` part itself past the bound still names its operation; a RE
     decode('/graphql', multipartBody([['operations', JSON.stringify(operations)]]))
   const note = filePayload(true)
   assertCarried(
-    upload({ query: 'mutation Save($note: String!) { save(note: $note) { id } }', variables: { note } }),
+    upload({
+      query: 'mutation Save($note: String!) { save(note: $note) { id } }',
+      variables: { note },
+    }),
     'POST /graphql#oversized_body:gql:mutation:save',
   )
   for (const rest of [[{ note }], { query: 'a search term', note }, note])
@@ -252,7 +255,11 @@ test('TP: an ordinary REST upload with an oversized `operations` field keeps the
       'owner-restore',
     ],
     ['r305-cmd-cal-unserved-50ea13f2bd36-fp', 'owner-calibrated-archive-tp', 'cal-create'],
-    ['r305-dose-unrelated-number-4f39fec5cae2-fp', 'dose-owner-debit-of-the-dose-tp', 'later_action'],
+    [
+      'r305-dose-unrelated-number-4f39fec5cae2-fp',
+      'dose-owner-debit-of-the-dose-tp',
+      'later_action',
+    ],
   ] as const
   // The first three keep a field of their own; the dose write keeps the fields it was recorded with.
   const fieldsOf = (id: string, body: string): readonly Part[] => {
