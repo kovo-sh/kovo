@@ -118,7 +118,12 @@ function engineOf(file: string, lab: Lab) {
   const port = bindLabDbSnapshotPort({
     exec,
     connections: s =>
-      discoverKovoLabDbConnections(exec, { kind: 'kovo_lab', labRunId: labRunIds.of(RUN) }, s, new Set()),
+      discoverKovoLabDbConnections(
+        exec,
+        { kind: 'kovo_lab', labRunId: labRunIds.of(RUN) },
+        s,
+        new Set(),
+      ),
   })
   return { port: port.kind === 'bound' ? port : assert.fail(port.reason), seen }
 }

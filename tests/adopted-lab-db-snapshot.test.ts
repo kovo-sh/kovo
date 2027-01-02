@@ -66,7 +66,12 @@ test('the session of a scan finds the databases of the lab it adopted', async t 
 
   calls.length = 0
   const worker = { title: 'Scan', objective: 'Read the lab whole' }
-  const session = openRunSession(graph, run, { kind: 'null', worker }, sourceDirOf(stored.store, scanId))
+  const session = openRunSession(
+    graph,
+    run,
+    { kind: 'null', worker },
+    sourceDirOf(stored.store, scanId),
+  )
   try {
     const { dbSnapshot } = session
     if (dbSnapshot.kind !== 'bound') return assert.fail(`snapshot port ${dbSnapshot.kind}`)
@@ -76,7 +81,10 @@ test('the session of a scan finds the databases of the lab it adopted', async t 
   }
 
   const searches = calls.filter(([verb]) => verb === 'ps').map(args => args.join(' '))
-  assert.ok(searches.some(search => search.includes(`label=dev.kovo.run=${labId}`)), String(searches))
+  assert.ok(
+    searches.some(search => search.includes(`label=dev.kovo.run=${labId}`)),
+    String(searches),
+  )
   const db = engine.containerOf('db')
   const asksDb = ([verb, ...words]: readonly string[]) =>
     verb === 'exec' && words.some(word => word === db.id || word === db.name)

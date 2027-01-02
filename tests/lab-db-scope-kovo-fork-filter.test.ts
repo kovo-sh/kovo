@@ -66,7 +66,12 @@ function engine(containers: readonly Listed[]) {
 }
 
 const discover = (exec: DbPlantExecutor, signal: AbortSignal) =>
-  discoverKovoLabDbConnections(exec, { kind: 'kovo_lab', labRunId: labRunIds.of(RUN) }, signal, new Set())
+  discoverKovoLabDbConnections(
+    exec,
+    { kind: 'kovo_lab', labRunId: labRunIds.of(RUN) },
+    signal,
+    new Set(),
+  )
 
 test('only the live services are inspected, whatever runs beside them', async t => {
   const { exec, inspected } = engine([...KOVO_OWN, ...LIVE])

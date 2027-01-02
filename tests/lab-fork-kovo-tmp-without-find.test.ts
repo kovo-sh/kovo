@@ -76,7 +76,11 @@ async function forkDiscovery(t: TestContext, app: AppService) {
     },
     readSession: HERMETIC_READS,
   }
-  return discoverLabForkLiveDbs(exec, { kind: 'kovo_lab', labRunId: labRunIds.of('run-a') }, t.signal)
+  return discoverLabForkLiveDbs(
+    exec,
+    { kind: 'kovo_lab', labRunId: labRunIds.of('run-a') },
+    t.signal,
+  )
 }
 
 describe('a booted lab whose app image ships no `find`', () => {
